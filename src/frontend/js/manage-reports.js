@@ -172,13 +172,133 @@
     const money = sum.revenueHalere - s.stocking.costHalere;
     const fishKg = s.balance.reduce((total, b) => total + b.balanceKg, 0);
     tiles.push(["Finanční bilance", `${money > 0 ? "+" : ""}${czk(money)}`, sign(money), "tržby − náklady na zarybnění"], ["Bilance ryb", `${fishKg > 0 ? "+" : ""}${kg(fishKg)}`, sign(fishKg), "nasazeno − uloveno"]);
-    return `<div class="report-head"><div><span class="section-kicker">${esc(s.revir)}</span><h2>${esc(title || s.season?.name || `${short(s.from)} – ${short(s.to)}`)}</h2>${s.seasons ? seasonInfo(s) : ""}<small class="muted-inline report-meta">Období ${esc(short(s.from))} – ${esc(short(s.to))} · vytvořeno ${esc(czDateTime(s.generatedAt))}</small></div><button class="secondary-button no-print" type="button" onclick="window.print()">⎙ Tisk / PDF</button></div>
+    return `<div class="report-head"><div><span class="section-kicker">${esc(s.revir)}</span><h2>${esc(title || s.season?.name || `${short(s.from)} – ${short(s.to)}`)}</h2>${s.seasons ? seasonInfo(s) : ""}<small class="muted-inline report-meta">Období ${esc(short(s.from))} – ${esc(short(s.to))} · vytvořeno ${esc(czDateTime(s.generatedAt))}</small></div><div class="report-actions no-print"><button class="secondary-button" type="button" data-report-print>⎙ Tisk / PDF</button><button class="secondary-button" type="button" data-report-csv>↓ CSV</button></div></div>
       ${pendingNote}<div class="kpi-grid">${tiles.map(([label, value, tone, hint]) => `<div class="kpi${tone ? ` kpi-${tone}` : ""}"><small>${esc(label)}</small><b>${esc(value)}</b>${hint ? `<em>${esc(hint)}</em>` : ""}</div>`).join("")}</div>
       <div class="viz-root viz-grid-2"><div class="viz-card" data-chart="tickets"></div><div class="viz-card" data-chart="money"></div><div class="viz-card" data-chart="species"></div><div class="viz-card" data-chart="balance"></div></div>
       <h3>Úlovky podle druhů</h3>${grouped(s, (g) => catchTable(g.catches.bySpecies), catchTable(s.catches.bySpecies))}
       ${s.bySubdistrict?.length ? `<h3>Tržby</h3><table class="data-table"><thead><tr><th>Revír</th><th>Podrevír</th><th>Místenky</th><th>Tržby</th><th>Úlovky</th></tr></thead><tbody>${s.bySubdistrict.map((b) => `<tr><td data-label="Revír">${esc(b.revir)}</td><td data-label="Podrevír"><b>${esc(b.label)}</b></td><td data-label="Místenky">${esc(b.tickets)}</td><td data-label="Tržby">${esc(czk(b.revenueHalere))}</td><td data-label="Úlovky">${esc(b.catches)}</td></tr>`).join("")}</tbody></table>` : ""}
       <h3>Uloveno vs. nasazeno</h3>${grouped(s, (g) => balanceTable(g.balance), balanceTable(s.balance))}
       <h3>Po měsících</h3>${s.byMonth.length ? `<table class="data-table"><thead><tr><th>Měsíc</th><th>Místenky</th><th>Úlovky</th><th>Tržby</th><th>Zarybnění</th></tr></thead><tbody>${s.byMonth.map((m) => `<tr><td data-label="Měsíc">${esc(monthName(m.month))}</td><td data-label="Místenky">${esc(m.tickets)}</td><td data-label="Úlovky">${esc(m.catches)}</td><td data-label="Tržby">${esc(czk(m.revenueHalere))}</td><td data-label="Zarybnění">${esc(czk(m.stockingHalere))}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">Žádná data.</p>'}`;
+  }
+  // ---------- tisk a CSV uzávěrky ----------
+  // Stejná data jako na obrazovce, ale bez grafů: tisk = přehledné černobílé tabulky (v okně pro tisk / uložení
+  // jako PDF), CSV = sekce pod sebou (středník, BOM, desetinná čárka – Excel v češtině).
+  const reportTitle = (s, title) => title || s.season?.name || `${short(s.from)} – ${short(s.to)}`;
+  const periodText = (s) => (s.season ? `Sezona: ${s.season.name} (${s.season.revir}, ${seasonPeriod(s.season)})` : `Vlastní období ${short(s.from)} – ${short(s.to)}${s.seasons?.length ? ` · sezony: ${s.seasons.map((x) => x.name).join(", ")}` : ""}`);
+  // Jednotná data pro tisk i CSV: souhrn a tabulky { title, head, rows, numeric (indexy číselných sloupců) }.
+  function reportTables(s) {
+    const sum = s.summary;
+    const money = sum.revenueHalere - s.stocking.costHalere;
+    const fishKg = s.balance.reduce((total, b) => total + b.balanceKg, 0);
+    const summary = [
+      ["Prodané místenky", sum.sold, "count"], ["Rybářů", sum.anglers, "count"], ["Tržby", sum.revenueHalere, "czk"],
+      ["Odevzdané místenky", sum.returned, "count"], ["– z toho opožděně", sum.returnedLate, "count"],
+      ["Čeká na odevzdání", sum.awaitingReturn, "count"], ["Neodevzdané (po lhůtě)", sum.unreturned, "count"],
+      ["Úlovky", s.catches.total, "pcs"], ["Hmotnost úlovků", s.catches.weightKg, "kg"], ["Náklady na zarybnění", s.stocking.costHalere, "czk"],
+      ["Poukazy", sum.vouchers, "count"], ["Zadržené místenky", sum.seized, "count"]
+    ];
+    // Bilance zvlášť (v tisku samostatné rámečky s rozpisem): hodnota = první položka − druhá.
+    const stockedKg = s.balance.reduce((total, b) => total + b.stockedKg, 0);
+    const caughtKg = s.balance.reduce((total, b) => total + b.caughtKg, 0);
+    const balances = [
+      { title: "Finanční bilance", value: money, kind: "czk", hint: "tržby − zarybnění", parts: [["Tržby", sum.revenueHalere, "czk"], ["Náklady na zarybnění", s.stocking.costHalere, "czk"]] },
+      { title: "Bilance ryb", value: fishKg, kind: "kg", hint: "nasazeno − uloveno", parts: [["Nasazeno", stockedKg, "kg"], ["Uloveno", caughtKg, "kg"]] }
+    ];
+    const groups = s.groups?.length ? s.groups : [{ label: "", catches: s.catches, balance: s.balance }];
+    const withGroup = s.groups?.length > 0;
+    const tables = [];
+    tables.push({ title: "Úlovky podle druhů", head: [...(withGroup ? ["Revír / podrevír"] : []), "Druh", "Kusů", "Hmotnost (kg)", "Vážených ks", "Prům. délka (cm)", "Max. délka (cm)"],
+      rows: groups.flatMap((g) => g.catches.bySpecies.map((c) => [...(withGroup ? [g.label] : []), c.species, c.count, c.weightKg, c.weighed, c.avgLength, c.maxLength])), numericFrom: withGroup ? 2 : 1 });
+    if (s.bySubdistrict?.length) tables.push({ title: "Tržby po podrevírech", head: ["Revír", "Podrevír", "Místenky", "Tržby (Kč)", "Úlovky"],
+      rows: s.bySubdistrict.map((b) => [b.revir, b.label, b.tickets, { czk: b.revenueHalere }, b.catches]), numericFrom: 2 });
+    tables.push({ title: "Uloveno vs. nasazeno", head: [...(withGroup ? ["Revír / podrevír"] : []), "Druh", "Uloveno ks", "Uloveno (kg)", "Nasazeno ks", "Nasazeno (kg)", "Rozdíl (kg)"],
+      rows: groups.flatMap((g) => g.balance.map((b) => [...(withGroup ? [g.label] : []), b.species, b.caughtCount, b.caughtKg, b.stockedPieces || 0, b.stockedKg, b.balanceKg])), numericFrom: withGroup ? 2 : 1 });
+    tables.push({ title: "Po měsících", head: ["Měsíc", "Místenky", "Úlovky", "Tržby (Kč)", "Zarybnění (Kč)"],
+      rows: s.byMonth.map((m) => [monthName(m.month), m.tickets, m.catches, { czk: m.revenueHalere }, { czk: m.stockingHalere }]), numericFrom: 1 });
+    return { summary, balances, tables };
+  }
+  const czNumber = (n, digits = 2) => (Math.round((Number(n) || 0) * 10 ** digits) / 10 ** digits).toLocaleString("cs-CZ", { maximumFractionDigits: digits });
+  function summaryText(value, kind) {
+    if (kind === "czk") return czk(value);
+    if (kind === "kg") return `${czNumber(value)} kg`;
+    if (kind === "pcs") return `${czNumber(value, 0)} ks`;
+    return czNumber(value, 0);
+  }
+  const cellText = (v) => (v && typeof v === "object" && "czk" in v ? czNumber(v.czk / 100) : typeof v === "number" ? czNumber(v) : String(v ?? ""));
+  function printReport(s, title) {
+    const w = window.open("", "_blank", "width=900,height=1000");
+    if (!w) return showToast("Prohlížeč zablokoval okno pro tisk – povolte vyskakovací okna.", "error");
+    const { summary, balances, tables } = reportTables(s);
+    const sum = s.summary;
+    const signed = (value, kind) => `${value > 0 ? "+" : ""}${summaryText(value, kind).replace(/^-/, "−")}`;
+    const table = (t) => `<h2>${esc(t.title)}</h2>${t.rows.length ? `<table><thead><tr>${t.head.map((h, i) => `<th${i >= t.numericFrom ? ' class="num"' : ""}>${esc(h)}</th>`).join("")}</tr></thead><tbody>${t.rows.map((r) => `<tr>${r.map((v, i) => `<td${i >= t.numericFrom ? ' class="num"' : ""}>${esc(cellText(v))}</td>`).join("")}</tr>`).join("")}</tbody></table>` : '<p class="empty">Žádná data.</p>'}`;
+    w.document.write(`<!doctype html><html lang="cs"><head><meta charset="utf-8"><title>${esc(reportTitle(s, title))}</title><style>
+      @page{size:A4;margin:14mm 14mm 16mm}
+      *{box-sizing:border-box}
+      body{font-family:system-ui,"Segoe UI",Arial,sans-serif;color:#000;margin:0;padding:16px;font-size:11.5px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+      @media print{body{padding:0}}
+      header{border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:12px}
+      .org{font-size:10px;text-transform:uppercase;letter-spacing:.06em}
+      h1{font-size:20px;margin:3px 0 4px}
+      .meta{font-size:11px;line-height:1.5}
+      .note{border:1.5px solid #000;padding:6px 9px;margin:10px 0;font-size:11px}
+      h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;margin:16px 0 5px;break-after:avoid}
+      table{width:100%;border-collapse:collapse;break-inside:auto}
+      tr{break-inside:avoid}
+      th,td{padding:4px 7px;text-align:left;vertical-align:top;border-bottom:1px solid #000}
+      thead th{border-top:1.5px solid #000;border-bottom:1.5px solid #000;font-weight:700;font-size:10.5px}
+      td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+      .summary{width:auto;min-width:60%}
+      .summary td:first-child{padding-right:28px}
+      .summary td{border-bottom:1px dotted #000}
+      .balances{display:grid;grid-template-columns:1fr 1fr;gap:12px;break-inside:avoid}
+      .balance{border:1.5px solid #000;border-radius:6px;padding:9px 12px 8px}
+      .balance .label{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em}
+      .balance .hint{font-size:10px;font-weight:400;text-transform:none;letter-spacing:0}
+      .balance .value{font-size:22px;font-weight:700;margin:3px 0 6px;font-variant-numeric:tabular-nums}
+      .balance table td{border-bottom:1px dotted #000;padding:3px 0}
+      .balance table tr:last-child td{border-bottom:0}
+      .empty{margin:2px 0;font-style:italic}
+      footer{margin-top:18px;border-top:1px solid #000;padding-top:5px;font-size:9.5px}
+    </style></head><body>
+      <header><div class="org">${esc(config.organization?.name || "")}</div><h1>${esc(reportTitle(s, title))}</h1>
+        <div class="meta">Revír: <b>${esc(s.revir)}</b><br>${esc(periodText(s))}<br>Období ${esc(short(s.from))} – ${esc(short(s.to))} · data ze dne ${esc(czDateTime(s.generatedAt))}</div></header>
+      ${sum.awaitingReturn ? `<div class="note"><b>Uzávěrka není konečná:</b> ${esc(sum.awaitingReturn)} místenek lze ještě odevzdat (nejpozději ${esc(short(sum.returnDeadline))}); úlovky z nich se do čísel promítnou po odevzdání.</div>` : ""}
+      <h2>Souhrn</h2><table class="summary"><tbody>${summary.map(([label, value, kind]) => `<tr><td>${esc(label)}</td><td class="num"><b>${esc(summaryText(value, kind))}</b></td></tr>`).join("")}</tbody></table>
+      <h2>Bilance</h2><div class="balances">${balances.map((b) => `<div class="balance"><div class="label">${esc(b.title)} <span class="hint">(${esc(b.hint)})</span></div><div class="value">${esc(signed(b.value, b.kind))}</div>
+        <table><tbody>${b.parts.map(([label, value, kind], i) => `<tr><td>${i ? "− " : ""}${esc(label)}</td><td class="num">${esc(summaryText(value, kind))}</td></tr>`).join("")}</tbody></table></div>`).join("")}</div>
+      ${tables.map(table).join("")}
+      <footer>Hmotnost úlovků jen z vyplněných nebo dopočtených hodnot – skutečně odebrané množství může být vyšší. · Vytištěno ${esc(new Date().toLocaleString("cs-CZ", { timeZone: "Europe/Prague" }))}</footer>
+    </body></html>`);
+    w.document.close();
+    w.focus();
+    setTimeout(() => w.print(), 300);
+  }
+  function downloadReportCsv(s, title) {
+    const { summary, balances, tables } = reportTables(s);
+    const csvCell = (v) => { const text = v && typeof v === "object" && "czk" in v ? (v.czk / 100).toFixed(2).replace(".", ",") : typeof v === "number" ? String(v).replace(".", ",") : String(v ?? ""); return /[;"\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text; };
+    const summaryValue = (value, kind) => (kind === "czk" ? { czk: value } : value);
+    const unit = { czk: " (Kč)", kg: " (kg)", pcs: " (ks)", count: "" };
+    const lines = [
+      ["Uzávěrka", reportTitle(s, title)], ["Organizace", config.organization?.name || ""], ["Revír", s.revir], ["Období", `${short(s.from)} – ${short(s.to)}`], ["", periodText(s)], ["Data ze dne", czDateTime(s.generatedAt)],
+      [], ["Souhrn"], ["Ukazatel", "Hodnota"], ...summary.map(([label, value, kind]) => [`${label}${unit[kind]}`, summaryValue(value, kind)]),
+      ...balances.map((b) => [`${b.title}${unit[b.kind]} – ${b.hint}`, summaryValue(b.value, b.kind)]),
+      ...tables.flatMap((t) => [[], [t.title], t.head, ...t.rows])
+    ];
+    const csv = "﻿" + lines.map((row) => row.map(csvCell).join(";")).join("\r\n") + "\r\n";
+    const slug = reportTitle(s, title).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "uzaverka";
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${slug}-${s.from}-${s.to}.csv`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+  function bindReportActions(root, s, title) {
+    qs("[data-report-print]", root)?.addEventListener("click", () => printReport(s, title));
+    qs("[data-report-csv]", root)?.addEventListener("click", () => downloadReportCsv(s, title));
   }
   function renderStatsCharts(s, root) {
     const el = (name) => qs(`[data-chart="${name}"]`, root);
@@ -241,6 +361,7 @@
       const s = await api("/manage/stats", { query });
       qs("#statsOut").innerHTML = statsHtml(s);
       renderStatsCharts(s, qs("#statsOut"));
+      bindReportActions(qs("#statsOut"), s);
     } catch (error) { qs("#statsOut").innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }
   }
   async function listReports() {
@@ -256,6 +377,7 @@
       const report = await api(`/manage/reports/${id}`);
       qs("#statsOut").innerHTML = `<div class="info-box no-print">Uložená uzávěrka – data ze dne vytvoření. <button class="text-button inline-link" type="button" id="backToStats">Zpět na aktuální přehled</button></div>${statsHtml(report.data, report.name)}`;
       renderStatsCharts(report.data, qs("#statsOut"));
+      bindReportActions(qs("#statsOut"), report.data, report.name);
       qs("#backToStats").addEventListener("click", showStats);
       history.replaceState(null, "", `#reports/${id}`);
       qs("#statsOut").scrollIntoView({ behavior: "smooth", block: "start" });
