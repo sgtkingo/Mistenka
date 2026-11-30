@@ -179,6 +179,19 @@
       new MutationObserver((list) => list.forEach((m) => m.addedNodes.forEach((n) => { if (n.nodeType === 1) { if (n.matches("input.date-input")) attachDatePicker(n); else enhanceDateInputs(n); } }))).observe(document.body, { childList: true, subtree: true });
     };
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
+    // Automatické tečky při psaní data (.date-input): „02“ → „02.“, „2.03“ → „2.03.“, třetí číslice bez tečky ji
+    // doplní („020“ → „02.0“), vložené „02031985“ → „02.03.1985“, tečka navíc po automatické se sloučí. Jen při psaní
+    // na konec pole (mazání a úpravy uprostřed nechává být). Zachycení ve fázi capture – ostatní posluchače už vidí
+    // upravenou hodnotu.
+    document.addEventListener("input", (event) => {
+      const input = event.target;
+      if (!input.matches?.("input.date-input") || !String(event.inputType || "").startsWith("insert")) return;
+      const value = input.value;
+      if (input.selectionStart !== value.length) return;
+      let next = value.replace(/^(\d{2})(\d{2})(\d{4})$/, "$1.$2.$3").replace(/^(\d{2})(\d)$/, "$1.$2").replace(/^(\d{1,2}\.)(\d{2})(\d)$/, "$1$2.$3").replace(/\.\.$/, ".");
+      if (/^\d{2}$|^\d{1,2}\.\d{2}$/.test(next)) next += ".";
+      if (next !== value) { input.value = next; input.setSelectionRange(next.length, next.length); }
+    }, true);
   }
   // Heslo: alespoň 8 znaků a shoda s potvrzením. Vrátí chybovou zprávu, nebo "".
   const PASSWORD_MIN = 8;
