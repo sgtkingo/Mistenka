@@ -1,5 +1,5 @@
 // Manažerský portál (správce a admin). Zatím sekce Uživatelé a role (B1); další sekce podle docs/PLAN.md.
-const { qs, qsa, esc, api, loadConfig, showToast, applyBranding, initUserMenu, hasRole, isStaff, ROLE_LABELS, czDate, parseCzDate, czk, czDateTime, ticketState, limitsHtml, qrSvg, ticketCheckUrl } = window.Mistenka;
+const { qs, qsa, esc, api, loadConfig, showToast, applyBranding, initUserMenu, hasRole, isStaff, ROLE_LABELS, czDate, parseCzDate, czk, czDateTime, ticketState, limitsHtml, qrSvg } = window.Mistenka;
 
 let me = null;
 let config = null;
@@ -391,24 +391,49 @@ function handoutHtml(t, handout) {
       <p>${handout ? "Ať si rybář QR naskenuje telefonem – otevře se mu místenka (PDF, odevzdání úlovků). Tento QR se zobrazí jen teď; vytištěný lístek ho obsahuje." : "QR vede na odevzdání úlovků (rybář zadá číslo legitimace)."} Úlovky jde odevzdat i s kódem místenky a číslem legitimace.</p>
       <button class="secondary-button" type="button" id="printHandout">🖨 Vytisknout lístek</button></div></div>`;
 }
+// Tisk lístku: černobílý, bez dlouhých odkazů – jen QR a adresa webu místenky.
 function printHandout(t, handout) {
-  const w = window.open("", "_blank", "width=480,height=720");
+  const w = window.open("", "_blank", "width=480,height=760");
   if (!w) return showToast("Prohlížeč zablokoval okno pro tisk – povolte vyskakovací okna.", "error");
-  const returnUrl = new URL("return.html", location.href).href;
-  const where = `${t.revir.name}${t.subdistrict ? ` (${t.subdistrict.label})` : ""}`;
+  const site = new URL(".", location.href).href.replace(/^https?:\/\//, "").replace(/\/$/, "");
+  const deadline = new Date(Date.parse(t.returnDeadline) - 1).toLocaleDateString("cs-CZ", { timeZone: "Europe/Prague" });
+  const row = (label, value) => `<tr><th>${esc(label)}</th><td>${esc(value)}</td></tr>`;
   w.document.write(`<!doctype html><html lang="cs"><head><meta charset="utf-8"><title>Místenka ${esc(t.code)}</title><style>
-    body{font-family:system-ui,"Segoe UI",Arial,sans-serif;color:#222;margin:20px}.card{border:2px solid #222;border-radius:10px;padding:16px 18px;max-width:340px}
-    .org{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#555}h1{font-size:18px;margin:2px 0 10px}.code{font-size:34px;font-weight:700;letter-spacing:4px;margin:6px 0 4px}
-    .qr svg{width:170px;height:170px;display:block;margin:6px 0}p{font-size:13px;margin:6px 0;line-height:1.4}.muted{color:#555;font-size:11.5px;word-break:break-all}
+    @page{margin:12mm}
+    *{box-sizing:border-box}
+    body{font-family:system-ui,"Segoe UI",Arial,sans-serif;color:#000;margin:16px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    .card{border:1.5px solid #000;border-radius:8px;max-width:340px;overflow:hidden}
+    .head{padding:12px 16px 10px;border-bottom:1.5px solid #000}
+    .org{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;line-height:1.35}
+    h1{font-size:17px;margin:3px 0 0;letter-spacing:.02em}
+    .code-box{padding:12px 16px 4px;text-align:center}
+    .label{font-size:10.5px;text-transform:uppercase;letter-spacing:.08em}
+    .code{font:700 38px/1.1 ui-monospace,"Cascadia Mono",Consolas,monospace;letter-spacing:6px;margin:2px 0 0;padding-left:6px}
+    table{width:100%;border-collapse:collapse;margin:8px 0 2px;font-size:13px}
+    th,td{padding:5px 16px;border-top:1px dotted #000;text-align:left;vertical-align:top}
+    th{font-weight:400;width:42%;white-space:nowrap}td{font-weight:600}
+    .qr-box{display:flex;gap:12px;align-items:center;padding:12px 16px;border-top:1.5px solid #000}
+    .qr-box svg{width:118px;height:118px;flex:none;display:block}
+    .qr-box b{display:block;font-size:13.5px;margin-bottom:3px}
+    .qr-box p{font-size:12px;line-height:1.4;margin:0}
+    .site{font-weight:600;word-break:break-all}
+    .return{padding:10px 16px 12px;border-top:1.5px solid #000;font-size:12px;line-height:1.45}
+    .return b{font-size:13px}
   </style></head><body><div class="card">
-    <div class="org">${esc(config.organization?.name || "")}</div><h1>Místenka k lovu</h1>
-    <p><b>${esc(`${t.firstName} ${t.lastName}`)}</b> · č. leg. ${esc(t.memberId)}</p>
-    <p>${esc(where)}<br>${esc(czDate(t.date, { weekday: true }))}</p>
-    <div class="code">${esc(t.code)}</div>
-    <div class="qr">${qrSvg(handoutTarget(t, handout), "QR kód místenky")}</div>
-    <p>${handout ? "Naskenujte QR telefonem: místenka (PDF) a odevzdání úlovků." : "Naskenujte QR telefonem pro odevzdání úlovků."}</p>
-    <p><b>Úlovky odevzdejte</b> po skončení lovu, nejpozději do ${esc(new Date(Date.parse(t.returnDeadline) - 1).toLocaleDateString("cs-CZ", { timeZone: "Europe/Prague" }))}: ${esc(returnUrl)} – kód místenky a číslo legitimace.</p>
-    <p class="muted">Kontrola platnosti: ${esc(ticketCheckUrl(t.code))}</p>
+    <div class="head"><div class="org">${esc(config.organization?.name || "")}</div><h1>Místenka k lovu</h1></div>
+    <div class="code-box"><div class="label">Kód místenky</div><div class="code">${esc(t.code)}</div></div>
+    <table>
+      ${row("Rybář", `${t.firstName} ${t.lastName}`)}
+      ${row("Č. legitimace", t.memberId)}
+      ${row("Revír", t.revir.name)}
+      ${t.subdistrict ? row("Podrevír", t.subdistrict.label) : ""}
+      ${row("Den lovu", czDate(t.date, { weekday: true }))}
+    </table>
+    <div class="qr-box">${qrSvg(handoutTarget(t, handout), "QR kód místenky")}
+      <div><b>${handout ? "Místenka v telefonu" : "Odevzdání v telefonu"}</b>
+        <p>${handout ? "Naskenujte QR – otevře se místenka. Můžete ji uložit jako PDF a po lovu v ní odevzdat úlovky." : "Naskenujte QR – otevře se odevzdání místenky, zadáte číslo legitimace."}</p>
+        <p class="site">${esc(site)}</p></div></div>
+    <div class="return"><b>Odevzdání úlovků do ${esc(deadline)}</b><br>Po skončení lovu zapište ponechané ryby (i když jste nic neponechali). Bez QR: na webu místenky zvolte „Vrátit místenku“ a zadejte kód a číslo legitimace.</div>
   </div></body></html>`);
   w.document.close();
   w.focus();
