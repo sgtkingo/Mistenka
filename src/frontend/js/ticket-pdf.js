@@ -1,26 +1,21 @@
-// PDF místenky bez externích knihoven: místenka se vykreslí na plátno (systémové písmo → plná česká diakritika),
-// vloží se do jednostránkového PDF (A4) jako obrázek JPEG a odkazy (kontrola, GPS místa lovu, mapa revíru) zůstanou klikací.
-// Nad obrázkem je neviditelná textová vrstva (jako u PDF s OCR): každý text na stejném místě a se stejnými
-// šířkami znaků, takže údaje jdou označit, kopírovat i vyhledat (Unicode přes ToUnicode, vč. diakritiky).
+// PDF místenky bez externích knihoven – stejný černobílý lístek jako tisk (data z Mistenka.slipData, common.js).
+// Lístek se vykreslí na plátno (systémové písmo → plná česká diakritika) a vloží do jednostránkového PDF (A4) jako
+// obrázek JPEG; šířkou odpovídá A6 (105 mm), aby šel vystřihnout. Bez klikacích odkazů – interaktivní informace
+// (GPS, mapa, odkazy) jsou jen v e-mailu. Nad obrázkem je neviditelná textová vrstva (jako u PDF s OCR): každý text
+// na stejném místě a se stejnými šířkami znaků, takže údaje jdou označit, kopírovat i vyhledat (Unicode přes ToUnicode).
 (function () {
   const W = 1240; // A4 při ~150 DPI
   const H = 1754;
   const PT = 595 / W; // převod px plátna → body PDF
-  const FONT = '"Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
-  const COL = { brand: "#0075de", brandDark: "#005bab", ink: "#252321", muted: "#6d6862", line: "#e6e4e0", soft: "#f6f5f4", okBg: "#eef8f1", ok: "#17803f", test: "#c2610c" };
-  // Razítko pro místenky, které už neplatí pro lov.
-  const STAMPS = { expired_returned: ["ODEVZDANÁ", "#17803f"], seized: ["ZADRŽENÁ", "#b52f27"], cancelled: ["ZRUŠENÁ", "#b52f27"], closed_unreturned: ["NEODEVZDANÁ", "#b52f27"], payment_expired: ["NEZAPLACENÁ", "#b52f27"] };
+  const FONT = 'system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+  const MONO = 'ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace';
+  const CARD = 340; // šířka lístku v px tisku (CSS)
+  const SCALE = 620 / CARD; // 620 px plátna ≈ 105 mm (A6)
 
-  function roundRect(ctx, x, y, w, h, r, fill, stroke) {
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, r);
-    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); }
-  }
   let textRuns = []; // textová vrstva PDF: { chars: [[znak, šířka px]], x, y, size, m (transformace plátna) }
-  function text(ctx, value, x, y, { size = 24, weight = 400, color = COL.ink, align = "left", spacing = 0 } = {}) {
+  function text(ctx, value, x, y, { size = 13, weight = 400, align = "left", spacing = 0, font = FONT, color = "#000" } = {}) {
     const str = String(value ?? "");
-    ctx.font = `${weight} ${size}px ${FONT}`;
+    ctx.font = `${weight} ${size}px ${font}`;
     ctx.fillStyle = color;
     ctx.textAlign = align;
     ctx.textBaseline = "alphabetic";
@@ -35,30 +30,36 @@
     const t = ctx.getTransform();
     textRuns.push({ chars, x: startX, y, size, m: [t.a, t.b, t.c, t.d, t.e, t.f] });
   }
-  // Zalomení textu do šířky; vrátí y pod posledním řádkem.
-  function wrap(ctx, value, x, y, maxWidth, { size = 22, lineHeight = 1.45, color = COL.ink, weight = 400 } = {}) {
+  // Zalomení textu do šířky (y = účaří prvního řádku); vrátí účaří posledního řádku.
+  function wrap(ctx, value, x, y, maxWidth, { size = 12, lineHeight = 1.4, weight = 400, spacing = 0 } = {}) {
     ctx.font = `${weight} ${size}px ${FONT}`;
-    const words = String(value).split(/\s+/);
+    const measure = (str) => ctx.measureText(str).width + spacing * str.length;
+    const lines = [];
     let line = "";
-    for (const word of words) {
-      const test = line ? `${line} ${word}` : word;
-      if (ctx.measureText(test).width > maxWidth && line) {
-        text(ctx, line, x, y, { size, color, weight });
-        y += size * lineHeight;
-        line = word;
-      } else line = test;
+    for (const word of String(value).split(/\s+/).filter(Boolean)) {
+      const next = line ? `${line} ${word}` : word;
+      if (measure(next) > maxWidth && line) { lines.push(line); line = word; } else line = next;
     }
-    if (line) { text(ctx, line, x, y, { size, color, weight }); y += size * lineHeight; }
-    return y;
+    if (line) lines.push(line);
+    lines.forEach((l, i) => text(ctx, l, x, y + i * size * lineHeight, { size, weight, spacing }));
+    return y + (lines.length - 1) * size * lineHeight;
   }
-  function field(ctx, label, value, x, y, width) {
-    text(ctx, label.toUpperCase(), x, y, { size: 17, weight: 600, color: COL.muted, spacing: 1.5 });
-    return wrap(ctx, value, x, y + 36, width, { size: 27, weight: 600 });
+  function rule(ctx, y, { width = 1.5, dotted = false } = {}) {
+    ctx.save();
+    ctx.strokeStyle = "#000";
+    ctx.lineWidth = width;
+    if (dotted) ctx.setLineDash([1, 2]);
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(CARD, y);
+    ctx.stroke();
+    ctx.restore();
   }
 
-  // testMode = falešná banka (testovací web): oranžová hlavička a razítko „TEST – NEPLATÍ“.
-  function drawTicket({ ticket, revir, organization, checkUrl, hours, testMode = false, mapUrl = "" }) {
-    const { czDate, qrMatrix, subdistrictLabel, subdistrictTitle, czk, fishingPlace, gpsText, mapyUrl } = window.Mistenka;
+  // ticket = OwnerTicket; organization = { name, shortName }; testMode = testovací web (pruh „neplatí k lovu“).
+  function drawTicket({ ticket, organization = {}, testMode = false }) {
+    const { slipData, issuedSlipOptions, qrMatrix } = window.Mistenka;
+    const d = slipData(ticket, { organization: organization.name || organization.shortName || "", testMode, ...issuedSlipOptions(ticket) });
     textRuns = [];
     const canvas = document.createElement("canvas");
     canvas.width = W;
@@ -66,128 +67,80 @@
     const ctx = canvas.getContext("2d");
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, W, H);
+    // Souřadnice lístku v px tisku (šířka 340), nahoře uprostřed stránky.
+    ctx.translate((W - CARD * SCALE) / 2, 90);
+    ctx.scale(SCALE, SCALE);
+    const P = 16; // vodorovné odsazení
 
     // Hlavička
-    const M = 80;
-    roundRect(ctx, M, 70, W - 2 * M, 120, 22, testMode ? COL.test : COL.brand);
-    roundRect(ctx, M + 34, 104, 52, 52, 12, "#fff");
-    text(ctx, "⌁", M + 60, 145, { size: 38, weight: 700, color: testMode ? COL.test : COL.brand, align: "center" });
-    text(ctx, "Místenka", M + 106, 142, { size: 38, weight: 700, color: "#fff" });
-    text(ctx, testMode ? "TESTOVACÍ VERZE" : organization.shortName, W - M - 34, 128, { size: 22, weight: testMode ? 700 : 400, color: testMode ? "#fff" : "#d6e9fd", align: "right" });
-    text(ctx, testMode ? "neopravňuje k lovu" : "rybářská místenka", W - M - 34, 158, { size: 20, color: testMode ? "#fde3c8" : "#d6e9fd", align: "right" });
-
-    // Revír
-    let y = 268;
-    text(ctx, [revir.name, revir.number].filter(Boolean).join(" · "), M, y, { size: 40, weight: 700 });
-    const sub = subdistrictLabel(revir, ticket);
-    const kind = [revir.kind, revir.union].filter(Boolean).join(" · ");
+    let y = 12 + 10.5;
+    y = wrap(ctx, d.organization.toUpperCase(), P, y, CARD - 2 * P, { size: 10.5, lineHeight: 1.35, spacing: 0.63 });
+    y += 3 + 17;
+    text(ctx, "Místenka k lovu", P, y, { size: 17, weight: 700, spacing: 0.34 });
+    y += 10;
+    rule(ctx, y);
+    // Kód
+    y += 12 + 10.5;
+    text(ctx, "KÓD MÍSTENKY", CARD / 2, y, { size: 10.5, align: "center", spacing: 0.84 });
     y += 40;
-    if (sub || kind) text(ctx, [sub && `${subdistrictTitle(revir, ticket)} ${sub}`, kind].filter(Boolean).join("  ·  "), M, y, { size: 22, color: COL.muted });
-
-    // Kód + QR
-    y = 350;
-    const qrSize = 330;
-    const qrX = W - M - qrSize;
-    roundRect(ctx, M, y, qrX - M - 40, qrSize, 20, COL.okBg);
-    text(ctx, "KÓD MÍSTENKY", M + 36, y + 62, { size: 19, weight: 600, color: COL.muted, spacing: 2 });
-    text(ctx, ticket.code, M + 36, y + 160, { size: 96, weight: 700, color: COL.ok, spacing: 14 });
-    text(ctx, czDate(ticket.date, { weekday: true }), M + 36, y + 232, { size: 32, weight: 600 });
-    if (hours) text(ctx, `Doba lovu ${hours}`, M + 36, y + 280, { size: 24, color: COL.muted });
-
-    roundRect(ctx, qrX, y, qrSize, qrSize, 20, "#fff", COL.line);
-    const qr = qrMatrix(checkUrl);
-    const cell = (qrSize - 40) / qr.size;
-    ctx.fillStyle = "#000";
-    for (let r = 0; r < qr.size; r++) for (let c = 0; c < qr.size; c++) if (qr.isDark(r, c)) ctx.fillRect(qrX + 20 + c * cell, y + 20 + r * cell, Math.ceil(cell), Math.ceil(cell));
-    text(ctx, "Naskenujte pro kontrolu místenky", qrX + qrSize / 2, y + qrSize + 34, { size: 18, color: COL.muted, align: "center" });
-
+    text(ctx, d.code, CARD / 2 + 3, y, { size: 38, weight: 700, align: "center", spacing: 6, font: MONO });
+    y += 14;
+    // Pruh se stavem (místenka neplatí k lovu / testovací web) – černý s bílým textem, kód zůstane čitelný.
+    if (d.band) {
+      y += 8;
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, y, CARD, 24);
+      text(ctx, d.band, CARD / 2, y + 16.5, { size: 12, weight: 700, align: "center", spacing: 1.44, color: "#fff" });
+      y += 24;
+    }
     // Údaje
-    y = 790;
-    ctx.fillStyle = COL.line;
-    ctx.fillRect(M, y - 50, W - 2 * M, 2);
-    const colW = (W - 2 * M - 40) / 2;
-    const left = field(ctx, "Rybář", `${ticket.firstName} ${ticket.lastName}`, M, y, colW);
-    const right = field(ctx, "Číslo členské legitimace", ticket.memberId, M + colW + 40, y, colW);
-    y = Math.max(left, right) + 34;
-    const price = ticket.voucherUsed ? "dárkový poukaz" : czk(ticket.priceHalere);
-    const issued = ticket.issuedAt ? new Date(ticket.issuedAt).toLocaleString("cs-CZ", { timeZone: "Europe/Prague", day: "numeric", month: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
-    const left2 = field(ctx, "Cena", price, M, y, colW);
-    const right2 = field(ctx, "Vystaveno", issued, M + colW + 40, y, colW);
-    y = Math.max(left2, right2) + 14;
-
-    // Místo lovu (zvýrazněné): podrevír místenky, jinak celý revír; GPS a interaktivní mapa jako klikací odkazy
-    // (mapa jen odkazem – podklad Mapy.com se do PDF vkládat nesmí).
-    const place = fishingPlace(revir, ticket.subdistrict?.number);
-    const placeLinks = [];
-    const boxH = place.gps || mapUrl ? 150 : 112;
-    roundRect(ctx, M, y, W - 2 * M, boxH, 18, "#eef6fe", COL.brand);
-    text(ctx, "MÍSTO LOVU", M + 30, y + 40, { size: 17, weight: 600, color: COL.muted, spacing: 1.5 });
-    text(ctx, place.title, M + 30, y + 86, { size: 34, weight: 700, color: COL.brandDark });
-    if (place.gps || mapUrl) {
-      let x = M + 30;
-      const lineY = y + 126;
-      if (place.gps) {
-        text(ctx, "GPS", x, lineY, { size: 21, weight: 600, color: COL.muted });
-        x += ctx.measureText("GPS").width + 10;
-        const label = `${gpsText(place.gps)} ↗`;
-        text(ctx, label, x, lineY, { size: 21, weight: 600, color: COL.brand });
-        const w = ctx.measureText(label).width;
-        placeLinks.push({ x, y: lineY - 24, w, h: 32, url: mapyUrl(place.gps.lat, place.gps.lon, 16) });
-        x += w + 36;
-      }
-      if (mapUrl) {
-        const label = "Interaktivní mapa revíru →";
-        text(ctx, label, x, lineY, { size: 21, weight: 600, color: COL.brand });
-        placeLinks.push({ x, y: lineY - 24, w: ctx.measureText(label).width, h: 32, url: mapUrl });
-      }
+    y += 8;
+    for (const [label, value] of d.rows) {
+      rule(ctx, y, { width: 1, dotted: true });
+      const base = y + 5 + 13;
+      text(ctx, label, P, base, { size: 13 });
+      const last = wrap(ctx, value, CARD * 0.42 + P, base, CARD - CARD * 0.42 - 2 * P, { size: 13, weight: 600, lineHeight: 1.3 });
+      y = last + 3 + 5;
     }
-    y += boxH + 50;
+    y += 2;
+    rule(ctx, y);
+    // QR s vysvětlením
+    const qrTop = y + 12;
+    const QR = 118;
+    const qr = qrMatrix(d.qr.url);
+    const margin = 2;
+    const cell = QR / (qr.size + 2 * margin);
+    ctx.fillStyle = "#000";
+    for (let r = 0; r < qr.size; r++) for (let c = 0; c < qr.size; c++) if (qr.isDark(r, c)) ctx.fillRect(P + (c + margin) * cell, qrTop + (r + margin) * cell, cell + 0.02, cell + 0.02);
+    const tx = P + QR + 12;
+    const tw = CARD - tx - P;
+    // Text svisle na střed QR (odhad výšky: nadpis + řádky textu + adresa).
+    ctx.font = `400 12px ${FONT}`;
+    let lines = 1;
+    let line = "";
+    for (const word of d.qr.text.split(/\s+/)) { const next = line ? `${line} ${word}` : word; if (ctx.measureText(next).width > tw && line) { lines += 1; line = word; } else line = next; }
+    const blockH = 13.5 + 3 + lines * 12 * 1.4 + 4 + 12 * 1.4;
+    let ty = qrTop + Math.max(0, (QR - blockH) / 2) + 13.5;
+    text(ctx, d.qr.title, tx, ty, { size: 13.5, weight: 700 });
+    ty = wrap(ctx, d.qr.text, tx, ty + 3 + 12 * 1.1, tw, { size: 12 });
+    text(ctx, d.site, tx, ty + 4 + 12 * 1.4, { size: 12, weight: 600 });
+    y = qrTop + Math.max(QR, blockH) + 12;
+    rule(ctx, y);
+    // Odevzdání
+    y += 10 + 13;
+    text(ctx, d.returnTitle, P, y, { size: 13, weight: 700 });
+    y = wrap(ctx, d.returnText, P, y + 12 * 1.45, CARD - 2 * P, { size: 12, lineHeight: 1.45 });
+    y += 12;
+    // Rámeček lístku
+    ctx.save();
+    ctx.strokeStyle = "#000";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(0.75, 0.75, CARD - 1.5, y, 8);
+    ctx.stroke();
+    ctx.restore();
 
-    // Než vyrazíte / po lovu
-    ctx.fillStyle = COL.line;
-    ctx.fillRect(M, y - 20, W - 2 * M, 2);
-    y += 34;
-    text(ctx, "Než vyrazíte", M, y, { size: 26, weight: 700 });
-    y += 44;
-    const checks = ["Mějte u sebe platný rybářský lístek a povolenku – místenka je nenahrazuje.", `Místenka platí jen pro uvedený den a ${place.subdistrict ? "podrevír" : "revír"}.`, "Každou ponechanou rybu ihned zapište do povolenky."];
-    for (const item of checks) {
-      text(ctx, "✓", M, y, { size: 24, weight: 700, color: COL.ok });
-      y = wrap(ctx, item, M + 38, y, W - 2 * M - 38, { size: 22 }) + 6;
-    }
-    y += 18;
-    text(ctx, "Po skončení lovu", M, y, { size: 26, weight: 700 });
-    y += 44;
-    y = wrap(ctx, `Místenku odevzdejte ještě týž den: na webu zvolte „Vrátit místenku“, načtěte tento QR kód nebo zadejte kód ${ticket.code} a zapište ponechané ryby (nebo „žádná ponechaná ryba“). Opožděně ji lze odevzdat do ${revir.lateReturnDays} dnů, pak se uzavře jako neodevzdaná.`, M, y, W - 2 * M, { size: 22 });
-
-    // Patička
-    roundRect(ctx, M, H - 190, W - 2 * M, 110, 16, COL.soft);
-    text(ctx, organization.name || organization.shortName, M + 30, H - 145, { size: 19, weight: 600 });
-    const contact = [organization.contact?.email, organization.contact?.phone].filter(Boolean).join(" · ");
-    if (contact) text(ctx, contact, M + 30, H - 117, { size: 18, color: COL.muted });
-    text(ctx, checkUrl, M + 30, H - 92, { size: 16, color: COL.brand });
-
-    // Razítko stavu (místenka už neplatí pro lov)
-    const stamp = STAMPS[ticket.status] || (testMode ? ["TEST – NEPLATÍ", COL.test] : null);
-    if (stamp) {
-      // Přes blok s kódem, ne přes QR (ten musí zůstat čitelný).
-      ctx.save();
-      ctx.translate(M + (qrX - M - 40) / 2, 350 + qrSize / 2);
-      ctx.rotate(-0.14);
-      ctx.globalAlpha = 0.88;
-      // Písmo se zmenší, aby se razítko vešlo do bloku s kódem.
-      const maxW = qrX - M - 100;
-      const measure = (px) => { ctx.font = `800 ${px}px ${FONT}`; if ("letterSpacing" in ctx) ctx.letterSpacing = "4px"; const w = ctx.measureText(stamp[0]).width; if ("letterSpacing" in ctx) ctx.letterSpacing = "0px"; return w; };
-      const size = Math.min(72, Math.floor(72 * maxW / (measure(72) + 60)));
-      const tw = measure(size) + 60;
-      roundRect(ctx, -tw / 2, -size * 1.05, tw, size * 1.5, 14, "rgba(255,255,255,.75)");
-      ctx.strokeStyle = stamp[1];
-      ctx.lineWidth = 7;
-      ctx.strokeRect(-tw / 2, -size * 1.05, tw, size * 1.5);
-      text(ctx, stamp[0], 0, size * 0.32, { size, weight: 800, color: stamp[1], align: "center", spacing: 4 });
-      ctx.restore();
-    }
-    // Klikací oblasti v PDF (QR a odkaz) v pixelech plátna.
-    return { canvas, runs: textRuns, links: [{ x: qrX, y, w: qrSize, h: qrSize, url: checkUrl, top: 350 }, { x: M + 30, y: H - 110, w: W - 2 * M - 60, h: 26, url: checkUrl }, ...placeLinks] };
+    return { canvas, runs: textRuns, links: [] };
   }
 
   // Neviditelná textová vrstva: písmo s vlastním 8bitovým kódováním (kód → znak přes ToUnicode), text režim 3
@@ -222,7 +175,7 @@
     return { font, cmap, content };
   }
 
-  // Jednostránkové PDF s obrázkem JPEG (DCTDecode), neviditelnou textovou vrstvou a odkazy.
+  // Jednostránkové PDF s obrázkem JPEG (DCTDecode), neviditelnou textovou vrstvou a případnými odkazy (links).
   function buildPdf(jpegBytes, links, runs = []) {
     const enc = new TextEncoder();
     const parts = [];

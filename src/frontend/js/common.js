@@ -314,6 +314,74 @@
     const total = size + margin * 2;
     return `<svg class="qr-svg" viewBox="0 0 ${total} ${total}" role="img" aria-label="${esc(label || "QR kód")}" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#fff"/><path d="${path}" fill="#000"/></svg>`;
   }
+  // ---------- tisk a PDF místenky (lístek, černobílý) ----------
+  // Jeden vzhled pro tisk (printTicketSlip) i PDF (ticket-pdf.js) – místenka z webu i ručně vystavená bez e-mailu:
+  // kód, údaje, QR s krátkým vysvětlením a jen adresa webu (žádné dlouhé odkazy), termín a postup odevzdání.
+  // Interaktivní informace (GPS, mapa, odkazy) jsou jen v e-mailu. qr = { url, title, text }; returnText = jak odevzdat.
+  // Pruh pod kódem pro místenku, která neplatí k lovu (stav), nebo z testovacího webu.
+  const SLIP_STATES = { expired_returned: "ODEVZDANÁ", seized: "ZADRŽENÁ", cancelled: "ZRUŠENÁ", closed_unreturned: "NEODEVZDANÁ", payment_expired: "NEZAPLACENÁ", pending_payment: "ČEKÁ NA PLATBU" };
+  function slipData(ticket, { organization = "", qr, returnText, testMode = false }) {
+    const deadline = ticket.returnDeadline ? new Date(Date.parse(ticket.returnDeadline) - 1).toLocaleDateString("cs-CZ", { timeZone: "Europe/Prague" }) : "";
+    const revirName = [ticket.revir?.name, ticket.revir?.number ? `č. ${ticket.revir.number}` : ""].filter(Boolean).join(" · ");
+    return {
+      organization, code: ticket.code, qr, returnText,
+      site: new URL(".", location.href).href.replace(/^https?:\/\//, "").replace(/\/$/, ""),
+      rows: [["Rybář", `${ticket.firstName} ${ticket.lastName}`], ["Č. legitimace", ticket.memberId], ["Revír", revirName], ...(ticket.subdistrict ? [["Podrevír", ticket.subdistrict.label]] : []), ["Den lovu", czDate(ticket.date, { weekday: true })]],
+      returnTitle: `Odevzdání úlovků${deadline ? ` do ${deadline}` : ""}`,
+      band: SLIP_STATES[ticket.status] ? `${SLIP_STATES[ticket.status]} · NEPLATÍ K LOVU` : testMode ? "TESTOVACÍ VERZE · NEPLATÍ K LOVU" : ""
+    };
+  }
+  // Místenka z webu: QR na kontrolu platnosti (porybný ji ověří, rybář vidí stav) – bez přístupového odkazu, aby
+  // vytištěný papír nikomu nedovolil odevzdat za rybáře.
+  function issuedSlipOptions(ticket) {
+    return {
+      qr: { url: ticketCheckUrl(ticket.code), title: "Kontrola platnosti", text: "Po naskenování QR se zobrazí, zda místenka platí – slouží i porybnému při kontrole." },
+      returnText: ticket.email
+        ? "Po skončení lovu zapište ponechané ryby (i když jste nic neponechali) odkazem z e-mailu s místenkou, nebo na webu místenky zvolte „Vrátit místenku“ a zadejte kód a číslo legitimace."
+        : "Po skončení lovu zapište ponechané ryby (i když jste nic neponechali): na webu místenky zvolte „Vrátit místenku“ a zadejte kód a číslo legitimace."
+    };
+  }
+  // Tisk v novém okně. Vrací false, když prohlížeč okno zablokoval.
+  function printTicketSlip(ticket, options) {
+    const d = slipData(ticket, options);
+    const w = window.open("", "_blank", "width=480,height=760");
+    if (!w) { showToast("Prohlížeč zablokoval okno pro tisk – povolte vyskakovací okna.", "error"); return false; }
+    w.document.write(`<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Místenka ${esc(d.code)}</title><style>
+      @page{margin:12mm}
+      *{box-sizing:border-box}
+      body{font-family:system-ui,"Segoe UI",Arial,sans-serif;color:#000;margin:16px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+      .card{border:1.5px solid #000;border-radius:8px;max-width:340px;overflow:hidden}
+      .head{padding:12px 16px 10px;border-bottom:1.5px solid #000}
+      .org{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;line-height:1.35}
+      h1{font-size:17px;margin:3px 0 0;letter-spacing:.02em}
+      .code-box{padding:12px 16px 4px;text-align:center}
+      .label{font-size:10.5px;text-transform:uppercase;letter-spacing:.08em}
+      .code{font:700 38px/1.1 ui-monospace,"Cascadia Mono",Consolas,monospace;letter-spacing:6px;margin:2px 0 0;padding-left:6px}
+      .band{background:#000;color:#fff;text-align:center;font-size:12px;font-weight:700;letter-spacing:.12em;padding:5px 8px;margin-top:8px}
+      table{width:100%;border-collapse:collapse;margin:8px 0 2px;font-size:13px}
+      th,td{padding:5px 16px;border-top:1px dotted #000;text-align:left;vertical-align:top}
+      th{font-weight:400;width:42%;white-space:nowrap}td{font-weight:600}
+      .qr-box{display:flex;gap:12px;align-items:center;padding:12px 16px;border-top:1.5px solid #000}
+      .qr-box svg{width:118px;height:118px;flex:none;display:block}
+      .qr-box b{display:block;font-size:13.5px;margin-bottom:3px}
+      .qr-box p{font-size:12px;line-height:1.4;margin:0}
+      .site{font-weight:600;word-break:break-all;margin-top:4px!important}
+      .return{padding:10px 16px 12px;border-top:1.5px solid #000;font-size:12px;line-height:1.45}
+      .return b{font-size:13px}
+    </style></head><body><div class="card">
+      <div class="head"><div class="org">${esc(d.organization)}</div><h1>Místenka k lovu</h1></div>
+      <div class="code-box"><div class="label">Kód místenky</div><div class="code">${esc(d.code)}</div></div>${d.band ? `<div class="band">${esc(d.band)}</div>` : ""}
+      <table>${d.rows.map(([label, value]) => `<tr><th>${esc(label)}</th><td>${esc(value)}</td></tr>`).join("")}</table>
+      <div class="qr-box">${qrSvg(d.qr.url, "QR kód místenky")}
+        <div><b>${esc(d.qr.title)}</b><p>${esc(d.qr.text)}</p><p class="site">${esc(d.site)}</p></div></div>
+      <div class="return"><b>${esc(d.returnTitle)}</b><br>${esc(d.returnText)}</div>
+    </div></body></html>`);
+    w.document.close();
+    w.focus();
+    setTimeout(() => w.print(), 300);
+    return true;
+  }
+  const printIssuedTicket = (ticket, organization, testMode = false) => printTicketSlip(ticket, { organization, testMode, ...issuedSlipOptions(ticket) });
   // ---------- čtečka QR kódu místenky (kamera) ----------
   // Dekódování: vestavěné BarcodeDetector (Chrome/Edge na Androidu, macOS), jinde knihovna jsQR (vendor/jsqr.js,
   // načte se až při prvním skenování) – funguje tak i v Safari na iPhonu a ve Firefoxu. Kamera vyžaduje HTTPS.
@@ -801,7 +869,7 @@
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", addBugButton); else addBugButton();
 
-  window.Mistenka = { infoTip, icon, rodIcon, hasGps, gpsText, mapyUrl, gpsLink, fishingPlace, gpsPlaces, gpsListHtml, openBugReport, logEvent, qs, qsa, esc, api, ApiError, loadConfig, selectedRevir, revirUrl, czDate, dayInfo, czk, czDateTime, fishingHours, subdistrictLabel, subdistrictTitle, plural, findSpecies, catchProblem, catchOutlier, catchLimits, seasonText, normalizeMemberId, isMemberId, credentialsFor, saveToken, rememberMemberId, qrMatrix, qrSvg, ticketCheckUrl, showToast, applyBranding, loadSession, setSession, setSessionUser, hasRole, isStaff, renderUserMenu, initUserMenu, ticketState, ROLE_LABELS, parseCzDate, formatCzDate, passwordProblem, limitsHtml, attachSpeciesSuggest, attachQrScanner, attachMemberIdScanner, codeFromQr, memberIdFromBarcode, roleBadge, roleBadges };
+  window.Mistenka = { infoTip, icon, rodIcon, hasGps, gpsText, mapyUrl, gpsLink, fishingPlace, gpsPlaces, gpsListHtml, openBugReport, logEvent, qs, qsa, esc, api, ApiError, loadConfig, selectedRevir, revirUrl, czDate, dayInfo, czk, czDateTime, fishingHours, subdistrictLabel, subdistrictTitle, plural, findSpecies, catchProblem, catchOutlier, catchLimits, seasonText, normalizeMemberId, isMemberId, credentialsFor, saveToken, rememberMemberId, qrMatrix, qrSvg, ticketCheckUrl, printTicketSlip, printIssuedTicket, slipData, issuedSlipOptions, showToast, applyBranding, loadSession, setSession, setSessionUser, hasRole, isStaff, renderUserMenu, initUserMenu, ticketState, ROLE_LABELS, parseCzDate, formatCzDate, passwordProblem, limitsHtml, attachSpeciesSuggest, attachQrScanner, attachMemberIdScanner, codeFromQr, memberIdFromBarcode, roleBadge, roleBadges };
 })();
 
 // Pole s číslem členské legitimace (max. 8 znaků): ponechá jen číslice, aby vložené „1234 5678“ nepřišlo o číslici.

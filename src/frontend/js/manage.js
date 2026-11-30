@@ -391,53 +391,13 @@ function handoutHtml(t, handout) {
       <p>${handout ? "Ať si rybář QR naskenuje telefonem – otevře se mu místenka (PDF, odevzdání úlovků). Tento QR se zobrazí jen teď; vytištěný lístek ho obsahuje." : "QR vede na odevzdání úlovků (rybář zadá číslo legitimace)."} Úlovky jde odevzdat i s kódem místenky a číslem legitimace.</p>
       <button class="secondary-button" type="button" id="printHandout">🖨 Vytisknout lístek</button></div></div>`;
 }
-// Tisk lístku: černobílý, bez dlouhých odkazů – jen QR a adresa webu místenky.
+// Tisk lístku pro rybáře bez e-mailu (vzhled sdílený s tiskem místenky z webu, viz common.js).
 function printHandout(t, handout) {
-  const w = window.open("", "_blank", "width=480,height=760");
-  if (!w) return showToast("Prohlížeč zablokoval okno pro tisk – povolte vyskakovací okna.", "error");
-  const site = new URL(".", location.href).href.replace(/^https?:\/\//, "").replace(/\/$/, "");
-  const deadline = new Date(Date.parse(t.returnDeadline) - 1).toLocaleDateString("cs-CZ", { timeZone: "Europe/Prague" });
-  const row = (label, value) => `<tr><th>${esc(label)}</th><td>${esc(value)}</td></tr>`;
-  w.document.write(`<!doctype html><html lang="cs"><head><meta charset="utf-8"><title>Místenka ${esc(t.code)}</title><style>
-    @page{margin:12mm}
-    *{box-sizing:border-box}
-    body{font-family:system-ui,"Segoe UI",Arial,sans-serif;color:#000;margin:16px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-    .card{border:1.5px solid #000;border-radius:8px;max-width:340px;overflow:hidden}
-    .head{padding:12px 16px 10px;border-bottom:1.5px solid #000}
-    .org{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;line-height:1.35}
-    h1{font-size:17px;margin:3px 0 0;letter-spacing:.02em}
-    .code-box{padding:12px 16px 4px;text-align:center}
-    .label{font-size:10.5px;text-transform:uppercase;letter-spacing:.08em}
-    .code{font:700 38px/1.1 ui-monospace,"Cascadia Mono",Consolas,monospace;letter-spacing:6px;margin:2px 0 0;padding-left:6px}
-    table{width:100%;border-collapse:collapse;margin:8px 0 2px;font-size:13px}
-    th,td{padding:5px 16px;border-top:1px dotted #000;text-align:left;vertical-align:top}
-    th{font-weight:400;width:42%;white-space:nowrap}td{font-weight:600}
-    .qr-box{display:flex;gap:12px;align-items:center;padding:12px 16px;border-top:1.5px solid #000}
-    .qr-box svg{width:118px;height:118px;flex:none;display:block}
-    .qr-box b{display:block;font-size:13.5px;margin-bottom:3px}
-    .qr-box p{font-size:12px;line-height:1.4;margin:0}
-    .site{font-weight:600;word-break:break-all}
-    .return{padding:10px 16px 12px;border-top:1.5px solid #000;font-size:12px;line-height:1.45}
-    .return b{font-size:13px}
-  </style></head><body><div class="card">
-    <div class="head"><div class="org">${esc(config.organization?.name || "")}</div><h1>Místenka k lovu</h1></div>
-    <div class="code-box"><div class="label">Kód místenky</div><div class="code">${esc(t.code)}</div></div>
-    <table>
-      ${row("Rybář", `${t.firstName} ${t.lastName}`)}
-      ${row("Č. legitimace", t.memberId)}
-      ${row("Revír", t.revir.name)}
-      ${t.subdistrict ? row("Podrevír", t.subdistrict.label) : ""}
-      ${row("Den lovu", czDate(t.date, { weekday: true }))}
-    </table>
-    <div class="qr-box">${qrSvg(handoutTarget(t, handout), "QR kód místenky")}
-      <div><b>${handout ? "Místenka v telefonu" : "Odevzdání v telefonu"}</b>
-        <p>${handout ? "Naskenujte QR – otevře se místenka. Můžete ji uložit jako PDF a po lovu v ní odevzdat úlovky." : "Naskenujte QR – otevře se odevzdání místenky, zadáte číslo legitimace."}</p>
-        <p class="site">${esc(site)}</p></div></div>
-    <div class="return"><b>Odevzdání úlovků do ${esc(deadline)}</b><br>Po skončení lovu zapište ponechané ryby (i když jste nic neponechali). Bez QR: na webu místenky zvolte „Vrátit místenku“ a zadejte kód a číslo legitimace.</div>
-  </div></body></html>`);
-  w.document.close();
-  w.focus();
-  setTimeout(() => w.print(), 300);
+  window.Mistenka.printTicketSlip(t, { organization: config.organization?.name || "", testMode: Boolean(config.testMode),
+    qr: handout
+      ? { url: handoutTarget(t, handout), title: "Místenka v telefonu", text: "Naskenujte QR – otevře se místenka. Můžete ji uložit jako PDF a po lovu v ní odevzdat úlovky." }
+      : { url: handoutTarget(t, handout), title: "Odevzdání v telefonu", text: "Naskenujte QR – otevře se odevzdání místenky, zadáte číslo legitimace." },
+    returnText: "Po skončení lovu zapište ponechané ryby (i když jste nic neponechali). Bez QR: na webu místenky zvolte „Vrátit místenku“ a zadejte kód a číslo legitimace." });
 }
 async function openTicket(code, { handout = null } = {}) {
   const dialog = qs("#ticketDialog");
@@ -479,7 +439,7 @@ async function openTicket(code, { handout = null } = {}) {
         ${d.manualSale ? `<div><dt>Vystaveno ručně</dt><dd>${esc(d.manualSale.by || "správce")} · ${esc({ cash: "zaplaceno hotově", transfer: "platba převodem", voucher: "poukaz" }[d.manualSale.payment] || "")}${d.manualSale.overCapacity ? " · i nad kapacitu" : ""}</dd></div>` : ""}
         ${t.returnedAt ? `<div><dt>Odevzdáno</dt><dd>${esc(czDateTime(t.returnedAt))}${t.late ? " · opožděně" : ""}</dd></div>` : ""}
       </dl>
-      ${!t.email && t.status !== "cancelled" ? handoutHtml(t, handout) : ""}
+      ${!t.email && t.status !== "cancelled" ? handoutHtml(t, handout) : ["future", "active", "expired_unreturned"].includes(t.status) ? '<p class="ticket-print-row"><button class="secondary-button" type="button" id="printIssued">🖨 Vytisknout místenku</button></p>' : ""}
       ${catchesBlock}
       ${correctionsBlock}
       ${t.seizure ? `<div class="status-error"><b>Zadrženo ${esc(czDateTime(t.seizure.at))}</b><br>${esc(t.seizure.reason)}${t.seizure.place ? ` · ${esc(t.seizure.place)}` : ""}</div>` : ""}
@@ -497,6 +457,7 @@ async function openTicket(code, { handout = null } = {}) {
         <label class="field-label req" for="cancelReason">Důvod</label><input id="cancelReason" maxlength="300"><button class="danger-button" type="button" id="cancelTicket">Zrušit místenku</button></details>` : ""}`;
     qs("#closeDialog").addEventListener("click", () => dialog.close());
     qs("#printHandout")?.addEventListener("click", () => printHandout(t, handout));
+    qs("#printIssued")?.addEventListener("click", () => window.Mistenka.printIssuedTicket(t, config.organization?.name || "", Boolean(config.testMode)));
     // Oprava úlovků v seznamu.
     const section = qs("#catchesSection");
     const suggest = (row) => window.Mistenka.attachSpeciesSuggest(qs(".cr-species", row), revirSpecies);

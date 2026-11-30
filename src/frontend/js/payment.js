@@ -137,13 +137,10 @@ qs("#cancelPayment").addEventListener("click", async () => {
     render();
   } catch (error) { showToast(error.message, "error"); }
 });
-qs("#downloadTicket").addEventListener("click", () => {
-  const revir = revirOf(ticket);
-  // Má-li revír zakreslenou mapu, PDF obsahuje klikací odkaz na interaktivní mapu.
-  const mapUrl = revir.map?.features ? new URL(`map.html?revir=${encodeURIComponent(revir.id)}`, location.href).href : "";
-  window.MistenkaPdf.download({ ticket, revir, organization: config.organization, checkUrl: ticketCheckUrl(ticket.code), hours: fishingHours(revir, ticket.date), testMode: config.testMode || config.payment.mode === "fake", mapUrl });
-});
-qs("#printTicket").addEventListener("click", () => window.print());
+// PDF = stejný lístek jako tisk (ticket-pdf.js); interaktivní informace (GPS, mapa) jsou jen v e-mailu a na této stránce.
+qs("#downloadTicket").addEventListener("click", () => window.MistenkaPdf.download({ ticket, organization: config.organization, testMode: config.testMode || config.payment.mode === "fake" }));
+// Tisk ve stejném černobílém vzhledu jako ve správě (common.js); celá stránka jde dál vytisknout přes Ctrl+P.
+qs("#printTicket").addEventListener("click", () => window.Mistenka.printIssuedTicket(ticket, config.organization?.name || "", config.testMode || config.payment.mode === "fake"));
 
 (async function init() {
   try {
