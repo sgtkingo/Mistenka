@@ -413,10 +413,11 @@ final class Service
         return compact('revir', 'date', 'memberId', 'firstName', 'lastName', 'birthDate', 'email', 'voucherCode', 'subdistrict');
     }
 
-    public function createOrder(array $input, ?array $user): array
+    // $sale = ruční prodej správcem (createManual): ['actor', 'payment' => cash|transfer, 'overCapacity', 'userId'].
+    public function createOrder(array $input, ?array $user, ?array $sale = null): array
     {
         $order = $this->validateOrder($input);
-        return Db::transaction(function () use ($order, $user) {
+        return Db::transaction(function () use ($order, $user, $sale) {
             $revir = $order['revir'];
             $day = $this->app->operations->dayStatus($revir['id'], $order['date']);
             if (!$day['open']) throw new ApiError(409, $day['code'], $day['code'] === 'revir_closed' ? "Revír je v tento den mimořádně uzavřen: {$day['reason']}" : "{$day['reason']}. Místenku na tento den nelze koupit.");
@@ -427,7 +428,7 @@ final class Service
             }
             $duplicate = $this->duplicateTicket($order['memberId'], $revir['id'], $order['date'], $order['subdistrict']);
             if ($duplicate !== null) throw new ApiError(409, 'duplicate_ticket', $this->duplicateText($order['subdistrict'], $duplicate === 'pending_payment'));
-            if ($this->takenSeats($revir['id'], $order['date'], 0, $order['subdistrict']) >= self::capacityOf($revir, $order['subdistrict'])) throw new ApiError(409, 'sold_out', $order['subdistrict'] !== null ? 'Na vybraný den už v tomto podrevíru nejsou volná místa.' : 'Na vybraný den už nejsou volná místa.');
+            if (empty($sale['overCapacity']) && $this->takenSeats($revir['id'], $order['date'], 0, $order['subdistrict']) >= self::capacityOf($revir, $order['subdistrict'])) throw new ApiError(409, 'sold_out', $order['subdistrict'] !== null ? 'Na vybraný den už v tomto podrevíru nejsou volná místa.' : 'Na vybraný den už nejsou volná místa.');
             if ($order['voucherCode'] !== '') {
                 $voucher = Db::row('SELECT * FROM {p}vouchers WHERE code = ?', $order['voucherCode']);
                 if (!$voucher || ($voucher['revir_id'] && $voucher['revir_id'] !== $revir['id'])) throw new ApiError(400, 'invalid_voucher', 'Poukaz není platný.');
@@ -438,21 +439,38 @@ final class Service
             $nowIso = Time::iso($now);
             $price = (int) Js::round(Js::number(self::saleOf($revir, $order['subdistrict'])['priceCzk'] ?? $revir['priceCzk']) * 100);
             $due = $order['voucherCode'] !== '' ? 0 : $price;
-            $free = $due === 0;
+            $cash = ($sale['payment'] ?? '') === 'cash' && $due > 0; // zaplaceno správci (hotově) – vystaví se hned, bez VS
+            $free = $due === 0 || $cash;
             $code = $this->makeCode();
             $ticketId = Db::insert('INSERT INTO {p}tickets (code, revir_id, subdistrict, fishing_date, member_id, first_name, last_name, birth_date, email, price_halere, amount_due_halere, variable_symbol, voucher_code, status, created_at, reserved_until, paid_at, issued_at, user_id)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                 $code, $revir['id'], $order['subdistrict'], $order['date'], $order['memberId'], $order['firstName'], $order['lastName'], $order['birthDate'], $order['email'],
                 $price, $due, $free ? null : $this->makeVariableSymbol(), $order['voucherCode'] !== '' ? $order['voucherCode'] : null, $free ? 'issued' : 'pending_payment', $nowIso,
-                $free ? null : Time::iso(Time::addMinutes($now, (int) $this->config()['payment']['reservationMinutes'])), null, $free ? $nowIso : null, $user['id'] ?? null);
+                $free ? null : Time::iso(Time::addMinutes($now, (int) $this->config()['payment']['reservationMinutes'])), $cash ? $nowIso : null, $free ? $nowIso : null, $sale ? $sale['userId'] : ($user['id'] ?? null));
             if ($order['voucherCode'] !== '') {
                 if (!Db::exec('UPDATE {p}vouchers SET used_at = ?, ticket_code = ? WHERE code = ? AND used_at IS NULL', $nowIso, $code, $order['voucherCode'])) throw new ApiError(409, 'voucher_used', 'Poukaz už byl použit.');
             }
             $ticket = $this->ticketById($ticketId);
             $token = $this->issueToken($ticketId, 'order');
             $this->enqueueEmail($ticket, $free ? 'ticket_issued' : 'payment_instructions', $token);
+            if ($sale) $this->audit($sale['actor'], 'ticket_created_manually', 'ticket', $code, ['payment' => $order['voucherCode'] !== '' ? 'voucher' : ($cash ? 'cash' : 'transfer'), 'overCapacity' => !empty($sale['overCapacity'])]);
             return ['token' => $token, 'ticket' => $this->ownerTicket($ticket)];
         });
+    }
+
+    // Ruční vystavení místenky správcem (Správa → Prodej → Místenky), např. prodej na pokladně nebo po telefonu.
+    // Platí stejná pravidla jako při nákupu (den v prodeji, blokace, duplicita, poukaz); správce může vědomě
+    // překročit kapacitu. payment: cash = zaplaceno správci (vystaví se hned, počítá se do tržeb), transfer = rybář
+    // dostane e-mail s pokyny k platbě převodem jako při nákupu. Místenka se připojí k účtu rybáře, pokud účet
+    // se stejným číslem legitimace i e-mailem existuje.
+    public function createManual(array $actor, array $body): array
+    {
+        $payment = Js::s($body['payment'] ?? null);
+        if (!in_array($payment, ['cash', 'transfer'], true)) throw new ApiError(400, 'invalid_payment', 'Vyberte způsob platby: hotově, nebo převodem.');
+        $account = Db::row('SELECT id, email FROM {p}users WHERE member_id = ?', Validate::normalizeMemberId($body['memberId'] ?? null));
+        $userId = $account && strtolower((string) $account['email']) === strtolower(trim(Js::s($body['email'] ?? null))) ? (int) $account['id'] : null;
+        $result = $this->createOrder($body, null, ['actor' => $actor, 'payment' => $payment, 'overCapacity' => ($body['overCapacity'] ?? null) === true, 'userId' => $userId]);
+        return $this->ticketDetail($result['ticket']['code']);
     }
 
     public function getPublicTicket($code): array
@@ -1029,9 +1047,12 @@ final class Service
             return ['at' => $a['at'], 'by' => $a['first_name'] ? "{$a['first_name']} {$a['last_name']}" : '', 'reason' => $d['reason'] ?? '', 'before' => $d['before'] ?? null, 'after' => $d['after'] ?? null];
         }, Db::all("SELECT a.at, a.detail, u.first_name, u.last_name FROM {p}audit_events a LEFT JOIN {p}users u ON u.id = a.actor_user_id WHERE a.action = 'ticket_catches_corrected' AND a.target_type = 'ticket' AND a.target_id = ? ORDER BY a.id", $ticket['code']));
         $correctable = $ticket['status'] === 'issued' && !empty($ticket['returned_at']) && empty($ticket['anonymized_at']);
+        $manual = Db::row("SELECT a.at, a.detail, u.first_name, u.last_name FROM {p}audit_events a LEFT JOIN {p}users u ON u.id = a.actor_user_id WHERE a.action = 'ticket_created_manually' AND a.target_type = 'ticket' AND a.target_id = ? ORDER BY a.id LIMIT 1", $ticket['code']);
+        $manualDetail = $manual ? (json_decode((string) ($manual['detail'] ?? ''), true) ?: []) : [];
+        $manualSale = $manual ? ['at' => $manual['at'], 'by' => $manual['first_name'] ? "{$manual['first_name']} {$manual['last_name']}" : '', 'payment' => $manualDetail['payment'] ?? null, 'overCapacity' => !empty($manualDetail['overCapacity'])] : null;
         return [
             'ticket' => array_merge($this->ownerTicket($ticket), ['variableSymbol' => $ticket['variable_symbol'], 'account' => (bool) $ticket['user_id'], 'rulesVersion' => $ticket['rules_version'] ?: null]),
-            'payments' => $payments, 'checks' => $checks, 'violations' => $violations, 'emails' => $emails, 'cancellation' => $cancellation, 'suspicionReview' => $suspicionReview, 'corrections' => $corrections, 'correctable' => $correctable,
+            'payments' => $payments, 'checks' => $checks, 'violations' => $violations, 'emails' => $emails, 'cancellation' => $cancellation, 'suspicionReview' => $suspicionReview, 'corrections' => $corrections, 'correctable' => $correctable, 'manualSale' => $manualSale,
             'cancellable' => in_array($this->stateOf($ticket), ['pending_payment', 'payment_expired', 'future', 'active', 'expired_unreturned', 'seized'], true),
         ];
     }

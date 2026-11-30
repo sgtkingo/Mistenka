@@ -293,7 +293,8 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
     return { revir, date, memberId, firstName, lastName, birthDate, email, voucherCode, subdistrict };
   }
 
-  function createOrder(input, user = null) {
+  // sale = ruční prodej správcem (createManual): { actor, payment: "cash" | "transfer", overCapacity, userId }.
+  function createOrder(input, user = null, sale = null) {
     const order = validateOrder(input);
     return transaction(db, () => {
       const { revir } = order;
@@ -303,7 +304,7 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
       if (block) throw new ApiError(403, "member_blocked", `Nákup místenek je pro toto číslo legitimace pozastaven ${block.until ? `do ${block.until.split("-").reverse().map(Number).join(". ")}` : "do odvolání"}. Důvod: ${block.reason}. Kontaktujte správce organizace.`);
       const duplicate = duplicateTicket(order.memberId, revir.id, order.date, order.subdistrict);
       if (duplicate) throw new ApiError(409, "duplicate_ticket", DUPLICATE_TEXT(order.subdistrict, duplicate.status === "pending_payment"));
-      if (takenSeats(revir.id, order.date, 0, order.subdistrict) >= capacityOf(revir, order.subdistrict)) throw new ApiError(409, "sold_out", order.subdistrict ? "Na vybraný den už v tomto podrevíru nejsou volná místa." : "Na vybraný den už nejsou volná místa.");
+      if (!sale?.overCapacity && takenSeats(revir.id, order.date, 0, order.subdistrict) >= capacityOf(revir, order.subdistrict)) throw new ApiError(409, "sold_out", order.subdistrict ? "Na vybraný den už v tomto podrevíru nejsou volná místa." : "Na vybraný den už nejsou volná místa.");
       if (order.voucherCode) {
         const voucher = db.prepare("SELECT * FROM vouchers WHERE code = ?").get(order.voucherCode);
         if (!voucher || (voucher.revir_id && voucher.revir_id !== revir.id)) throw new ApiError(400, "invalid_voucher", "Poukaz není platný.");
@@ -313,14 +314,15 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
       const now = time.now();
       const price = Math.round(Number(saleOf(revir, order.subdistrict)?.priceCzk ?? revir.priceCzk) * 100);
       const due = order.voucherCode ? 0 : price;
-      const free = due === 0;
+      const cash = sale?.payment === "cash" && due > 0; // zaplaceno správci (hotově) – vystaví se hned, bez VS
+      const free = due === 0 || cash;
       const code = makeCode();
       const result = db.prepare(`INSERT INTO tickets (code, revir_id, subdistrict, fishing_date, member_id, first_name, last_name, birth_date, email,
         price_halere, amount_due_halere, variable_symbol, voucher_code, status, created_at, reserved_until, paid_at, issued_at, user_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
         code, revir.id, order.subdistrict, order.date, order.memberId, order.firstName, order.lastName, order.birthDate, order.email,
         price, due, free ? null : makeVariableSymbol(), order.voucherCode || null, free ? "issued" : "pending_payment", iso(now),
-        free ? null : iso(new Date(now.getTime() + config.payment.reservationMinutes * 60_000)), null, free ? iso(now) : null, user?.id ?? null
+        free ? null : iso(new Date(now.getTime() + config.payment.reservationMinutes * 60_000)), cash ? iso(now) : null, free ? iso(now) : null, sale ? sale.userId : user?.id ?? null
       );
       const ticketId = Number(result.lastInsertRowid);
       if (order.voucherCode) {
@@ -330,8 +332,23 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
       const ticket = db.prepare("SELECT * FROM tickets WHERE id = ?").get(ticketId);
       const token = issueToken(ticketId, "order");
       enqueueEmail(ticket, free ? "ticket_issued" : "payment_instructions", token);
+      if (sale) audit(sale.actor, "ticket_created_manually", "ticket", code, { payment: order.voucherCode ? "voucher" : cash ? "cash" : "transfer", overCapacity: Boolean(sale.overCapacity) });
       return { token, ticket: ownerTicket(ticket) };
     });
+  }
+
+  // Ruční vystavení místenky správcem (Správa → Prodej → Místenky), např. prodej na pokladně nebo po telefonu.
+  // Platí stejná pravidla jako při nákupu (den v prodeji, blokace, duplicita, poukaz); správce může vědomě
+  // překročit kapacitu. payment: cash = zaplaceno správci (vystaví se hned, počítá se do tržeb), transfer = rybář
+  // dostane e-mail s pokyny k platbě převodem jako při nákupu. Místenka se připojí k účtu rybáře, pokud účet
+  // se stejným číslem legitimace i e-mailem existuje.
+  function createManual(actor, body = {}) {
+    const payment = String(body.payment || "");
+    if (!["cash", "transfer"].includes(payment)) throw new ApiError(400, "invalid_payment", "Vyberte způsob platby: hotově, nebo převodem.");
+    const account = db.prepare("SELECT id, email FROM users WHERE member_id = ?").get(normalizeMemberId(body.memberId));
+    const userId = account && account.email.toLowerCase() === String(body.email || "").trim().toLowerCase() ? account.id : null;
+    const { ticket } = createOrder(body, null, { actor, payment, overCapacity: body.overCapacity === true, userId });
+    return ticketDetail(ticket.code);
   }
 
   function getPublicTicket(code) {
@@ -819,7 +836,9 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
     const corrections = db.prepare("SELECT a.at, a.detail, u.first_name, u.last_name FROM audit_events a LEFT JOIN users u ON u.id = a.actor_user_id WHERE a.action = 'ticket_catches_corrected' AND a.target_type = 'ticket' AND a.target_id = ? ORDER BY a.id").all(ticket.code)
       .map((a) => { const d = JSON.parse(a.detail || "{}"); return { at: a.at, by: a.first_name ? `${a.first_name} ${a.last_name}` : "", reason: d.reason || "", before: d.before || null, after: d.after || null }; });
     const correctable = ticket.status === "issued" && Boolean(ticket.returned_at) && !ticket.anonymized_at;
-    return { ticket: { ...ownerTicket(ticket), variableSymbol: ticket.variable_symbol, account: Boolean(ticket.user_id), rulesVersion: ticket.rules_version || null }, payments, checks, violations, emails: sentEmails, cancellation, suspicionReview, corrections, correctable, cancellable: ["pending_payment", "payment_expired", "future", "active", "expired_unreturned", "seized"].includes(stateOf(ticket)) };
+    const manual = db.prepare("SELECT a.at, a.detail, u.first_name, u.last_name FROM audit_events a LEFT JOIN users u ON u.id = a.actor_user_id WHERE a.action = 'ticket_created_manually' AND a.target_type = 'ticket' AND a.target_id = ? ORDER BY a.id LIMIT 1").get(ticket.code);
+    const manualSale = manual ? { at: manual.at, by: manual.first_name ? `${manual.first_name} ${manual.last_name}` : "", payment: JSON.parse(manual.detail || "{}").payment || null, overCapacity: Boolean(JSON.parse(manual.detail || "{}").overCapacity) } : null;
+    return { ticket: { ...ownerTicket(ticket), variableSymbol: ticket.variable_symbol, account: Boolean(ticket.user_id), rulesVersion: ticket.rules_version || null }, payments, checks, violations, emails: sentEmails, cancellation, suspicionReview, corrections, correctable, manualSale, cancellable: ["pending_payment", "payment_expired", "future", "active", "expired_unreturned", "seized"].includes(stateOf(ticket)) };
   }
   // Oprava úlovků odevzdané místenky správcem (typicky překlep ověřený s rybářem). Povinný důvod; původní a nové
   // údaje jdou do auditu (detail: corrections), rybář dostane e-mail. Úlovky se znovu vyhodnotí (upozornění,
@@ -1119,7 +1138,7 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
     return { result: report.payments?.results?.[0] || null };
   }
 
-  return { availability, createOrder, getPublicTicket, getOwnerTicket, ticketsForUser, wardenCheck, seizeTicket, listTickets, ticketsCsv, ticketDetail, clearSuspicion, correctCatches, cancelByManager, listPayments, resolvePayment, listVouchers, generateVouchers, voidVoucher, listViolations, listBlocks, createBlock, liftBlock, limitsForMember, statsForUser, communityStats, cancelOrder, submitReturn, checkVoucher, createVoucher, runJobs, addJob, simulatePayment, processTransaction, stateOf };
+  return { availability, createOrder, createManual, getPublicTicket, getOwnerTicket, ticketsForUser, wardenCheck, seizeTicket, listTickets, ticketsCsv, ticketDetail, clearSuspicion, correctCatches, cancelByManager, listPayments, resolvePayment, listVouchers, generateVouchers, voidVoucher, listViolations, listBlocks, createBlock, liftBlock, limitsForMember, statsForUser, communityStats, cancelOrder, submitReturn, checkVoucher, createVoucher, runJobs, addJob, simulatePayment, processTransaction, stateOf };
 }
 
 module.exports = { createService, ApiError };

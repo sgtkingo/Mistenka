@@ -448,6 +448,7 @@ final class App
             $acc->requireManager($ctx);
             self::raw('text/csv; charset=utf-8', 'mistenky-' . Time::pragueToday() . '.csv', $svc->ticketsCsv($filters()));
         }
+        if ($path === '/manage/tickets' && $method === 'POST') return self::json(201, $svc->createManual($acc->requireManager($ctx), self::body($request)));
         if ($match('#^/manage/tickets/([^/]+)$#') && $method === 'GET') { $acc->requireManager($ctx); return self::json(200, $svc->ticketDetail($m[1])); }
         if ($match('#^/manage/tickets/([^/]+)/cancel$#') && $method === 'POST') return self::json(200, $svc->cancelByManager($acc->requireManager($ctx), $m[1], self::body($request)));
         if ($match('#^/manage/tickets/([^/]+)/catches$#') && $method === 'PUT') return self::json(200, $svc->correctCatches($acc->requireManager($ctx), $m[1], self::body($request)));

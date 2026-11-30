@@ -52,6 +52,25 @@
 
       <section class="panel-card manage-section" id="section-tickets">
         <div class="panel-heading"><div><span class="section-kicker">Provoz</span><h1>Místenky</h1></div><a class="secondary-button" id="csvLink" href="#" download>↓ Export CSV</a></div>
+        <details class="invite-box" id="manualTicketBox">
+          <summary>+ Vystavit místenku ručně</summary>
+          <form id="manualTicketForm" novalidate>
+            <p class="field-help">Pro prodej na pokladně nebo po telefonu. Platí stejná pravidla jako při nákupu na webu (prodej dopředu, uzavřené dny, blokace, jedna místenka na den). Rybář dostane místenku e-mailem; pokud má účet se stejným číslem legitimace a e-mailem, uvidí ji i v účtu.</p>
+            <div class="form-three-col"><div><label class="field-label req" for="mtRevir">Revír</label><select id="mtRevir"></select></div><div id="mtSubWrap" class="hidden"><label class="field-label req" for="mtSub">Podrevír</label><select id="mtSub"></select></div><div><label class="field-label req" for="mtDate">Den lovu</label><input id="mtDate" class="date-input" inputmode="numeric" maxlength="10" placeholder="dd.mm.rrrr"></div></div>
+            <div class="form-two-col"><div><label class="field-label req" for="mtMemberId">Číslo legitimace</label><input id="mtMemberId" inputmode="numeric" maxlength="12" autocomplete="off"></div><div><label class="field-label req" for="mtBirthDate">Datum narození</label><input id="mtBirthDate" class="date-input" inputmode="numeric" maxlength="10" placeholder="dd.mm.rrrr"></div></div>
+            <p class="field-help hidden" id="mtAccount"></p>
+            <div class="form-two-col"><div><label class="field-label req" for="mtFirstName">Jméno</label><input id="mtFirstName" maxlength="100"></div><div><label class="field-label req" for="mtLastName">Příjmení</label><input id="mtLastName" maxlength="100"></div></div>
+            <div class="form-two-col"><div><label class="field-label req" for="mtEmail">E-mail rybáře</label><input id="mtEmail" type="email" maxlength="200"></div><div><label class="field-label" for="mtVoucher">Dárkový poukaz <span class="optional">(místo platby)</span></label><input id="mtVoucher" maxlength="20" autocomplete="off" spellcheck="false"></div></div>
+            <fieldset class="manual-payment" id="mtPayment"><legend class="field-label req">Platba</legend>
+              <label class="test-choice"><input type="radio" name="mtPayment" value="cash" checked> <span><b>Zaplaceno hotově</b> – místenka se vystaví hned a započítá do tržeb (<span id="mtPrice">—</span>).</span></label>
+              <label class="test-choice"><input type="radio" name="mtPayment" value="transfer"> <span><b>Převodem</b> – rybáři přijde e-mail s QR platbou; místenka se vystaví po spárování platby (rezervace jako při nákupu na webu).</span></label>
+            </fieldset>
+            <label class="checkbox-label"><input type="checkbox" id="mtOverCapacity"> <span>Vystavit, i když je den vyprodaný (překročení kapacity beru na sebe)</span></label>
+            <label class="checkbox-label"><input type="checkbox" id="mtDeclaration"> <span>Rybář potvrdil čestné prohlášení a podmínky (platná povolenka, členství) <span class="required">*</span></span></label>
+            <p class="req-legend"><span class="required">*</span> povinné údaje</p>
+            <button class="primary-button" type="submit">Vystavit místenku</button>
+          </form>
+        </details>
         <form class="ticket-filters" id="ticketFilters">
           <input id="fQuery" type="search" placeholder="Kód, jméno, číslo legitimace, e-mail, VS" maxlength="100">
           <select id="fStatus"><option value="">Všechny stavy</option><option value="active">Aktivní</option><option value="future">Budoucí</option><option value="pending_payment">Čeká na platbu</option><option value="expired_unreturned">K odevzdání</option><option value="seized">Zadržené</option><option value="expired_returned">Odevzdané</option><option value="suspicious">Podezřelé (neobvyklé míry/váhy)</option><option value="closed_unreturned">Neodevzdané</option><option value="payment_expired">Nezaplacené</option><option value="cancelled">Zrušené</option></select>

@@ -303,6 +303,67 @@ async function loadTickets(append = false) {
   } catch (error) { table.innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }
 }
 qs("#ticketFilters").addEventListener("submit", (event) => { event.preventDefault(); loadTickets(); });
+
+// Ruční vystavení místenky (pokladna, telefon). Pravidla hlídá server; tady jen výběr podrevíru, cena a předvyplnění z účtu.
+function initManualTicket() {
+  const revirSelect = qs("#mtRevir");
+  revirSelect.innerHTML = config.reviry.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join("");
+  const revir = () => config.reviry.find((r) => r.id === revirSelect.value);
+  const updatePrice = () => {
+    const r = revir();
+    const sub = (r?.saleSubdistricts || []).find((s) => String(s.number) === qs("#mtSub").value);
+    const price = sub ? sub.priceCzk : r?.priceCzk;
+    qs("#mtPrice").textContent = price === undefined || price === null ? "—" : czk(Math.round(price * 100));
+  };
+  const updateRevir = () => {
+    const subs = revir()?.saleSubdistricts || [];
+    qs("#mtSubWrap").classList.toggle("hidden", !subs.length);
+    qs("#mtSub").innerHTML = (subs.length > 1 ? '<option value="">Vyberte…</option>' : "") + subs.map((s) => `<option value="${esc(s.number)}">${esc(s.name ? `${s.number} – ${s.name}` : s.number)}</option>`).join("");
+    updatePrice();
+  };
+  revirSelect.addEventListener("change", updateRevir);
+  qs("#mtSub").addEventListener("change", updatePrice);
+  updateRevir();
+  const resetDate = () => { qs("#mtDate").value = new Date().toLocaleDateString("cs-CZ", { timeZone: "Europe/Prague" }); };
+  resetDate();
+  // Předvyplnění jména a e-mailu z účtu se stejným číslem legitimace (datum narození správa nevidí – zeptejte se).
+  let lookup = 0;
+  qs("#mtMemberId").addEventListener("input", async (event) => {
+    const memberId = event.target.value.replace(/\s/g, "");
+    const note = qs("#mtAccount");
+    note.textContent = "";
+    note.classList.add("hidden");
+    if (!/^\d{8}$/.test(memberId)) return;
+    const mine = ++lookup;
+    try {
+      const { users } = await api("/manage/users", { query: { q: memberId } });
+      const user = users.find((u) => u.memberId === memberId);
+      if (mine !== lookup || !user) return;
+      for (const [id, value] of [["mtFirstName", user.firstName], ["mtLastName", user.lastName], ["mtEmail", user.email]]) if (!qs(`#${id}`).value.trim()) qs(`#${id}`).value = value || "";
+      note.textContent = `Účet: ${user.firstName} ${user.lastName} (${user.email}) – se stejným e-mailem uvidí místenku i v účtu.`;
+      note.classList.remove("hidden");
+    } catch { /* jen pohodlí – bez účtu se údaje vyplní ručně */ }
+  });
+  qs("#manualTicketForm").addEventListener("submit", (event) => submitForm(event, async () => {
+    const date = dateField("mtDate", "Den lovu");
+    const birthDate = dateField("mtBirthDate", "Datum narození");
+    if (!date) throw new Error("Zadejte den lovu.");
+    if (!birthDate) throw new Error("Zadejte datum narození.");
+    if (!qs("#mtDeclaration").checked) throw new Error("Potvrďte, že rybář souhlasí s čestným prohlášením a podmínkami.");
+    const voucherCode = qs("#mtVoucher").value.trim();
+    const body = { revirId: revirSelect.value, subdistrict: qs("#mtSub").value || null, date, memberId: qs("#mtMemberId").value, firstName: qs("#mtFirstName").value.trim(), lastName: qs("#mtLastName").value.trim(),
+      birthDate, email: qs("#mtEmail").value.trim(), voucherCode: voucherCode || null, payment: qs('input[name="mtPayment"]:checked').value, overCapacity: qs("#mtOverCapacity").checked, declaration: true };
+    const d = await api("/manage/tickets", { method: "POST", body });
+    showToast(d.ticket.status === "pending_payment" ? `Místenka ${d.ticket.code} čeká na platbu – rybáři odešel e-mail s QR platbou.` : `Místenka ${d.ticket.code} vystavena – rybáři odešla e-mailem.`, "success");
+    qs("#manualTicketForm").reset();
+    qs("#mtAccount").classList.add("hidden");
+    revirSelect.value = body.revirId;
+    updateRevir();
+    resetDate();
+    loadTickets();
+    openTicket(d.ticket.code);
+  }));
+}
 qs("#moreTickets").addEventListener("click", () => loadTickets(true));
 
 const RESULT_LABELS = { matched: "spárováno", amount_mismatch: "jiná částka", duplicate_payment: "duplicitní platba", late: "po vypršení / zrušená", unmatched: "nespárováno", ignored: "odchozí" };
@@ -344,6 +405,7 @@ async function openTicket(code) {
         <div><dt>Revír · den lovu</dt><dd>${esc(t.revir.name)}${t.subdistrict ? ` (${esc(t.subdistrict.label)})` : ""} · ${esc(czDate(t.date, { weekday: true }))}</dd></div>
         <div><dt>Cena</dt><dd>${esc(czk(t.priceHalere))}${t.voucherUsed ? " · poukaz" : ""}${t.variableSymbol ? ` · VS ${esc(t.variableSymbol)}` : ""}</dd></div>
         <div><dt>Vytvořeno · vystaveno</dt><dd>${esc(czDateTime(t.createdAt))}${t.issuedAt ? ` · ${esc(czDateTime(t.issuedAt))}` : ""}</dd></div>
+        ${d.manualSale ? `<div><dt>Vystaveno ručně</dt><dd>${esc(d.manualSale.by || "správce")} · ${esc({ cash: "zaplaceno hotově", transfer: "platba převodem", voucher: "poukaz" }[d.manualSale.payment] || "")}${d.manualSale.overCapacity ? " · i nad kapacitu" : ""}</dd></div>` : ""}
         ${t.returnedAt ? `<div><dt>Odevzdáno</dt><dd>${esc(czDateTime(t.returnedAt))}${t.late ? " · opožděně" : ""}</dd></div>` : ""}
       </dl>
       ${catchesBlock}
@@ -853,7 +915,7 @@ async function loadTesting() {
   } catch (error) { panel.innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }
 }
 
-const ACTION_LABELS = { test_mode_enabled: "zapnutí testovacího režimu", test_mode_disabled: "vypnutí testovacího režimu", test_mode_payments: "platby v testu", test_mode_reset: "nová testovací databáze", roles_changed: "změna rolí", roles_forced: "role (příkazová řádka)", staff_invited: "pozvání do správy", admin_setup: "založení admina", settings_changed: "nastavení", ticket_seized: "zadržení místenky", ticket_cancelled: "zrušení místenky", ticket_catches_corrected: "oprava úlovků", ticket_suspicion_cleared: "zrušení příznaku podezřelá",
+const ACTION_LABELS = { test_mode_enabled: "zapnutí testovacího režimu", test_mode_disabled: "vypnutí testovacího režimu", test_mode_payments: "platby v testu", test_mode_reset: "nová testovací databáze", roles_changed: "změna rolí", roles_forced: "role (příkazová řádka)", staff_invited: "pozvání do správy", admin_setup: "založení admina", settings_changed: "nastavení", ticket_seized: "zadržení místenky", ticket_cancelled: "zrušení místenky", ticket_created_manually: "ruční vystavení místenky", ticket_catches_corrected: "oprava úlovků", ticket_suspicion_cleared: "zrušení příznaku podezřelá",
   payment_resolved: "vyřešení platby", member_blocked: "blokace člena", member_blocked_auto: "automatická blokace", member_unblocked: "zrušení blokace", backup_created: "záloha", backup_deleted: "smazání zálohy", season_created: "sezona", season_updated: "úprava sezony", season_deleted: "smazání sezony",
   closure_created: "uzavření revíru", closure_deleted: "zrušení uzavření", announcement_created: "nová zpráva", announcement_updated: "úprava zprávy", announcement_deleted: "smazání zprávy", vouchers_created: "nové poukazy", voucher_voided: "zneplatnění poukazu",
   stocking_created: "zarybnění", stocking_updated: "úprava zarybnění", stocking_deleted: "smazání zarybnění", stocking_budget_set: "rozpočet zarybnění", report_created: "uzávěrka", season_report_created: "uzávěrka sezony",
@@ -1021,6 +1083,7 @@ qs("#showAllNotifications").addEventListener("change", loadNotifications);
   qs("#rolesHelp").textContent = hasRole(me, "admin")
     ? "Jako admin jmenujete porybné, správce i další adminy. Posledního admina nelze odebrat. Role lze dát jen účtu s ověřeným e-mailem."
     : "Jako správce můžete jmenovat a odvolávat porybné. Správce a adminy jmenuje admin.";
+  if (config?.reviry?.length) initManualTicket(); else qs("#manualTicketBox").classList.add("hidden");
   loadTickets();
   api("/manage/payments").then(({ payments }) => updatePaymentCount(payments.length)).catch(() => {});
   api("/manage/notifications").then(({ pending }) => updateNotificationCount(pending)).catch(() => {});

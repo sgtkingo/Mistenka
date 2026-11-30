@@ -583,3 +583,4 @@ th .info-tip::after{bottom:auto;top:calc(100% + 8px);left:auto;right:-6px;transf
 /* Hlavička portálu na úzkém displeji: kratší odkaz, oříznuté jméno – nic nepřetéká do strany */
 .show-narrow{display:none}
 @media(max-width:600px){.site-header{gap:12px}.user-menu{gap:10px;min-width:0}.hide-narrow{display:none}.show-narrow{display:inline}.user-menu [data-account-link]{max-width:88px;overflow:hidden;text-overflow:ellipsis}}
+.manual-payment{border:0;padding:0;margin:6px 0 10px;min-width:0}.manual-payment legend{padding:0;margin-bottom:6px}

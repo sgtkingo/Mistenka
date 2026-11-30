@@ -433,6 +433,7 @@ async function handleApi(req, res, url, ip) {
     res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="mistenky-${time.pragueToday()}.csv"`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
     return res.end(csv);
   }
+  if (pathname === "/api/manage/tickets" && method === "POST") return send(res, 201, service.createManual(accounts.requireManager(ctx), await readBody(req)));
   if ((m = pathname.match(/^\/api\/manage\/tickets\/([^/]+)$/)) && method === "GET") { accounts.requireManager(ctx); return send(res, 200, service.ticketDetail(m[1])); }
   if ((m = pathname.match(/^\/api\/manage\/tickets\/([^/]+)\/cancel$/)) && method === "POST") return send(res, 200, service.cancelByManager(accounts.requireManager(ctx), m[1], await readBody(req)));
   if ((m = pathname.match(/^\/api\/manage\/tickets\/([^/]+)\/catches$/)) && method === "PUT") return send(res, 200, service.correctCatches(accounts.requireManager(ctx), m[1], await readBody(req)));

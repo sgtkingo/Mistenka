@@ -110,7 +110,7 @@ Vše nejdřív v Node verzi. WordPress (WP uživatelé s vlastními rolemi, při
 - Správce může člena ručně zablokovat (nákup místenek) a nastavit automatické pravidlo, např. „po 2 porušeních v sezoně blokace na N dní / do konce sezony“.
 
 **B4. Manažerský portál: provoz** – *hotovo v Node verzi 18. 11. 2026 (35 sdílených testů API).*
-- Seznam místenek s filtry a detailem, zrušení, fronta nespárovaných plateb, zadržené místenky, porušení limitů, blokace členů, poukazy, export CSV.
+- Seznam místenek s filtry a detailem, zrušení, ruční vystavení správcem (hotově nebo převodem, vědomé překročení kapacity), fronta nespárovaných plateb, zadržené místenky, porušení limitů, blokace členů, poukazy, export CSV.
 - **„Důležité“:** zprávy pro MO nebo konkrétní revír, volitelně platnost od–do, jinak do smazání. Na úvodní stránce nejvýš 3 aktivní (přepínání tečkami). Nahradí `notice` v konfiguraci.
 - Sezona: otevření a uzavření, mimořádné uzavření jednotlivých dní.
 

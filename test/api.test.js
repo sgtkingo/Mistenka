@@ -2061,3 +2061,45 @@ test("token Fio v portálu: jen admin s 2FA, server ho nevrací, audit a e-mail 
   await call("POST", "/dev/users/roles", { body: { email: admin.email, roles: [] } });
   await setClock("2026-06-10T08:00:00Z");
 });
+
+test("ruční vystavení místenky správcem: hotově hned vystavená, převodem čeká na platbu, kapacita jen vědomě, připojení k účtu", async () => {
+  await setClock("2026-06-21T08:00:00Z");
+  const date = "2026-06-23";
+  const fisher = await verifiedAccount({ memberId: "77100001" });
+  assert.equal((await call("POST", "/manage/tickets", { body: { ...orderBody({ date }), payment: "cash" }, session: fisher.session })).status, 403, "jen správce");
+  const { session } = await managerAccount();
+  const manual = (overrides) => call("POST", "/manage/tickets", { body: { ...orderBody({ date, subdistrict: 2 }), payment: "cash", ...overrides }, session });
+  assert.equal((await manual({ payment: "kartou" })).data.code, "invalid_payment");
+  assert.equal((await manual({ declaration: false })).data.code, "declaration_required");
+  assert.equal((await manual({ date: "2026-07-30" })).data.code, "invalid_date", "stejné okno prodeje jako na webu");
+
+  // Hotově: vystavená hned, zaplacená (tržby), bez VS, e-mail ticket_issued, připojená k účtu se stejným č. legitimace a e-mailem.
+  const cash = await manual({ memberId: fisher.memberId, email: fisher.email, firstName: fisher.firstName, lastName: fisher.lastName });
+  assert.equal(cash.status, 201, JSON.stringify(cash.data));
+  assert.equal(cash.data.ticket.status, "future");
+  assert.equal(cash.data.ticket.variableSymbol, null);
+  assert.equal(cash.data.ticket.account, true);
+  assert.equal(cash.data.manualSale.payment, "cash");
+  assert.ok(cash.data.manualSale.by);
+  assert.ok(await lastEmail(fisher.email, "ticket_issued"));
+  const row = (await call("GET", "/manage/tickets?q=" + cash.data.ticket.code, { session })).data.tickets.find((t) => t.code === cash.data.ticket.code);
+  assert.ok(row.paidAt, "počítá se jako zaplacená");
+  assert.ok((await call("GET", "/me/tickets", { session: fisher.session })).data.tickets.some((t) => t.code === cash.data.ticket.code), "rybář ji vidí v účtu");
+  assert.equal((await manual({ memberId: fisher.memberId, email: fisher.email })).data.code, "duplicate_ticket", "pravidla nákupu platí");
+
+  // Převodem: čeká na platbu, VS, e-mail s pokyny; po spárování vystavená. Účet s jiným e-mailem se nepřipojí.
+  const transfer = await manual({ payment: "transfer" });
+  assert.equal(transfer.status, 201, JSON.stringify(transfer.data));
+  assert.equal(transfer.data.ticket.status, "pending_payment");
+  assert.ok(transfer.data.ticket.variableSymbol);
+  assert.equal(transfer.data.ticket.account, false);
+  assert.ok(await lastEmail(transfer.data.ticket.email, "payment_instructions"));
+  assert.equal((await pay({ code: transfer.data.ticket.code })).data.result, "matched");
+
+  // Podrevír 2 má 2 místa: třetí jen s vědomým překročením kapacity.
+  assert.equal((await manual({})).data.code, "sold_out");
+  const over = await manual({ overCapacity: true });
+  assert.equal(over.status, 201, JSON.stringify(over.data));
+  assert.equal(over.data.manualSale.overCapacity, true);
+  await setClock("2026-06-10T08:00:00Z");
+});
