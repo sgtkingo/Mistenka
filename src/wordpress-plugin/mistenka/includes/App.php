@@ -68,6 +68,7 @@ final class App
     // Zápis do fronty e-mailů; po dokončení požadavku se fronta hned odešle (viz deliverPending).
     public function queueEmail(?int $ticketId, string $kind, string $to, array $mail): void
     {
+        if ($to === '') return; // místenka vystavená správcem bez e-mailu – rybáři se nic neposílá
         Db::exec('INSERT INTO {p}email_outbox (ticket_id, kind, to_email, subject, body_html, body_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
             $ticketId, $kind, $to, $mail['subject'], $mail['html'], $mail['text'], Time::nowIso());
         $this->outboxDirty = true;

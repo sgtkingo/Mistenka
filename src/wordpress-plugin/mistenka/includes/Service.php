@@ -274,6 +274,7 @@ final class Service
 
     private function enqueueEmail(array $ticket, string $kind, ?string $token, array $extra = []): void
     {
+        if (($extra['to'] ?? $ticket['email']) === '') return; // místenka vystavená správcem bez e-mailu – rybáři se nic neposílá
         $revir = $this->revirOf($ticket);
         $render = ['payment_instructions' => 'paymentInstructions', 'ticket_issued' => 'ticketIssued', 'return_reminder' => 'returnReminder', 'ticket_closed' => 'ticketClosed', 'ticket_seized' => 'ticketSeized',
             'seizure_notice' => 'seizureNotice', 'limit_exceeded' => 'limitExceeded', 'member_blocked' => 'memberBlocked', 'ticket_cancelled' => 'ticketCancelled', 'catches_corrected' => 'catchesCorrected'][$kind];
@@ -387,7 +388,8 @@ final class Service
         return ['revirId' => $revir['id'], 'today' => $today, 'days' => $days];
     }
 
-    private function validateOrder(array $input): array
+    // $emailOptional: ruční vystavení správcem (hotově / poukazem) – rybář bez e-mailu dostane lístek s kódem.
+    private function validateOrder(array $input, bool $emailOptional = false): array
     {
         $revir = Config::getRevir($this->config(), Js::s($input['revirId'] ?? null));
         if (!$revir) throw new ApiError(400, 'unknown_revir', 'Vyberte revír.');
@@ -397,7 +399,7 @@ final class Service
         $memberId = Validate::memberId($input['memberId'] ?? null);
         [$firstName, $lastName] = Validate::name($input['firstName'] ?? null, $input['lastName'] ?? null);
         $birthDate = Validate::birthDate($input['birthDate'] ?? null);
-        $email = Validate::email($input['email'] ?? null);
+        $email = $emailOptional && trim(Js::s($input['email'] ?? null)) === '' ? '' : Validate::email($input['email'] ?? null);
         if (($input['declaration'] ?? null) !== true) throw new ApiError(400, 'declaration_required', 'Potvrďte čestné prohlášení a podmínky rezervace.');
         $voucherCode = self::normalizeCode($input['voucherCode'] ?? null);
         if ($voucherCode !== '' && !preg_match(self::VOUCHER_RE, $voucherCode)) throw new ApiError(400, 'invalid_voucher', 'Kód poukazu musí mít 16 znaků A–Z nebo 0–9.');
@@ -416,7 +418,8 @@ final class Service
     // $sale = ruční prodej správcem (createManual): ['actor', 'payment' => cash|transfer, 'overCapacity', 'userId'].
     public function createOrder(array $input, ?array $user, ?array $sale = null): array
     {
-        $order = $this->validateOrder($input);
+        $order = $this->validateOrder($input, $sale !== null);
+        if ($order['email'] === '' && ($sale['payment'] ?? '') !== 'cash' && $order['voucherCode'] === '') throw new ApiError(400, 'email_required', 'U platby převodem je e-mail nutný – rybář do něj dostane QR platbu. Bez e-mailu jde vystavit jen místenku zaplacenou hotově nebo poukazem.');
         return Db::transaction(function () use ($order, $user, $sale) {
             $revir = $order['revir'];
             $day = $this->app->operations->dayStatus($revir['id'], $order['date']);
@@ -468,9 +471,16 @@ final class Service
         $payment = Js::s($body['payment'] ?? null);
         if (!in_array($payment, ['cash', 'transfer'], true)) throw new ApiError(400, 'invalid_payment', 'Vyberte způsob platby: hotově, nebo převodem.');
         $account = Db::row('SELECT id, email FROM {p}users WHERE member_id = ?', Validate::normalizeMemberId($body['memberId'] ?? null));
-        $userId = $account && strtolower((string) $account['email']) === strtolower(trim(Js::s($body['email'] ?? null))) ? (int) $account['id'] : null;
+        $email = strtolower(trim(Js::s($body['email'] ?? null)));
+        $userId = $account && $email !== '' && strtolower((string) $account['email']) === $email ? (int) $account['id'] : null;
         $result = $this->createOrder($body, null, ['actor' => $actor, 'payment' => $payment, 'overCapacity' => ($body['overCapacity'] ?? null) === true, 'userId' => $userId]);
-        return $this->ticketDetail($result['ticket']['code']);
+        $detail = $this->ticketDetail($result['ticket']['code']);
+        // Bez e-mailu: odkazy na lístek k předání rybáři (s přístupovým tokenem – zobrazí se jen teď, uložený je jen hash).
+        if ($result['ticket']['email'] === '') {
+            $links = $this->links($this->findTicket($result['ticket']['code']), $result['token']);
+            $detail['handout'] = ['ticketUrl' => $links['ticket'], 'returnUrl' => $links['return']];
+        }
+        return $detail;
     }
 
     public function getPublicTicket($code): array

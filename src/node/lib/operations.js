@@ -170,6 +170,7 @@ function createOperations({ db, config, appUrl }) {
       const affected = db.prepare(`SELECT * FROM tickets WHERE fishing_date BETWEEN ? AND ? AND (? IS NULL OR revir_id = ?)
         AND ((status = 'issued' AND returned_at IS NULL) OR (status = 'pending_payment' AND reserved_until > ?))`).all(dateFrom, dateTo, revirId, revirId, now);
       for (const ticket of affected) {
+        if (!ticket.email) continue; // místenka vystavená správcem bez e-mailu
         const revir = getRevir(config, ticket.revir_id) || { name: ticket.revir_id };
         const mail = emails.closureNotice(config, { ticket, revir, closure: closureShape(closure), links: { status: `${appUrl}/status.html?code=${ticket.code}` } });
         db.prepare("INSERT INTO email_outbox (ticket_id, kind, to_email, subject, body_html, body_text, created_at) VALUES (?, 'closure_notice', ?, ?, ?, ?, ?)").run(ticket.id, ticket.email, mail.subject, mail.html, mail.text, now);

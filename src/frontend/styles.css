@@ -584,3 +584,7 @@ th .info-tip::after{bottom:auto;top:calc(100% + 8px);left:auto;right:-6px;transf
 .show-narrow{display:none}
 @media(max-width:600px){.site-header{gap:12px}.user-menu{gap:10px;min-width:0}.hide-narrow{display:none}.show-narrow{display:inline}.user-menu [data-account-link]{max-width:88px;overflow:hidden;text-overflow:ellipsis}}
 .manual-payment{border:0;padding:0;margin:6px 0 10px;min-width:0}.manual-payment legend{padding:0;margin-bottom:6px}
+.handout-box{display:flex;gap:16px;align-items:flex-start;border:2px dashed #c9c4bc;border-radius:10px;padding:14px;margin:14px 0;background:#fbfaf8}
+.handout-qr{flex:none;width:150px}.handout-qr .qr-svg{width:150px;height:150px;display:block}
+.handout-text p{font-size:13px;color:var(--muted);margin:6px 0 10px}.handout-code{font-size:28px;font-weight:700;letter-spacing:3px;margin:4px 0}
+@media(max-width:560px){.handout-box{flex-direction:column;align-items:center;text-align:center}}

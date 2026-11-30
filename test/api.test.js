@@ -2103,3 +2103,37 @@ test("ruční vystavení místenky správcem: hotově hned vystavená, převodem
   assert.equal(over.data.manualSale.overCapacity, true);
   await setClock("2026-06-10T08:00:00Z");
 });
+
+test("ruční místenka bez e-mailu: jen hotově nebo poukazem, nic se neposílá, lístek s odkazem, odevzdání s číslem legitimace", async () => {
+  await setClock("2026-06-21T08:00:00Z");
+  const date = "2026-06-22";
+  const { session } = await managerAccount();
+  const manual = (overrides) => call("POST", "/manage/tickets", { body: { ...orderBody({ date }), email: "", payment: "cash", ...overrides }, session });
+  assert.equal((await manual({ payment: "transfer" })).data.code, "email_required", "převod bez e-mailu nejde (QR platba chodí e-mailem)");
+  assert.equal((await call("POST", "/orders", { body: orderBody({ date, email: "" }) })).data.code, "invalid_email", "na webu zůstává e-mail povinný");
+  assert.equal((await manual({ email: "spatny" })).data.code, "invalid_email", "vyplněný e-mail se kontroluje");
+
+  const cash = await manual({});
+  assert.equal(cash.status, 201, JSON.stringify(cash.data));
+  const t = cash.data.ticket;
+  assert.equal(t.email, "");
+  assert.equal(t.status, "future");
+  assert.deepEqual(cash.data.emails, [], "bez e-mailu se nic nezařadí do fronty");
+  assert.match(cash.data.handout.ticketUrl, new RegExp(`payment\\.html\\?code=${t.code}#t=`));
+  assert.match(cash.data.handout.returnUrl, new RegExp(`return\\.html\\?code=${t.code}#t=`));
+  assert.equal((await call("GET", `/manage/tickets/${t.code}`, { session })).data.handout, undefined, "odkaz s tokenem jen při vystavení");
+  const token = cash.data.handout.ticketUrl.split("#t=")[1];
+  assert.equal((await call("GET", `/orders/${t.code}`, { token })).status, 200, "odkaz z lístku otevře místenku");
+
+  // Poukazem bez e-mailu i při volbě převodu.
+  const voucher = (await call("POST", "/dev/vouchers", { body: {} })).data.code;
+  const free = await manual({ payment: "transfer", voucherCode: voucher });
+  assert.equal(free.status, 201, JSON.stringify(free.data));
+  assert.equal(free.data.manualSale.payment, "voucher");
+
+  // Odevzdání s kódem a číslem legitimace; e-mail se ani tak neposílá.
+  await setClock("2026-06-22T18:00:00Z");
+  assert.equal((await call("POST", `/tickets/${t.code}/return`, { body: { noCatch: true }, memberId: t.memberId })).status, 200);
+  assert.deepEqual((await call("GET", `/manage/tickets/${t.code}`, { session })).data.emails, []);
+  await setClock("2026-06-10T08:00:00Z");
+});

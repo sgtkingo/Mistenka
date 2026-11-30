@@ -55,12 +55,13 @@
         <details class="invite-box" id="manualTicketBox">
           <summary>+ Vystavit místenku ručně</summary>
           <form id="manualTicketForm" novalidate>
-            <p class="field-help">Pro prodej na pokladně nebo po telefonu. Platí stejná pravidla jako při nákupu na webu (prodej dopředu, uzavřené dny, blokace, jedna místenka na den). Rybář dostane místenku e-mailem; pokud má účet se stejným číslem legitimace a e-mailem, uvidí ji i v účtu.</p>
+            <p class="field-help">Pro prodej na pokladně nebo po telefonu. Platí stejná pravidla jako při nákupu na webu (prodej dopředu, uzavřené dny, blokace, jedna místenka na den). Rybář dostane místenku e-mailem; pokud má účet se stejným číslem legitimace a e-mailem, uvidí ji i v účtu. Bez e-mailu jde vystavit místenku zaplacenou hotově nebo poukazem – rybáři pak předáte lístek s kódem.</p>
             <div class="form-three-col"><div><label class="field-label req" for="mtRevir">Revír</label><select id="mtRevir"></select></div><div id="mtSubWrap" class="hidden"><label class="field-label req" for="mtSub">Podrevír</label><select id="mtSub"></select></div><div><label class="field-label req" for="mtDate">Den lovu</label><input id="mtDate" class="date-input" inputmode="numeric" maxlength="10" placeholder="dd.mm.rrrr"></div></div>
             <div class="form-two-col"><div><label class="field-label req" for="mtMemberId">Číslo legitimace</label><input id="mtMemberId" inputmode="numeric" maxlength="12" autocomplete="off"></div><div><label class="field-label req" for="mtBirthDate">Datum narození</label><input id="mtBirthDate" class="date-input" inputmode="numeric" maxlength="10" placeholder="dd.mm.rrrr"></div></div>
             <p class="field-help hidden" id="mtAccount"></p>
             <div class="form-two-col"><div><label class="field-label req" for="mtFirstName">Jméno</label><input id="mtFirstName" maxlength="100"></div><div><label class="field-label req" for="mtLastName">Příjmení</label><input id="mtLastName" maxlength="100"></div></div>
-            <div class="form-two-col"><div><label class="field-label req" for="mtEmail">E-mail rybáře</label><input id="mtEmail" type="email" maxlength="200"></div><div><label class="field-label" for="mtVoucher">Dárkový poukaz <span class="optional">(místo platby)</span></label><input id="mtVoucher" maxlength="20" autocomplete="off" spellcheck="false"></div></div>
+            <div class="form-two-col"><div><label class="field-label" for="mtEmail" id="mtEmailLabel">E-mail rybáře <span class="optional" id="mtEmailOptional">(u hotovosti a poukazu nepovinný)</span></label><input id="mtEmail" type="email" maxlength="200"></div><div><label class="field-label" for="mtVoucher">Dárkový poukaz <span class="optional">(místo platby)</span></label><input id="mtVoucher" maxlength="20" autocomplete="off" spellcheck="false"></div></div>
+            <div class="info-box info-warning hidden" id="mtNoEmail"><b>Bez e-mailu</b> rybář nedostane místenku, připomínku odevzdání ani jiná upozornění. Po vystavení mu předejte lístek s kódem a QR (vytisknout, nebo ať si ho vyfotí). Úlovky odevzdá s kódem místenky a číslem legitimace.</div>
             <fieldset class="manual-payment" id="mtPayment"><legend class="field-label req">Platba</legend>
               <label class="test-choice"><input type="radio" name="mtPayment" value="cash" checked> <span><b>Zaplaceno hotově</b> – místenka se vystaví hned a započítá do tržeb (<span id="mtPrice">—</span>).</span></label>
               <label class="test-choice"><input type="radio" name="mtPayment" value="transfer"> <span><b>Převodem</b> – rybáři přijde e-mail s QR platbou; místenka se vystaví po spárování platby (rezervace jako při nákupu na webu).</span></label>
@@ -308,6 +309,7 @@
   </main>
   <dialog class="ticket-dialog" id="ticketDialog"><div id="ticketDialogBody"></div></dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="vendor/qrcode.js"></script>
   <script src="js/env.js"></script>
   <script src="js/common.js"></script>
   <script src="js/manage.js"></script>

@@ -175,6 +175,7 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
     return { map: `${appUrl}/map.html?revir=${encodeURIComponent(revirId)}` };
   }
   function enqueueEmail(ticket, kind, token, extra = {}) {
+    if (!(extra.to || ticket.email)) return; // místenka vystavená správcem bez e-mailu – rybáři se nic neposílá
     const revir = revirOf(ticket);
     const render = { payment_instructions: emails.paymentInstructions, ticket_issued: emails.ticketIssued, return_reminder: emails.returnReminder, ticket_closed: emails.ticketClosed, ticket_seized: emails.ticketSeized, seizure_notice: emails.seizureNotice, limit_exceeded: emails.limitExceeded, member_blocked: emails.memberBlocked, ticket_cancelled: emails.ticketCancelled, catches_corrected: emails.catchesCorrected }[kind];
     const mail = render(config, { ticket, revir, links: links(ticket, token), ...extra });
@@ -269,7 +270,8 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
     return { revirId: revir.id, today, days };
   }
 
-  function validateOrder(input) {
+  // emailOptional: ruční vystavení správcem (hotově / poukazem) – rybář bez e-mailu dostane lístek s kódem.
+  function validateOrder(input, { emailOptional = false } = {}) {
     const revir = getRevir(config, String(input.revirId || ""));
     if (!revir) throw new ApiError(400, "unknown_revir", "Vyberte revír.");
     const today = time.pragueToday();
@@ -278,7 +280,7 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
     const memberId = validMemberId(input.memberId);
     const { firstName, lastName } = validName(input.firstName, input.lastName);
     const birthDate = validBirthDate(input.birthDate);
-    const email = validEmail(input.email);
+    const email = emailOptional && !String(input.email || "").trim() ? "" : validEmail(input.email);
     if (input.declaration !== true) throw new ApiError(400, "declaration_required", "Potvrďte čestné prohlášení a podmínky rezervace.");
     const voucherCode = normalizeCode(input.voucherCode);
     if (voucherCode && !VOUCHER_RE.test(voucherCode)) throw new ApiError(400, "invalid_voucher", "Kód poukazu musí mít 16 znaků A–Z nebo 0–9.");
@@ -295,7 +297,8 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
 
   // sale = ruční prodej správcem (createManual): { actor, payment: "cash" | "transfer", overCapacity, userId }.
   function createOrder(input, user = null, sale = null) {
-    const order = validateOrder(input);
+    const order = validateOrder(input, { emailOptional: Boolean(sale) });
+    if (!order.email && sale?.payment !== "cash" && !order.voucherCode) throw new ApiError(400, "email_required", "U platby převodem je e-mail nutný – rybář do něj dostane QR platbu. Bez e-mailu jde vystavit jen místenku zaplacenou hotově nebo poukazem.");
     return transaction(db, () => {
       const { revir } = order;
       const day = operations.dayStatus(revir.id, order.date);
@@ -346,9 +349,13 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
     const payment = String(body.payment || "");
     if (!["cash", "transfer"].includes(payment)) throw new ApiError(400, "invalid_payment", "Vyberte způsob platby: hotově, nebo převodem.");
     const account = db.prepare("SELECT id, email FROM users WHERE member_id = ?").get(normalizeMemberId(body.memberId));
-    const userId = account && account.email.toLowerCase() === String(body.email || "").trim().toLowerCase() ? account.id : null;
-    const { ticket } = createOrder(body, null, { actor, payment, overCapacity: body.overCapacity === true, userId });
-    return ticketDetail(ticket.code);
+    const email = String(body.email || "").trim().toLowerCase();
+    const userId = account && email && account.email.toLowerCase() === email ? account.id : null;
+    const { token, ticket } = createOrder(body, null, { actor, payment, overCapacity: body.overCapacity === true, userId });
+    const detail = ticketDetail(ticket.code);
+    // Bez e-mailu: odkazy na lístek k předání rybáři (s přístupovým tokenem – zobrazí se jen teď, uložený je jen hash).
+    if (!ticket.email) { const l = links(findTicket(ticket.code), token); detail.handout = { ticketUrl: l.ticket, returnUrl: l.return }; }
+    return detail;
   }
 
   function getPublicTicket(code) {

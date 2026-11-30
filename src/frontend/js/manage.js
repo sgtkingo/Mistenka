@@ -1,5 +1,5 @@
 // Manažerský portál (správce a admin). Zatím sekce Uživatelé a role (B1); další sekce podle docs/PLAN.md.
-const { qs, qsa, esc, api, loadConfig, showToast, applyBranding, initUserMenu, hasRole, isStaff, ROLE_LABELS, czDate, parseCzDate, czk, czDateTime, ticketState, limitsHtml } = window.Mistenka;
+const { qs, qsa, esc, api, loadConfig, showToast, applyBranding, initUserMenu, hasRole, isStaff, ROLE_LABELS, czDate, parseCzDate, czk, czDateTime, ticketState, limitsHtml, qrSvg, ticketCheckUrl } = window.Mistenka;
 
 let me = null;
 let config = null;
@@ -324,6 +324,16 @@ function initManualTicket() {
   revirSelect.addEventListener("change", updateRevir);
   qs("#mtSub").addEventListener("change", updatePrice);
   updateRevir();
+  // E-mail je povinný jen u převodu bez poukazu (QR platba chodí e-mailem); bez e-mailu upozornění na lístek.
+  const updateEmail = () => {
+    const optional = qs('input[name="mtPayment"]:checked').value === "cash" || Boolean(qs("#mtVoucher").value.trim());
+    qs("#mtEmailLabel").classList.toggle("req", !optional);
+    qs("#mtEmailOptional").classList.toggle("hidden", !optional);
+    qs("#mtNoEmail").classList.toggle("hidden", !optional || Boolean(qs("#mtEmail").value.trim()));
+  };
+  ["#mtEmail", "#mtVoucher"].forEach((id) => qs(id).addEventListener("input", updateEmail));
+  qsa('input[name="mtPayment"]').forEach((radio) => radio.addEventListener("change", updateEmail));
+  updateEmail();
   const resetDate = () => { qs("#mtDate").value = new Date().toLocaleDateString("cs-CZ", { timeZone: "Europe/Prague" }); };
   resetDate();
   // Předvyplnění jména a e-mailu z účtu se stejným číslem legitimace (datum narození správa nevidí – zeptejte se).
@@ -354,21 +364,57 @@ function initManualTicket() {
     const body = { revirId: revirSelect.value, subdistrict: qs("#mtSub").value || null, date, memberId: qs("#mtMemberId").value, firstName: qs("#mtFirstName").value.trim(), lastName: qs("#mtLastName").value.trim(),
       birthDate, email: qs("#mtEmail").value.trim(), voucherCode: voucherCode || null, payment: qs('input[name="mtPayment"]:checked').value, overCapacity: qs("#mtOverCapacity").checked, declaration: true };
     const d = await api("/manage/tickets", { method: "POST", body });
-    showToast(d.ticket.status === "pending_payment" ? `Místenka ${d.ticket.code} čeká na platbu – rybáři odešel e-mail s QR platbou.` : `Místenka ${d.ticket.code} vystavena – rybáři odešla e-mailem.`, "success");
+    showToast(d.ticket.status === "pending_payment" ? `Místenka ${d.ticket.code} čeká na platbu – rybáři odešel e-mail s QR platbou.` : d.handout ? `Místenka ${d.ticket.code} vystavena – předejte rybáři lístek s kódem.` : `Místenka ${d.ticket.code} vystavena – rybáři odešla e-mailem.`, "success");
     qs("#manualTicketForm").reset();
     qs("#mtAccount").classList.add("hidden");
     revirSelect.value = body.revirId;
     updateRevir();
+    updateEmail();
     resetDate();
     loadTickets();
-    openTicket(d.ticket.code);
+    openTicket(d.ticket.code, { handout: d.handout });
   }));
 }
 qs("#moreTickets").addEventListener("click", () => loadTickets(true));
 
 const RESULT_LABELS = { matched: "spárováno", amount_mismatch: "jiná částka", duplicate_payment: "duplicitní platba", late: "po vypršení / zrušená", unmatched: "nespárováno", ignored: "odchozí" };
 const RESOLUTION_LABELS = { assigned: "přiřazeno k místence", refunded: "vráceno", ignored: "bez akce" };
-async function openTicket(code) {
+// Lístek pro rybáře bez e-mailu: kód, revír, den a QR. Hned po vystavení vede QR na místenku v telefonu
+// (odkaz s přístupovým tokenem – PDF, odevzdání bez dalších údajů), později na odevzdání (kód + číslo legitimace).
+function handoutTarget(t, handout) {
+  return handout?.ticketUrl || new URL(`return.html?code=${encodeURIComponent(t.code)}`, location.href).href;
+}
+function handoutHtml(t, handout) {
+  return `<div class="handout-box"><div class="handout-qr">${qrSvg(handoutTarget(t, handout), "QR kód místenky")}</div>
+    <div class="handout-text"><b>Lístek pro rybáře bez e-mailu</b>
+      <div class="handout-code">${esc(t.code)}</div>
+      <p>${handout ? "Ať si rybář QR naskenuje telefonem – otevře se mu místenka (PDF, odevzdání úlovků). Tento QR se zobrazí jen teď; vytištěný lístek ho obsahuje." : "QR vede na odevzdání úlovků (rybář zadá číslo legitimace)."} Úlovky jde odevzdat i s kódem místenky a číslem legitimace.</p>
+      <button class="secondary-button" type="button" id="printHandout">🖨 Vytisknout lístek</button></div></div>`;
+}
+function printHandout(t, handout) {
+  const w = window.open("", "_blank", "width=480,height=720");
+  if (!w) return showToast("Prohlížeč zablokoval okno pro tisk – povolte vyskakovací okna.", "error");
+  const returnUrl = new URL("return.html", location.href).href;
+  const where = `${t.revir.name}${t.subdistrict ? ` (${t.subdistrict.label})` : ""}`;
+  w.document.write(`<!doctype html><html lang="cs"><head><meta charset="utf-8"><title>Místenka ${esc(t.code)}</title><style>
+    body{font-family:system-ui,"Segoe UI",Arial,sans-serif;color:#222;margin:20px}.card{border:2px solid #222;border-radius:10px;padding:16px 18px;max-width:340px}
+    .org{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#555}h1{font-size:18px;margin:2px 0 10px}.code{font-size:34px;font-weight:700;letter-spacing:4px;margin:6px 0 4px}
+    .qr svg{width:170px;height:170px;display:block;margin:6px 0}p{font-size:13px;margin:6px 0;line-height:1.4}.muted{color:#555;font-size:11.5px;word-break:break-all}
+  </style></head><body><div class="card">
+    <div class="org">${esc(config.organization?.name || "")}</div><h1>Místenka k lovu</h1>
+    <p><b>${esc(`${t.firstName} ${t.lastName}`)}</b> · č. leg. ${esc(t.memberId)}</p>
+    <p>${esc(where)}<br>${esc(czDate(t.date, { weekday: true }))}</p>
+    <div class="code">${esc(t.code)}</div>
+    <div class="qr">${qrSvg(handoutTarget(t, handout), "QR kód místenky")}</div>
+    <p>${handout ? "Naskenujte QR telefonem: místenka (PDF) a odevzdání úlovků." : "Naskenujte QR telefonem pro odevzdání úlovků."}</p>
+    <p><b>Úlovky odevzdejte</b> po skončení lovu, nejpozději do ${esc(new Date(Date.parse(t.returnDeadline) - 1).toLocaleDateString("cs-CZ", { timeZone: "Europe/Prague" }))}: ${esc(returnUrl)} – kód místenky a číslo legitimace.</p>
+    <p class="muted">Kontrola platnosti: ${esc(ticketCheckUrl(t.code))}</p>
+  </div></body></html>`);
+  w.document.close();
+  w.focus();
+  setTimeout(() => w.print(), 300);
+}
+async function openTicket(code, { handout = null } = {}) {
   const dialog = qs("#ticketDialog");
   const body = qs("#ticketDialogBody");
   body.innerHTML = '<p class="muted">Načítám…</p>';
@@ -401,13 +447,14 @@ async function openTicket(code) {
       <dl class="summary-list">
         <div><dt>Rybář</dt><dd>${esc(`${t.firstName} ${t.lastName}`)}${t.account ? " (účet)" : ""}</dd></div>
         <div><dt>Č. legitimace · narozen</dt><dd>${esc(t.memberId)} · ${esc(czDate(t.birthDate))}</dd></div>
-        <div><dt>E-mail</dt><dd>${esc(t.email)}</dd></div>
+        <div><dt>E-mail</dt><dd>${t.email ? esc(t.email) : '<span class="muted-inline">bez e-mailu – rybáři se nic neposílá</span>'}</dd></div>
         <div><dt>Revír · den lovu</dt><dd>${esc(t.revir.name)}${t.subdistrict ? ` (${esc(t.subdistrict.label)})` : ""} · ${esc(czDate(t.date, { weekday: true }))}</dd></div>
         <div><dt>Cena</dt><dd>${esc(czk(t.priceHalere))}${t.voucherUsed ? " · poukaz" : ""}${t.variableSymbol ? ` · VS ${esc(t.variableSymbol)}` : ""}</dd></div>
         <div><dt>Vytvořeno · vystaveno</dt><dd>${esc(czDateTime(t.createdAt))}${t.issuedAt ? ` · ${esc(czDateTime(t.issuedAt))}` : ""}</dd></div>
         ${d.manualSale ? `<div><dt>Vystaveno ručně</dt><dd>${esc(d.manualSale.by || "správce")} · ${esc({ cash: "zaplaceno hotově", transfer: "platba převodem", voucher: "poukaz" }[d.manualSale.payment] || "")}${d.manualSale.overCapacity ? " · i nad kapacitu" : ""}</dd></div>` : ""}
         ${t.returnedAt ? `<div><dt>Odevzdáno</dt><dd>${esc(czDateTime(t.returnedAt))}${t.late ? " · opožděně" : ""}</dd></div>` : ""}
       </dl>
+      ${!t.email && t.status !== "cancelled" ? handoutHtml(t, handout) : ""}
       ${catchesBlock}
       ${correctionsBlock}
       ${t.seizure ? `<div class="status-error"><b>Zadrženo ${esc(czDateTime(t.seizure.at))}</b><br>${esc(t.seizure.reason)}${t.seizure.place ? ` · ${esc(t.seizure.place)}` : ""}</div>` : ""}
@@ -424,6 +471,7 @@ async function openTicket(code) {
       ${d.cancellable ? `<details class="seize-box"><summary>Zrušit místenku</summary><p class="field-help">Místenka přestane platit a uvolní místo. ${t.payment === null && !t.voucherUsed ? "Peníze se nevracejí automaticky – vraťte je v bankovnictví. " : ""}Držitel vystavené místenky dostane e-mail.</p>
         <label class="field-label req" for="cancelReason">Důvod</label><input id="cancelReason" maxlength="300"><button class="danger-button" type="button" id="cancelTicket">Zrušit místenku</button></details>` : ""}`;
     qs("#closeDialog").addEventListener("click", () => dialog.close());
+    qs("#printHandout")?.addEventListener("click", () => printHandout(t, handout));
     // Oprava úlovků v seznamu.
     const section = qs("#catchesSection");
     const suggest = (row) => window.Mistenka.attachSpeciesSuggest(qs(".cr-species", row), revirSpecies);
