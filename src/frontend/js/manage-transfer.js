@@ -67,7 +67,7 @@
     const button = qs("#transferExport");
     button.disabled = true;
     try {
-      const pkg = await api(`/manage/settings/export?parts=${parts.join(",")}`);
+      const pkg = await api("/manage/settings/export", { query: { parts: parts.join(",") } });
       const slug = String(view?.organization?.data?.organization?.shortName || "mistenka").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "mistenka";
       const url = URL.createObjectURL(new Blob([JSON.stringify(pkg, null, 2)], { type: "application/json" }));
       const link = document.createElement("a");
