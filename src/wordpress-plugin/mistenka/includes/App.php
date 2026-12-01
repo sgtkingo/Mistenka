@@ -381,9 +381,15 @@ final class App
             if (preg_match('#^/versions/(\d+)$#', $sub, $vm) && $method === 'GET') return self::json(200, $st->versionData($vm[1]));
             if (preg_match('#^/versions/(\d+)/restore$#', $sub, $vm) && $method === 'POST') return self::json(200, $st->restore($actor, $vm[1]));
             if ($sub === '/reset' && $method === 'POST') { $b = self::body($request); return self::json(200, $st->resetToFile($actor, $b['scope'] ?? null)); }
+            // Import/export celého nastavení (Admin → Import/Export) – jen admin.
             if ($sub === '/export' && $method === 'GET') {
                 if (!Accounts::hasRole($actor, 'admin')) throw new ApiError(403, 'forbidden_role', 'Export nastavení je jen pro admina.');
-                return self::json(200, $st->exportAll(), ['Content-Disposition' => 'attachment; filename="mistenka-nastaveni-' . Time::pragueToday() . '.json"']);
+                $parts = array_values(array_filter(explode(',', $q('parts')), fn($part) => $part !== ''));
+                return self::json(200, $st->exportPackage($parts), ['Content-Disposition' => 'attachment; filename="mistenka-nastaveni-' . Time::pragueToday() . '.json"']);
+            }
+            if ($sub === '/import' && $method === 'POST') {
+                if (!Accounts::hasRole($actor, 'admin')) throw new ApiError(403, 'forbidden_role', 'Import nastavení je jen pro admina.');
+                return self::json(200, $st->importPackage($actor, self::body($request, 32 * 1024 * 1024)));
             }
         }
 

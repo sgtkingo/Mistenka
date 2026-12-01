@@ -46,6 +46,7 @@
         <button class="manage-nav-item admin-only hidden" type="button" data-section="email">Emailoví klienti</button>
         <button class="manage-nav-item admin-only hidden" type="button" data-section="bugs">Hlášení chyb <span class="nav-count hidden" id="bugCount"></span></button>
         <button class="manage-nav-item admin-only hidden" type="button" data-section="backups">Zálohy</button>
+        <button class="manage-nav-item admin-only hidden" type="button" data-section="transfer">Import/Export</button>
         <button class="manage-nav-item admin-only hidden" type="button" data-section="audit">Audit změn</button>
         <button class="manage-nav-item admin-only hidden" type="button" data-section="testing">Testování</button>
       </nav>
@@ -294,6 +295,21 @@
         <div id="backupList"></div>
       </section>
 
+      <section class="panel-card manage-section hidden" id="section-transfer">
+        <div class="panel-heading"><div><span class="section-kicker">Admin</span><h1>Import/Export</h1></div></div>
+        <p class="panel-intro">Celé nastavení v jednom souboru JSON: organizace a pravidla, platební údaje, revíry s cenami a místy, míry a hájení a mapy revírů. Hodí se jako záloha konfigurace nebo k přenosu na jiný web (testovací → ostrý, Node → WordPress). Nepřenáší se token Fio, e-mailové účty s hesly, sezony ani data (místenky, platby, uživatelé) – ta obsahují <a class="text-link" href="#backups" onclick="document.querySelector('[data-section=backups]').click();return false">Zálohy</a>.</p>
+        <div class="transfer-actions">
+          <button class="transfer-tile" type="button" id="transferExport"><span class="transfer-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg></span><b>Export</b><small id="transferExportHint">Celé nastavení do souboru JSON</small></button>
+          <button class="transfer-tile" type="button" id="transferImport"><span class="transfer-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M5 20h14"/></svg></span><b>Import</b><small>Nahrát soubor JSON a zkontrolovat změny</small></button>
+          <input type="file" id="transferFile" accept="application/json,.json" hidden>
+        </div>
+        <details class="invite-box transfer-config" id="transferConfig">
+          <summary>Co exportovat <span class="transfer-count" id="transferConfigState">vše</span></summary>
+          <div class="transfer-parts" id="transferParts"></div>
+        </details>
+        <div id="transferImportPanel"></div>
+      </section>
+
       <section class="panel-card manage-section hidden" id="section-audit">
         <div class="panel-heading"><div><span class="section-kicker">Admin</span><h1>Audit změn</h1></div></div>
         <p class="panel-intro">Posledních 300 změn: role, nastavení, platby, zadržení, blokace, zálohy …</p>
@@ -316,6 +332,7 @@
   <script src="js/charts.js"></script>
   <script src="js/manage-settings.js"></script>
   <script src="js/manage-reports.js"></script>
+  <script src="js/manage-transfer.js"></script>
   <script src="vendor/leaflet.js"></script>
   <script src="js/map.js"></script>
   <script src="js/manage-maps.js"></script>

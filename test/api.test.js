@@ -1441,9 +1441,47 @@ test("platební údaje mění jen admin; změnu dostanou e-mailem všichni admin
   assert.equal(created.status, 201, JSON.stringify(created.data));
   assert.ok((await call("GET", "/config")).data.reviry.some((r) => r.id === "revir-c"), "nový revír je hned v nabídce");
   assert.equal((await call("POST", "/manage/settings/reviry", { body: { id: "revir-c", data: { name: "X" } }, session: manager.session })).data.code, "revir_exists");
+  // Import/export (Admin → Import/Export)
   const exported = await call("GET", "/manage/settings/export", { session: admin.session });
-  assert.ok(exported.data.organization.reviry.some((r) => r.id === "revir-c"), "export platné konfigurace");
+  assert.equal(exported.data.format, "mistenka-settings");
+  const pkg = exported.data;
+  assert.ok(pkg.data.reviry.some((r) => r.id === "revir-c"), "export platné konfigurace");
+  assert.ok(pkg.data.organization.organization.shortName && pkg.data.payment.accountNumber && Object.keys(pkg.data.species).length, "export všech částí");
+  assert.ok(!JSON.stringify(pkg).includes("fioToken"), "bez tokenu Fio");
+  const partial = await call("GET", "/manage/settings/export?parts=reviry,maps", { session: admin.session });
+  assert.deepEqual(Object.keys(partial.data.data).sort(), ["maps", "reviry"]);
   assert.equal((await call("GET", "/manage/settings/export", { session: manager.session })).data.code, "forbidden_role");
+  assert.equal((await call("POST", "/manage/settings/import", { body: { package: pkg }, session: manager.session })).data.code, "forbidden_role");
+  const same = await call("POST", "/manage/settings/import", { body: { package: pkg }, session: admin.session });
+  assert.equal(same.status, 200, JSON.stringify(same.data));
+  assert.equal(same.data.imported, 0);
+  assert.ok(same.data.changes.length && same.data.changes.every((c) => c.status === "same"), `vlastní export = beze změn: ${JSON.stringify(same.data.changes)}`);
+  assert.equal((await call("POST", "/manage/settings/import", { body: { package: { format: "x", data: {} } }, session: admin.session })).data.code, "invalid_import");
+  const changed = structuredClone(pkg);
+  changed.data.reviry.find((r) => r.id === "revir-c").name = "Revír C2";
+  changed.data.reviry.push({ ...changed.data.reviry.find((r) => r.id === "revir-c"), id: "revir-d", name: "Revír D" });
+  changed.data.organization.organization.shortName = "JINÁ MO";
+  const dry = await call("POST", "/manage/settings/import", { body: { package: changed, parts: ["reviry"], dryRun: true }, session: admin.session });
+  assert.equal(dry.status, 200, JSON.stringify(dry.data));
+  const statusOf = (res, scope) => res.data.changes.find((c) => c.scope === scope)?.status;
+  assert.equal(statusOf(dry, "revir:revir-c"), "changed");
+  assert.equal(statusOf(dry, "revir:revir-d"), "new");
+  assert.equal(statusOf(dry, "revir:revir-a"), "same");
+  assert.equal(statusOf(dry, "organization"), undefined, "nevybraná část se neimportuje");
+  assert.ok(!(await call("GET", "/config")).data.reviry.some((r) => r.id === "revir-d"), "zkouška nic neuloží");
+  const broken = structuredClone(changed);
+  broken.data.reviry.find((r) => r.id === "revir-d").dailyCapacity = 0;
+  assert.equal((await call("POST", "/manage/settings/import", { body: { package: broken, parts: ["reviry"] }, session: admin.session })).data.code, "invalid_settings");
+  assert.ok(!(await call("GET", "/config")).data.reviry.some((r) => r.id === "revir-d"), "chybný import neuloží nic");
+  const imported = await call("POST", "/manage/settings/import", { body: { package: changed, parts: ["reviry"], note: "Import z testu" }, session: admin.session });
+  assert.equal(imported.status, 200, JSON.stringify(imported.data));
+  assert.equal(imported.data.imported, 2);
+  const after = (await call("GET", "/config")).data;
+  assert.equal(after.reviry.find((r) => r.id === "revir-c").name, "Revír C2");
+  assert.ok(after.reviry.some((r) => r.id === "revir-d"), "nový revír z importu");
+  assert.notEqual(after.organization.shortName, "JINÁ MO");
+  const hist = await call("GET", "/manage/settings/history?scope=revir:revir-d", { session: admin.session });
+  assert.equal(hist.data.versions[0].note, "Import z testu");
   await call("POST", "/dev/users/roles", { body: { email: admin.email, roles: [] } }); // průvodce na konci testů čeká, že admin neexistuje
 });
 

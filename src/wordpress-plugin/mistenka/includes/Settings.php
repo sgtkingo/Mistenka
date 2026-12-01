@@ -10,6 +10,10 @@ final class Settings
 {
     private const ORG_KEYS = ['organization', 'returnPolicy', 'salesPolicy', 'publicCheck', 'statsPolicy', 'checkPolicy', 'limitPolicy', 'penaltyPolicy', 'privacy'];
     private const PAYMENT_KEYS = ['accountNumber', 'bankCode', 'recipientName', 'reservationMinutes', 'messagePrefix'];
+    // Balíček exportu nastavení (Admin → Import/Export): části odpovídají skupinám scope.
+    private const PACKAGE_FORMAT = 'mistenka-settings';
+    private const PACKAGE_VERSION = 1;
+    private const PACKAGE_PARTS = ['organization', 'payment', 'reviry', 'species', 'maps'];
 
     private App $app;
     private array $source;
@@ -190,25 +194,37 @@ final class Settings
         $this->checkScope($scope, $actor, $creating);
         $doc = $this->normalize($scope, $data);
         return Db::transaction(function () use ($actor, $scope, $doc, $note) {
-            $config = $this->app->config;
-            $before = $scope === 'payment' ? array_merge(self::pick($config['payment'], self::PAYMENT_KEYS), ['iban' => $config['iban']]) : null;
-            $next = $this->build([$scope => $doc]); // kontrola celé konfigurace, než se cokoli uloží
-            $now = Time::nowIso();
-            $noteText = Js::slice(trim($note), 0, 200);
-            $id = Db::insert('INSERT INTO {p}settings_versions (scope, data, note, created_by, created_at) VALUES (?, ?, ?, ?, ?)', $scope, wp_json_encode(Js::obj($doc)), $noteText !== '' ? $noteText : null, $actor['id'] ?? null, $now);
-            $this->app->config = $next;
-            Db::exec("INSERT INTO {p}audit_events (at, actor_user_id, action, target_type, target_id, detail) VALUES (?, ?, 'settings_changed', 'settings', ?, ?)", $now, $actor['id'] ?? null, $scope, wp_json_encode(['version' => $id, 'note' => $note]));
-            // Změna účtu pro platby je nejcitlivější změna – dozví se o ní všichni admini.
-            if ($scope === 'payment') {
-                $after = array_merge(self::pick($next['payment'], self::PAYMENT_KEYS), ['iban' => $next['iban']]);
-                $actorName = $actor ? "{$actor['first_name']} {$actor['last_name']} ({$actor['email']})" : 'systém';
-                $mail = Emails::paymentSettingsChanged($next, ['actorName' => $actorName, 'before' => $before, 'after' => $after, 'at' => $now]);
-                foreach (Db::all("SELECT email FROM {p}users WHERE FIND_IN_SET('admin', roles) > 0") as $admin) {
-                    $this->app->queueEmail(null, 'payment_settings_changed', $admin['email'], $mail);
-                }
-            }
-            return ['scope' => $scope, 'version' => $id, 'settings' => $this->view($actor)];
+            $ids = $this->commit($actor, [$scope => $doc], $note);
+            return ['scope' => $scope, 'version' => $ids[0], 'settings' => $this->view($actor)];
         });
+    }
+
+    // Uloží nové verze částí (volat v transakci): kontrola celé konfigurace, zápis, audit, e-mail adminům při změně účtu.
+    private function commit(?array $actor, array $docs, string $note): array
+    {
+        $config = $this->app->config;
+        $before = array_key_exists('payment', $docs) ? array_merge(self::pick($config['payment'], self::PAYMENT_KEYS), ['iban' => $config['iban']]) : null;
+        $next = $this->build($docs); // kontrola celé konfigurace, než se cokoli uloží
+        $now = Time::nowIso();
+        $noteText = Js::slice(trim($note), 0, 200);
+        $ids = [];
+        foreach ($docs as $scope => $doc) {
+            $scope = (string) $scope;
+            $id = Db::insert('INSERT INTO {p}settings_versions (scope, data, note, created_by, created_at) VALUES (?, ?, ?, ?, ?)', $scope, wp_json_encode(Js::obj($doc)), $noteText !== '' ? $noteText : null, $actor['id'] ?? null, $now);
+            Db::exec("INSERT INTO {p}audit_events (at, actor_user_id, action, target_type, target_id, detail) VALUES (?, ?, 'settings_changed', 'settings', ?, ?)", $now, $actor['id'] ?? null, $scope, wp_json_encode(['version' => $id, 'note' => $note]));
+            $ids[] = $id;
+        }
+        $this->app->config = $next;
+        // Změna účtu pro platby je nejcitlivější změna – dozví se o ní všichni admini.
+        if ($before !== null) {
+            $after = array_merge(self::pick($next['payment'], self::PAYMENT_KEYS), ['iban' => $next['iban']]);
+            $actorName = $actor ? "{$actor['first_name']} {$actor['last_name']} ({$actor['email']})" : 'systém';
+            $mail = Emails::paymentSettingsChanged($next, ['actorName' => $actorName, 'before' => $before, 'after' => $after, 'at' => $now]);
+            foreach (Db::all("SELECT email FROM {p}users WHERE FIND_IN_SET('admin', roles) > 0") as $admin) {
+                $this->app->queueEmail(null, 'payment_settings_changed', $admin['email'], $mail);
+            }
+        }
+        return $ids;
     }
 
     public function history(string $scope): array
@@ -241,11 +257,113 @@ final class Settings
         return $this->save($actor, $scope, $doc, 'Obnoveny výchozí hodnoty ze souboru');
     }
 
-    // Export platné konfigurace ve tvaru souborů.
-    public function exportAll(): array
+    // ---------- import / export (Admin → Import/Export) ----------
+    private static function isObject($value): bool
+    {
+        return is_array($value) && (!$value || Js::isAssoc($value));
+    }
+
+    // Porovnání dokumentů bez ohledu na pořadí klíčů.
+    private static function stable($value)
+    {
+        if (!is_array($value)) return $value;
+        $value = array_map([self::class, 'stable'], $value);
+        if (Js::isAssoc($value)) ksort($value, SORT_STRING);
+        return $value;
+    }
+
+    // Platné dokumenty všech částí ve tvaru, v jakém se ukládají (token Fio ani hesla SMTP v nastavení nejsou).
+    private function currentDocs(): array
     {
         $e = $this->effective();
-        return ['organization' => $e['raw'], 'species' => Js::obj($e['species']), 'maps' => Js::obj($e['maps']), 'exportedAt' => Time::nowIso()];
+        $docs = ['organization' => self::pick($e['raw'], self::ORG_KEYS), 'payment' => self::pick($e['raw']['payment'] ?? [], self::PAYMENT_KEYS)];
+        foreach ($e['raw']['reviry'] as $revir) $docs['revir:' . $revir['id']] = $this->normalize('revir:' . $revir['id'], $revir);
+        foreach ($e['species'] as $ref => $doc) $docs['species:' . $ref] = $doc;
+        foreach ($e['raw']['reviry'] as $revir) {
+            if (!empty($e['maps'][$revir['id']])) $docs['map:' . $revir['id']] = $this->normalize('map:' . $revir['id'], $e['maps'][$revir['id']]);
+        }
+        return $docs;
+    }
+
+    public function exportPackage(array $parts): array
+    {
+        $wanted = $parts ? array_values(array_filter(self::PACKAGE_PARTS, fn($part) => in_array($part, $parts, true))) : self::PACKAGE_PARTS;
+        if (!$wanted) throw new ApiError(400, 'invalid_parts', 'Vyberte, co exportovat.');
+        $docs = $this->currentDocs();
+        $of = function (string $prefix) use ($docs): array {
+            $out = [];
+            foreach ($docs as $scope => $doc) if (str_starts_with((string) $scope, $prefix)) $out[substr((string) $scope, strlen($prefix))] = $doc;
+            return $out;
+        };
+        $data = [];
+        if (in_array('organization', $wanted, true)) $data['organization'] = Js::obj($docs['organization']);
+        if (in_array('payment', $wanted, true)) $data['payment'] = Js::obj($docs['payment']);
+        if (in_array('reviry', $wanted, true)) {
+            $data['reviry'] = [];
+            foreach ($of('revir:') as $id => $doc) $data['reviry'][] = array_merge(['id' => (string) $id], $doc);
+        }
+        if (in_array('species', $wanted, true)) $data['species'] = Js::obj($of('species:'));
+        if (in_array('maps', $wanted, true)) $data['maps'] = Js::obj($of('map:'));
+        $org = $this->app->config['organization'] ?? [];
+        return ['format' => self::PACKAGE_FORMAT, 'formatVersion' => self::PACKAGE_VERSION, 'exportedAt' => Time::nowIso(), 'organization' => (string) (($org['name'] ?? '') ?: ($org['shortName'] ?? '')), 'parts' => $wanted, 'data' => Js::obj($data)];
+    }
+
+    // Import balíčku: vybrané části se porovnají s platným nastavením; změněné a nové se uloží jako nové verze
+    // najednou (celá konfigurace se předem zkontroluje). dryRun = jen přehled změn a kontrola. Nic se nemaže.
+    public function importPackage(?array $actor, array $body): array
+    {
+        $pkg = $body['package'] ?? null;
+        if (!self::isObject($pkg) || ($pkg['format'] ?? null) !== self::PACKAGE_FORMAT || !self::isObject($pkg['data'] ?? null)) throw new ApiError(400, 'invalid_import', 'Soubor není export nastavení Místenky.');
+        if (($pkg['formatVersion'] ?? null) !== self::PACKAGE_VERSION) throw new ApiError(400, 'invalid_import', 'Export pochází z nepodporované verze Místenky.');
+        $data = $pkg['data'];
+        $parts = $body['parts'] ?? null;
+        $wanted = array_values(array_filter(self::PACKAGE_PARTS, fn($part) => array_key_exists($part, $data) && (!is_array($parts) || in_array($part, $parts, true))));
+        if (!$wanted) throw new ApiError(400, 'invalid_parts', 'Vyberte, co importovat.');
+        $bad = function (string $what): void { throw new ApiError(400, 'invalid_import', "Soubor obsahuje chybná data: $what."); };
+        $incoming = [];
+        if (in_array('organization', $wanted, true)) { if (!self::isObject($data['organization'])) $bad('organizace'); $incoming['organization'] = $this->normalize('organization', $data['organization']); }
+        if (in_array('payment', $wanted, true)) { if (!self::isObject($data['payment'])) $bad('platební údaje'); $incoming['payment'] = $this->normalize('payment', $data['payment']); }
+        if (in_array('reviry', $wanted, true)) {
+            if (!is_array($data['reviry']) || !array_is_list($data['reviry'])) $bad('revíry');
+            foreach ($data['reviry'] as $revir) {
+                if (!self::isObject($revir) || !preg_match('/^[a-z0-9-]{1,40}$/', (string) ($revir['id'] ?? ''))) $bad('identifikátor revíru');
+                $incoming['revir:' . $revir['id']] = $this->normalize('revir:' . $revir['id'], $revir);
+            }
+        }
+        if (in_array('species', $wanted, true)) {
+            if (!self::isObject($data['species'])) $bad('pravidla druhů');
+            foreach ($data['species'] as $ref => $doc) { if (!self::isObject($doc)) $bad("pravidla druhů $ref"); $incoming['species:' . $ref] = $doc; }
+        }
+        $changes = [];
+        if (in_array('maps', $wanted, true)) {
+            if (!self::isObject($data['maps'])) $bad('mapy');
+            foreach ($data['maps'] as $id => $doc) {
+                if (!self::isObject($doc)) $bad("mapa $id");
+                // Mapa jen k revíru, který tu je (nebo se právě importuje).
+                if (!Config::getRevir($this->app->config, (string) $id) && !isset($incoming['revir:' . $id])) { $changes[] = ['scope' => 'map:' . $id, 'status' => 'skipped']; continue; }
+                $incoming['map:' . $id] = $this->normalize('map:' . $id, $doc);
+            }
+        }
+        $current = $this->currentDocs();
+        $docs = [];
+        foreach ($incoming as $scope => $doc) {
+            $scope = (string) $scope;
+            $status = !array_key_exists($scope, $current) ? 'new' : (wp_json_encode(self::stable($current[$scope])) === wp_json_encode(self::stable($doc)) ? 'same' : 'changed');
+            $changes[] = ['scope' => $scope, 'status' => $status];
+            if ($status !== 'same') $docs[$scope] = $doc;
+        }
+        $count = count($docs);
+        $dryRun = !empty($body['dryRun']);
+        if ($dryRun || !$count) {
+            if ($count) $this->build($docs); // kontrola bez uložení
+            return ['dryRun' => $dryRun, 'parts' => $wanted, 'changes' => $changes, 'imported' => 0];
+        }
+        $note = trim(Js::s($body['note'] ?? null));
+        return Db::transaction(function () use ($actor, $docs, $note, $wanted, $changes, $count, $pkg) {
+            $this->commit($actor, $docs, $note !== '' ? $note : 'Import nastavení ze souboru');
+            Db::exec("INSERT INTO {p}audit_events (at, actor_user_id, action, target_type, target_id, detail) VALUES (?, ?, 'settings_imported', 'settings', NULL, ?)", Time::nowIso(), $actor['id'] ?? null, wp_json_encode(['parts' => $wanted, 'scopes' => array_keys($docs), 'exportedAt' => (string) ($pkg['exportedAt'] ?? '')]));
+            return ['dryRun' => false, 'parts' => $wanted, 'changes' => $changes, 'imported' => $count, 'settings' => $this->view($actor)];
+        });
     }
 
     // Verze pravidel druhů pro revír – ukládá se k odevzdané místence.

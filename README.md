@@ -55,6 +55,8 @@ Organizaci, revíry (cena, kapacita, podrevíry, doba lovu, pravidla), mapy rev�
 
 ## Zálohy
 
+Celé nastavení (organizace a pravidla, platební údaje, revíry, míry a hájení, mapy) jde v **Admin → Import/Export** stáhnout jako JSON a nahrát na jiném webu – import nejdřív ukáže přehled změn a každou část uloží jako novou verzi. Token Fio, e-mailové účty a data (místenky, platby, uživatelé) obsahují jen zálohy databáze.
+
 Během sezony se databáze zálohuje jednou denně (drží se poslední dvě), po každé uzávěrce sezony vznikne trvalá záloha. Zálohy jsou v `data/backups/`; admin je v portálu stahuje, maže a může zálohovat ručně. Admin může kteroukoli zálohu obnovit z portálu (potvrzení kódem 2FA, předtím vznikne pojistná záloha). Poškozenou databázi server při startu sám obnoví z nejnovější platné zálohy (poškozený soubor odloží do `data/corrupt/`) a upozorní adminy e-mailem.
 
 ## Ochrana osobních údajů

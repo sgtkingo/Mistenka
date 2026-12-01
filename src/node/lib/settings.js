@@ -14,6 +14,14 @@ const ORG_KEYS = ["organization", "returnPolicy", "salesPolicy", "publicCheck", 
 const PAYMENT_KEYS = ["accountNumber", "bankCode", "recipientName", "reservationMinutes", "messagePrefix"];
 const iso = (date) => date.toISOString();
 const pick = (object, keys) => Object.fromEntries(keys.filter((key) => object?.[key] !== undefined).map((key) => [key, object[key]]));
+// Balíček exportu nastavení (Admin → Import/Export): části odpovídají skupinám scope.
+const PACKAGE_FORMAT = "mistenka-settings";
+const PACKAGE_VERSION = 1;
+const PACKAGE_PARTS = ["organization", "payment", "reviry", "species", "maps"];
+const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+// Porovnání dokumentů bez ohledu na pořadí klíčů.
+const stable = (value) => Array.isArray(value) ? `[${value.map(stable).join(",")}]`
+  : isObject(value) ? `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}` : JSON.stringify(value ?? null);
 
 function createSettings({ db, config }) {
   const source = config.source;
@@ -129,22 +137,30 @@ function createSettings({ db, config }) {
     checkScope(scope, actor, { creating });
     const doc = normalize(scope, data);
     return transaction(db, () => {
-      const before = scope === "payment" ? { ...pick(config.payment, PAYMENT_KEYS), iban: config.iban } : null;
-      const next = build({ [scope]: doc }); // kontrola celé konfigurace, než se cokoli uloží
-      const now = iso(time.now());
-      const id = Number(db.prepare("INSERT INTO settings_versions (scope, data, note, created_by, created_at) VALUES (?, ?, ?, ?, ?)").run(scope, JSON.stringify(doc), String(note || "").slice(0, 200) || null, actor?.id ?? null, now).lastInsertRowid);
-      apply(next);
-      db.prepare("INSERT INTO audit_events (at, actor_user_id, action, target_type, target_id, detail) VALUES (?, ?, 'settings_changed', 'settings', ?, ?)").run(now, actor?.id ?? null, scope, JSON.stringify({ version: id, note }));
-      // Změna účtu pro platby je nejcitlivější změna – dozví se o ní všichni admini.
-      if (scope === "payment") {
-        const after = { ...pick(config.payment, PAYMENT_KEYS), iban: config.iban };
-        const admins = db.prepare("SELECT email FROM users WHERE ',' || roles || ',' LIKE '%,admin,%'").all();
-        const actorName = actor ? `${actor.first_name} ${actor.last_name} (${actor.email})` : "systém";
-        const mail = emails.paymentSettingsChanged(config, { actorName, before, after, at: now });
-        for (const admin of admins) db.prepare("INSERT INTO email_outbox (ticket_id, kind, to_email, subject, body_html, body_text, created_at) VALUES (NULL, 'payment_settings_changed', ?, ?, ?, ?, ?)").run(admin.email, mail.subject, mail.html, mail.text, now);
-      }
+      const [id] = commit(actor, { [scope]: doc }, note);
       return { scope, version: id, settings: view(actor) };
     });
+  }
+  // Uloží nové verze částí (volat v transakci): kontrola celé konfigurace, zápis, audit, e-mail adminům při změně účtu.
+  function commit(actor, docs, note) {
+    const before = "payment" in docs ? { ...pick(config.payment, PAYMENT_KEYS), iban: config.iban } : null;
+    const next = build(docs); // kontrola celé konfigurace, než se cokoli uloží
+    const now = iso(time.now());
+    const ids = Object.entries(docs).map(([scope, doc]) => {
+      const id = Number(db.prepare("INSERT INTO settings_versions (scope, data, note, created_by, created_at) VALUES (?, ?, ?, ?, ?)").run(scope, JSON.stringify(doc), String(note || "").slice(0, 200) || null, actor?.id ?? null, now).lastInsertRowid);
+      db.prepare("INSERT INTO audit_events (at, actor_user_id, action, target_type, target_id, detail) VALUES (?, ?, 'settings_changed', 'settings', ?, ?)").run(now, actor?.id ?? null, scope, JSON.stringify({ version: id, note }));
+      return id;
+    });
+    apply(next);
+    // Změna účtu pro platby je nejcitlivější změna – dozví se o ní všichni admini.
+    if (before) {
+      const after = { ...pick(config.payment, PAYMENT_KEYS), iban: config.iban };
+      const admins = db.prepare("SELECT email FROM users WHERE ',' || roles || ',' LIKE '%,admin,%'").all();
+      const actorName = actor ? `${actor.first_name} ${actor.last_name} (${actor.email})` : "systém";
+      const mail = emails.paymentSettingsChanged(config, { actorName, before, after, at: now });
+      for (const admin of admins) db.prepare("INSERT INTO email_outbox (ticket_id, kind, to_email, subject, body_html, body_text, created_at) VALUES (NULL, 'payment_settings_changed', ?, ?, ?, ?, ?)").run(admin.email, mail.subject, mail.html, mail.text, now);
+    }
+    return ids;
   }
 
   function history(scope) {
@@ -166,10 +182,79 @@ function createSettings({ db, config }) {
     if (!doc) throw new ApiError(404, "not_found", "Tato část nemá výchozí hodnoty v souboru.");
     return save(actor, String(scope), doc, { note: "Obnoveny výchozí hodnoty ze souboru" });
   }
-  // Export platné konfigurace ve tvaru souborů (záloha, převod do WordPressu).
-  function exportAll() {
+  // ---------- import / export (Admin → Import/Export) ----------
+  // Platné dokumenty všech částí ve tvaru, v jakém se ukládají (token Fio ani hesla SMTP v nastavení nejsou).
+  function currentDocs() {
     const { raw, species, maps } = effective();
-    return { organization: raw, species, maps, exportedAt: iso(time.now()) };
+    const docs = { organization: pick(raw, ORG_KEYS), payment: pick(raw.payment, PAYMENT_KEYS) };
+    for (const { id, ...rest } of raw.reviry) docs[`revir:${id}`] = normalize(`revir:${id}`, rest);
+    for (const [ref, doc] of Object.entries(species)) docs[`species:${ref}`] = doc;
+    for (const revir of raw.reviry) if (maps[revir.id]) docs[`map:${revir.id}`] = normalize(`map:${revir.id}`, maps[revir.id]);
+    return docs;
+  }
+  function exportPackage(parts) {
+    const wanted = parts?.length ? PACKAGE_PARTS.filter((part) => parts.includes(part)) : PACKAGE_PARTS;
+    if (!wanted.length) throw new ApiError(400, "invalid_parts", "Vyberte, co exportovat.");
+    const docs = currentDocs();
+    const of = (prefix) => Object.entries(docs).filter(([scope]) => scope.startsWith(prefix)).map(([scope, doc]) => [scope.slice(prefix.length), doc]);
+    const data = {};
+    if (wanted.includes("organization")) data.organization = docs.organization;
+    if (wanted.includes("payment")) data.payment = docs.payment;
+    if (wanted.includes("reviry")) data.reviry = of("revir:").map(([id, doc]) => ({ id, ...doc }));
+    if (wanted.includes("species")) data.species = Object.fromEntries(of("species:"));
+    if (wanted.includes("maps")) data.maps = Object.fromEntries(of("map:"));
+    return { format: PACKAGE_FORMAT, formatVersion: PACKAGE_VERSION, exportedAt: iso(time.now()), organization: config.organization?.name || config.organization?.shortName || "", parts: wanted, data };
+  }
+  // Import balíčku: vybrané části se porovnají s platným nastavením; změněné a nové se uloží jako nové verze
+  // najednou (celá konfigurace se předem zkontroluje). dryRun = jen přehled změn a kontrola. Nic se nemaže.
+  function importPackage(actor, { package: pkg, parts, note = "", dryRun = false } = {}) {
+    if (!isObject(pkg) || pkg.format !== PACKAGE_FORMAT || !isObject(pkg.data)) throw new ApiError(400, "invalid_import", "Soubor není export nastavení Místenky.");
+    if (pkg.formatVersion !== PACKAGE_VERSION) throw new ApiError(400, "invalid_import", "Export pochází z nepodporované verze Místenky.");
+    const data = pkg.data;
+    const wanted = PACKAGE_PARTS.filter((part) => data[part] !== undefined && (!Array.isArray(parts) || parts.includes(part)));
+    if (!wanted.length) throw new ApiError(400, "invalid_parts", "Vyberte, co importovat.");
+    const bad = (what) => { throw new ApiError(400, "invalid_import", `Soubor obsahuje chybná data: ${what}.`); };
+    const incoming = {};
+    if (wanted.includes("organization")) { if (!isObject(data.organization)) bad("organizace"); incoming.organization = normalize("organization", data.organization); }
+    if (wanted.includes("payment")) { if (!isObject(data.payment)) bad("platební údaje"); incoming.payment = normalize("payment", data.payment); }
+    if (wanted.includes("reviry")) {
+      if (!Array.isArray(data.reviry)) bad("revíry");
+      for (const revir of data.reviry) {
+        if (!isObject(revir) || !/^[a-z0-9-]{1,40}$/.test(String(revir.id || ""))) bad("identifikátor revíru");
+        incoming[`revir:${revir.id}`] = normalize(`revir:${revir.id}`, revir);
+      }
+    }
+    if (wanted.includes("species")) {
+      if (!isObject(data.species)) bad("pravidla druhů");
+      for (const [ref, doc] of Object.entries(data.species)) { if (!isObject(doc)) bad(`pravidla druhů ${ref}`); incoming[`species:${ref}`] = doc; }
+    }
+    const changes = [];
+    if (wanted.includes("maps")) {
+      if (!isObject(data.maps)) bad("mapy");
+      for (const [id, doc] of Object.entries(data.maps)) {
+        if (!isObject(doc)) bad(`mapa ${id}`);
+        // Mapa jen k revíru, který tu je (nebo se právě importuje).
+        if (!config.reviry.some((r) => r.id === id) && !incoming[`revir:${id}`]) { changes.push({ scope: `map:${id}`, status: "skipped" }); continue; }
+        incoming[`map:${id}`] = normalize(`map:${id}`, doc);
+      }
+    }
+    const current = currentDocs();
+    const docs = {};
+    for (const [scope, doc] of Object.entries(incoming)) {
+      const status = !(scope in current) ? "new" : stable(current[scope]) === stable(doc) ? "same" : "changed";
+      changes.push({ scope, status });
+      if (status !== "same") docs[scope] = doc;
+    }
+    const count = Object.keys(docs).length;
+    if (dryRun || !count) {
+      if (count) build(docs); // kontrola bez uložení
+      return { dryRun: Boolean(dryRun), parts: wanted, changes, imported: 0 };
+    }
+    return transaction(db, () => {
+      commit(actor, docs, String(note || "").trim() || "Import nastavení ze souboru");
+      db.prepare("INSERT INTO audit_events (at, actor_user_id, action, target_type, target_id, detail) VALUES (?, ?, 'settings_imported', 'settings', NULL, ?)").run(iso(time.now()), actor?.id ?? null, JSON.stringify({ parts: wanted, scopes: Object.keys(docs), exportedAt: String(pkg.exportedAt || "") }));
+      return { dryRun: false, parts: wanted, changes, imported: count, settings: view(actor) };
+    });
   }
   // Verze pravidel druhů pro revír – ukládá se k odevzdané místence.
   function rulesVersion(revirId) {
@@ -184,7 +269,7 @@ function createSettings({ db, config }) {
     apply(latestRows().length ? build() : buildConfig(structuredClone(source.raw), { ...source.species }, { ...(source.maps || {}) }));
   }
 
-  return { view, save, history, versionData, restore, resetToFile, exportAll, rulesVersion, reload };
+  return { view, save, history, versionData, restore, resetToFile, exportPackage, importPackage, rulesVersion, reload };
 }
 
 module.exports = { createSettings };

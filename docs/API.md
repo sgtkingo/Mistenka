@@ -451,7 +451,8 @@ Konfigurace = soubor (`config/organization.json` + pravidla druhů, ve WordPress
 | `GET /manage/settings/versions/{id}` | – | `{ scope, version, data, createdAt }` |
 | `POST /manage/settings/versions/{id}/restore` | – | jako uložení |
 | `POST /manage/settings/reset` | `{ scope }` | výchozí hodnoty ze souboru jako nová verze |
-| `GET /manage/settings/export` (jen admin) | – | `{ organization, species, maps, exportedAt }` – platná konfigurace ve tvaru souborů (záloha, převod do WordPressu) |
+| `GET /manage/settings/export?parts=organization,payment,reviry,species,maps` (jen admin) | – | balíček `{ format: "mistenka-settings", formatVersion: 1, exportedAt, organization, parts, data: { organization?, payment?, reviry?: [{ id, … }], species?: { ref: … }, maps?: { revirId: … } } }`; bez `parts` vše. Token Fio ani e-mailové účty v něm nejsou |
+| `POST /manage/settings/import` (jen admin) | `{ package, parts?, note?, dryRun? }` | vybrané části balíčku se porovnají s platným nastavením; nové a změněné se uloží najednou jako nové verze (celá konfigurace se předem zkontroluje, nic se nemaže). → `{ dryRun, parts, changes: [{ scope, status: new\|changed\|same\|skipped }], imported }`; `skipped` = mapa k revíru, který tu není. Chyby: `invalid_import`, `invalid_parts`, `invalid_settings` |
 
 Odevzdaná místenka si ukládá verzi pravidel, podle které byla zkontrolována (`rulesVersion`, např. `crs-smas-mp-2026-2027@v12` nebo `…@soubor`; vidí ji správce v detailu místenky). Cena se ukládá k objednávce, změna ceny platí jen pro nové objednávky.
 

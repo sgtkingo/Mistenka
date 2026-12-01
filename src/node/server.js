@@ -363,9 +363,15 @@ async function handleApi(req, res, url, ip) {
     if ((m = sub.match(/^\/versions\/(\d+)$/)) && method === "GET") return send(res, 200, settings.versionData(m[1]));
     if ((m = sub.match(/^\/versions\/(\d+)\/restore$/)) && method === "POST") return send(res, 200, settings.restore(actor, m[1]));
     if (sub === "/reset" && method === "POST") { const b = await readBody(req); return send(res, 200, settings.resetToFile(actor, b.scope)); }
+    // Import/export celého nastavení (Admin → Import/Export) – jen admin.
     if (sub === "/export" && method === "GET") {
       if (!String(actor.roles).split(",").includes("admin")) throw new ApiError(403, "forbidden_role", "Export nastavení je jen pro admina.");
-      return send(res, 200, settings.exportAll(), { "Content-Disposition": `attachment; filename="mistenka-nastaveni-${time.pragueToday()}.json"` });
+      const parts = (url.searchParams.get("parts") || "").split(",").filter(Boolean);
+      return send(res, 200, settings.exportPackage(parts), { "Content-Disposition": `attachment; filename="mistenka-nastaveni-${time.pragueToday()}.json"` });
+    }
+    if (sub === "/import" && method === "POST") {
+      if (!String(actor.roles).split(",").includes("admin")) throw new ApiError(403, "forbidden_role", "Import nastavení je jen pro admina.");
+      return send(res, 200, settings.importPackage(actor, await readBody(req, 32 * 1024 * 1024)));
     }
   }
 
