@@ -92,7 +92,7 @@
       strip.id = "testModeStrip";
       strip.className = "test-mode-strip";
       strip.setAttribute("role", "status");
-      strip.innerHTML = `<b>Testovací režim</b> – místenky z tohoto webu neopravňují k lovu. ${config.payment?.mode === "fio" ? "Platby jsou skutečné (test ostrých plateb)." : "Platby se jen simulují."}`;
+      strip.innerHTML = `<b>Testovací režim</b> – místenky z tohoto webu neopravňují k lovu. ${config.payment?.mode === "fio" ? "<b>Platby jsou skutečné – peníze se opravdu převádějí.</b>" : "Platby se jen simulují."}`;
       document.body.prepend(strip);
     };
     if (document.body) show(); else document.addEventListener("DOMContentLoaded", show);
