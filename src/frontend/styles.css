@@ -569,7 +569,7 @@ th .info-tip::after{bottom:auto;top:calc(100% + 8px);left:auto;right:-6px;transf
 .test-settings:disabled .test-choice{cursor:not-allowed}
 .test-off-hint{margin-top:12px}
 #testingPanel.busy{pointer-events:none;opacity:.6}
-.fio-ok{color:#17803f}.fio-bad{color:#b52f27}
+.fio-ok{color:#17803f}.fio-bad{color:#b52f27}.fio-warn{color:#a8520a}
 .bank-matching{margin:4px 0 18px;padding:2px 0 0;border-top:1px solid #ece9e4}
 .fio-card{border:1px solid #e6e3de;border-radius:10px;padding:14px 16px;background:#faf9f7}
 .fio-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:14px}
@@ -622,6 +622,20 @@ th .info-tip::after{bottom:auto;top:calc(100% + 8px);left:auto;right:-6px;transf
 .health-alert .nav-alert{margin:1px 0 0}
 /* Napojení na GitHub (Hlášení chyb) */
 .github-box summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.github-box .fio-card{margin-top:12px}
-.github-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:10px;align-items:end;margin-top:12px}
-@media (max-width:640px){.github-form{grid-template-columns:1fr}}
+.github-summary-repo{font-size:12.5px;font-weight:500;color:var(--muted);margin-left:8px}
+.github-facts .muted-inline{font-size:inherit}
+.github-card{margin-top:12px;background:#fff}
+.github-lead{margin:0 0 12px;font-size:13.5px;color:var(--text-secondary);line-height:1.5}
+.github-facts{display:grid;gap:0;margin:0;border-top:1px solid var(--line)}
+.github-facts>div{display:grid;grid-template-columns:110px minmax(0,1fr);gap:12px;align-items:baseline;padding:9px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+.github-facts dt{color:var(--muted);font-weight:500}
+.github-facts dd{margin:0;overflow-wrap:anywhere}
+.github-facts .text-button{padding:0}
+.github-result{display:block;margin-top:4px;font-size:13px;line-height:1.45}
+.github-actions{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-top:14px}
+.github-form{margin-top:14px;padding-top:14px;border-top:1px dashed var(--line)}
+.github-steps{margin:0 0 14px;padding-left:20px;font-size:13.5px;line-height:1.55;color:var(--text-secondary)}
+.github-steps li+li{margin-top:4px}
+.github-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.github-fields .field-help{margin:4px 0 0}
+@media (max-width:640px){.github-fields{grid-template-columns:1fr}.github-facts>div{grid-template-columns:1fr;gap:2px}}

@@ -619,25 +619,44 @@ let bugFilter = "new";
 let bugGithub = { configured: false, repo: null };
 const bugBadge = (map, key) => `<span class="badge badge-${map[key]?.[1] || "off"}">${esc(map[key]?.[0] || key)}</span>`;
 // Napojení na GitHub (jen admin): token a repozitář pro zakládání issues. Server token nikdy nevrací.
-async function loadGithub() {
+// Přehled (repozitář, token, ověření spojení); formulář jen při nastavování nebo po „Změnit“.
+const GITHUB_TOKEN_URL = "https://github.com/settings/personal-access-tokens/new";
+async function loadGithub({ editing = false } = {}) {
   const box = qs("#githubPanel");
   try {
     const s = await api("/manage/settings/github");
-    const editable = s.source !== "env";
-    const [badge, tone] = s.source === "env" ? [`v konfiguraci serveru${s.repo ? ` · ${s.repo}` : ""}`, "ok"] : s.configured ? [`nastaveno · ${s.repo}`, "ok"] : s.unreadable ? ["token nejde přečíst", "bad"] : ["nenastaveno", "off"];
-    qs("#githubBadge").innerHTML = `<span class="badge badge-${tone}">${esc(badge)}</span>`;
+    const fromEnv = s.source === "env";
+    const [badge, tone] = s.configured ? ["Napojeno", "ok"] : s.unreadable ? ["Token nejde přečíst", "bad"] : ["Nenapojeno", "off"];
+    qs("#githubBadge").innerHTML = `<span class="badge badge-${tone}">${esc(badge)}</span>${s.configured ? `<span class="github-summary-repo">${esc(s.repo)}</span>` : ""}`;
     if (s.unreadable) qs("#githubBox").open = true;
-    const meta = s.source === "env" ? "Token je v konfiguraci serveru (MISTENKA_GITHUB_TOKEN) – v portálu ho nejde změnit."
-      : s.configured ? `Uloženo ${esc(czDateTime(s.updatedAt))}${s.updatedBy ? ` · ${esc(s.updatedBy)}` : ""}`
-        : s.unreadable ? "Změnil se šifrovací klíč serveru – zadejte token znovu." : "Bez napojení se issue zakládá ručně (tlačítko Zkopírovat pro GitHub u hlášení).";
-    box.innerHTML = `<div class="fio-card">
-        <p class="fio-meta">${meta}</p>
-        ${editable ? `<div class="github-form">
-          <div><label class="field-label" for="githubRepo">Repozitář</label><input id="githubRepo" value="${esc(s.repo || s.defaultRepo || "")}" placeholder="${esc(s.defaultRepo || "vlastník/repozitář")}" autocomplete="off" spellcheck="false"${s.repoFromEnv ? " disabled" : ""}></div>
-          <div><label class="field-label${s.hasToken ? "" : " req"}" for="githubToken">Token</label><input id="githubToken" type="password" autocomplete="off" spellcheck="false" placeholder="${s.hasToken ? "Nový token (prázdné = ponechat uložený)" : "github_pat_…"}"></div>
-          <button class="primary-button" type="button" id="githubSave">Uložit</button></div>` : ""}
-        ${s.configured || s.source === "portal" ? `<div class="fio-links">${s.configured ? '<button class="text-button" type="button" id="githubVerify">Ověřit</button>' : ""}${s.source === "portal" ? '<button class="text-button danger-text" type="button" id="githubRemove">Smazat napojení</button>' : ""}<span id="githubResult"></span></div>` : ""}
-        <p class="fio-help">Token vytvoříte na GitHubu v <b>Settings → Developer settings → Fine-grained tokens</b>: přístup jen k repozitáři Místenky, oprávnění <b>Issues: Read and write</b>. Uloží se zašifrovaný a už se nezobrazí; uložení i smazání potvrdíte kódem 2FA.</p>
+    const showForm = !fromEnv && (editing || !s.configured);
+    const repoLink = (repo) => `<a class="text-link" href="https://github.com/${esc(repo)}/issues" target="_blank" rel="noreferrer">${esc(repo)} ↗</a>`;
+    const tokenText = fromEnv ? "v konfiguraci serveru"
+      : s.configured ? `uložen zašifrovaně · ${esc(czDateTime(s.updatedAt))}${s.updatedBy ? ` · ${esc(s.updatedBy)}` : ""}`
+        : s.unreadable ? '<span class="fio-bad">nejde přečíst – změnil se šifrovací klíč serveru, zadejte token znovu</span>' : '<span class="muted-inline">nenastaven</span>';
+    box.innerHTML = `<div class="fio-card github-card">
+        <p class="github-lead">${s.configured ? "U každého hlášení chyb je tlačítko <b>Vytvořit GitHub issue</b> – issue se založí v repozitáři níže (bez osobních údajů a snímku obrazovky)."
+          : "Po napojení založíte z hlášení chyby GitHub issue jedním tlačítkem. Bez napojení jde text hlášení zkopírovat a issue založit ručně."}</p>
+        <dl class="github-facts">
+          <div><dt>Repozitář</dt><dd>${repoLink(s.repo)}${s.repoFromEnv ? ' <span class="muted-inline">· z konfigurace serveru</span>' : s.repo === s.defaultRepo ? ' <span class="muted-inline">· výchozí</span>' : ""}</dd></div>
+          <div><dt>Token</dt><dd>${tokenText}</dd></div>
+          ${s.configured ? '<div><dt>Spojení</dt><dd><button class="text-button" type="button" id="githubVerify">Ověřit spojení</button> <span id="githubResult" class="github-result"></span></dd></div>' : ""}
+        </dl>
+        ${fromEnv ? '<p class="fio-help">Token spravuje server (<code>MISTENKA_GITHUB_TOKEN</code> ve <code>wp-config.php</code>, u Node v <code>.env</code>). Chcete-li ho spravovat tady v portálu, konstantu odstraňte.</p>' : ""}
+        ${!fromEnv && s.configured && !showForm ? `<div class="github-actions"><button class="secondary-button" type="button" id="githubEdit">Změnit token nebo repozitář</button><button class="text-button danger-text" type="button" id="githubRemove">Smazat napojení</button></div>` : ""}
+        ${showForm ? `<form class="github-form" id="githubForm" novalidate>
+          ${s.configured ? "" : `<ol class="github-steps">
+            <li>Na GitHubu otevřete <a class="text-link" href="${GITHUB_TOKEN_URL}" target="_blank" rel="noreferrer">nový fine-grained token ↗</a>.</li>
+            <li>V <b>Repository access</b> vyberte <b>Only select repositories</b> a repozitář níže; v <b>Permissions → Issues</b> nastavte <b>Read and write</b>.</li>
+            <li>Token vložte sem. Uloží se zašifrovaný, už se nezobrazí a uložení potvrdíte kódem 2FA.</li></ol>`}
+          <div class="github-fields">
+            <div><label class="field-label" for="githubRepo">Repozitář</label><input id="githubRepo" value="${esc(s.repo || "")}" placeholder="${esc(s.defaultRepo || "vlastník/repozitář")}" autocomplete="off" spellcheck="false"${s.repoFromEnv ? " disabled" : ""}>
+              <p class="field-help">vlastník/repozitář nebo adresa z GitHubu; prázdné = ${esc(s.defaultRepo || "výchozí")}</p></div>
+            <div><label class="field-label${s.hasToken ? "" : " req"}" for="githubToken">Token</label><input id="githubToken" type="password" autocomplete="off" spellcheck="false" placeholder="${s.hasToken ? "prázdné = ponechat uložený" : "github_pat_…"}">
+              <p class="field-help">${s.hasToken ? "Nový token nahradí uložený." : `<a class="text-link" href="${GITHUB_TOKEN_URL}" target="_blank" rel="noreferrer">Vytvořit token na GitHubu ↗</a>`}</p></div>
+          </div>
+          <div class="github-actions"><button class="primary-button" type="submit" id="githubSave">${s.configured ? "Uložit změny" : "Napojit GitHub"}</button>${editing ? '<button class="text-button" type="button" id="githubCancel">Zrušit</button>' : ""}</div>
+        </form>` : ""}
       </div>`;
     const withOtp = async (button, body, message) => {
       const otp = window.prompt("Kód z ověřovací aplikace (2FA):");
@@ -646,12 +665,15 @@ async function loadGithub() {
       try { await api("/manage/settings/github", { method: "PUT", body: { ...body, otp: otp.trim() } }); showToast(message, "success"); loadGithub(); loadBugs(); refreshHealth(); }
       catch (error) { showToast(error.message, "error"); button.disabled = false; }
     };
-    qs("#githubSave", box)?.addEventListener("click", (event) => {
+    qs("#githubForm", box)?.addEventListener("submit", (event) => {
+      event.preventDefault();
       const repo = qs("#githubRepo").value.trim();
       const token = qs("#githubToken").value.trim();
-      if (!token && !s.hasToken) { showToast("Vložte token GitHubu.", "error"); return; }
-      withOtp(event.currentTarget, { repo, token }, "Napojení na GitHub uloženo.");
+      if (!token && !s.hasToken) { showToast("Vložte token GitHubu.", "error"); qs("#githubToken").focus(); return; }
+      withOtp(qs("#githubSave", box), { repo, token }, s.configured ? "Napojení na GitHub uloženo." : "GitHub napojen.");
     });
+    qs("#githubEdit", box)?.addEventListener("click", () => loadGithub({ editing: true }));
+    qs("#githubCancel", box)?.addEventListener("click", () => loadGithub());
     qs("#githubRemove", box)?.addEventListener("click", (event) => {
       if (!window.confirm("Smazat napojení na GitHub? Issue pak půjde zakládat jen ručně.")) return;
       withOtp(event.currentTarget, { remove: true }, "Napojení na GitHub smazáno.");
@@ -660,12 +682,13 @@ async function loadGithub() {
       const button = event.currentTarget;
       const result = qs("#githubResult", box);
       button.disabled = true;
-      result.textContent = "Ověřuji na GitHubu…";
+      result.innerHTML = '<span class="muted-inline">Ověřuji na GitHubu…</span>';
       try {
         const r = await api("/manage/settings/github/verify", { method: "POST" });
-        result.innerHTML = `<b class="${r.ok ? "fio-ok" : "fio-bad"}">${esc(r.message)}</b>`;
-      } catch (error) { result.innerHTML = `<b class="fio-bad">${esc(error.message)}</b>`; } finally { button.disabled = false; }
+        result.innerHTML = `<span class="${r.ok ? "fio-ok" : "fio-bad"}">${r.ok ? "✓" : "✗"} ${esc(r.message)}</span>`;
+      } catch (error) { result.innerHTML = `<span class="fio-bad">✗ ${esc(error.message)}</span>`; } finally { button.disabled = false; }
     });
+    if (editing) qs("#githubToken", box)?.focus();
   } catch (error) { box.innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }
 }
 

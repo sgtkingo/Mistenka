@@ -208,6 +208,7 @@ final class App
             $groups = array_values(array_map(fn($g) => $g['label'], array_filter(Mailer::GROUPS, fn($g) => in_array($g['id'], $missing, true))));
             if ($groups) $add('email', 'Chybí ověřený odesílatel e-mailů: ' . implode(', ', $groups) . ' – tyto e-maily se neodešlou.');
             if (in_array('noticeRecipients', $missing, true)) $add('email', 'Chybí příjemci upozornění správcům.');
+            if (FioToken::accountUnset(TestMode::withMode(false, fn() => self::get()->config['payment']))) $add('bank', Db::isTest() ? 'Provozní Bankovní spojení nemá vyplněný účet – nastavte ho po vypnutí testovacího režimu (nebo přeneste přes Import/Export).' : 'Není vyplněný bankovní účet – rybáři nemají kam platit.');
             if (TestMode::withMode(false, fn() => self::get()->config['payment']['provider']) === 'fio') {
                 $fio = FioToken::status();
                 if (!$fio['configured']) $add('bank', !empty($fio['unreadable']) ? 'Token Fio nejde přečíst (změnil se šifrovací klíč serveru) – zadejte ho znovu.' : 'Chybí token Fio – platby se nepárují automaticky.');
@@ -385,7 +386,7 @@ final class App
         // Token Fio (jen admin; vždy provozní databáze, i v testovacím režimu): stav, uložení/smazání s kódem 2FA, ověření.
         if ($path === '/manage/settings/fio-token' && $method === 'GET') { $acc->requireAdmin($ctx); return self::json(200, FioToken::status() + ['provider' => TestMode::withMode(false, fn() => self::get()->config['payment']['provider'])]); }
         if ($path === '/manage/settings/fio-token' && $method === 'PUT') { $body = self::body($request); return self::json(200, FioToken::set($acc->confirmOtp($ctx, $body['otp'] ?? null), $body) + ['provider' => TestMode::withMode(false, fn() => self::get()->config['payment']['provider'])]); }
-        if ($path === '/manage/settings/fio-token/verify' && $method === 'POST') { $acc->requireAdmin($ctx); return self::json(200, FioToken::verify(TestMode::withMode(false, fn() => self::get()->config))); }
+        if ($path === '/manage/settings/fio-token/verify' && $method === 'POST') { $acc->requireAdmin($ctx); return self::json(200, FioToken::verify(TestMode::withMode(false, fn() => self::get()->config), Db::isTest() ? $this->config : null)); }
         // Napojení na GitHub (jen admin; vždy provozní databáze): stav, uložení/smazání s kódem 2FA, ověření.
         if ($path === '/manage/settings/github' && $method === 'GET') { $acc->requireAdmin($ctx); return self::json(200, GithubToken::status()); }
         if ($path === '/manage/settings/github' && $method === 'PUT') { $body = self::body($request); return self::json(200, GithubToken::set($acc->confirmOtp($ctx, $body['otp'] ?? null), $body)); }

@@ -431,7 +431,7 @@ Konfigurace = soubor (`config/organization.json` + pravidla druhů, ve WordPress
 | `GET /manage/settings/github` | – | `{ configured, source: "env" \| "portal" \| null, repo, repoFromEnv, hasToken, unreadable, updatedAt, updatedBy }` (jen admin; napojení hlášení chyb na GitHub, token se nevrací) |
 | `PUT /manage/settings/github` | `{ repo, token?, otp }` nebo `{ remove: true, otp }` | stav jako `GET`; bez `token` jen změna repozitáře k uloženému tokenu; kód 2FA, `400 invalid_github_repo` / `invalid_github_token`, `409 github_token_env`; audit `github_token_changed` / `github_token_removed`. Token zašifrovaný v provozní databázi (meta `github`), platí i v testovacím režimu |
 | `POST /manage/settings/github/verify` | – | `{ ok, message }` – přístup k repozitáři a zapnuté issues (nic nezakládá) |
-| `POST /manage/settings/fio-token/verify` | – | `{ ok, account?, matchesAccount?, message }` – dotaz na pohyby za dnešek (endpoint `periods`, neposouvá zarážku `last`); upozorní, když token patří jinému účtu než v Bankovním spojení |
+| `POST /manage/settings/fio-token/verify` | – | `{ ok, account?, matchesAccount?, warning?, message }` – dotaz na pohyby za dnešek (endpoint `periods`, neposouvá zarážku `last`); porovná účet tokenu s provozním Bankovním spojením (platby stahuje provoz). V testovacím režimu i s testovacím nastavením: odpovídá jen testovacímu → `warning: true` a zpráva, že provozní účet chybí nebo je jiný |
 
 | Část (`scope`) | Obsah | Kdo |
 | --- | --- | --- |
@@ -513,7 +513,7 @@ Jen `admin` (jinak `403 forbidden_role`; bez 2FA `403 mfa_required`).
 | `POST /manage/backups` | `{ note? }` | `201 { backup }` |
 | `GET /manage/backups/{id}/download` | – | soubor zálohy (Node `application/vnd.sqlite3`, WordPress `application/gzip`) |
 | `DELETE /manage/backups/{id}` | – | `{ deleted: true }` |
-| `GET /manage/health` (správce) | – | `{ issues: [{ section, message }] }` – výstrahy v menu portálu (červený vykřičník u sekce): `seasons` (žádná otevřená ani naplánovaná sezona); jen admin: `email` (chybí odesílatelé / příjemci upozornění), `bank` (platby přes Fio bez tokenu), `bugs` (token GitHubu nejde přečíst) |
+| `GET /manage/health` (správce) | – | `{ issues: [{ section, message }] }` – výstrahy v menu portálu (červený vykřičník u sekce): `seasons` (žádná otevřená ani naplánovaná sezona); jen admin: `email` (chybí odesílatelé / příjemci upozornění), `bank` (nevyplněný provozní účet – samé nuly, nebo platby přes Fio bez tokenu), `bugs` (token GitHubu nejde přečíst) |
 | `GET /manage/audit?limit=200&action=` | – | `{ events: [{ id, at, action, actor, targetType, targetId, detail }] }` – změny rolí, nastavení, plateb, zadržení, blokace, zálohy … |
 
 ## Ochrana osobních údajů (GDPR)

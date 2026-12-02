@@ -208,7 +208,7 @@
         result.textContent = "Ověřuji u Fio…";
         try {
           const r = await api("/manage/settings/fio-token/verify", { method: "POST" });
-          result.innerHTML = `<b class="${r.ok && r.matchesAccount !== false ? "fio-ok" : "fio-bad"}">${esc(r.message)}</b>`;
+          result.innerHTML = `<b class="${!r.ok || r.matchesAccount === false ? "fio-bad" : r.warning ? "fio-warn" : "fio-ok"}">${esc(r.message)}</b>`;
         } catch (error) { result.innerHTML = `<b class="fio-bad">${esc(error.message)}</b>`; } finally { button.disabled = false; }
       });
     } catch (error) { box.innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }

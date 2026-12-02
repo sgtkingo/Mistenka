@@ -43,7 +43,7 @@ const { createRetention } = require("./lib/retention");
 const { createMailAccounts } = require("./lib/mail-accounts");
 const { createSmtpMailer } = require("./lib/smtp");
 const { createBugs } = require("./lib/bugs");
-const { createFioToken } = require("./lib/fio-token");
+const { createFioToken, accountUnset } = require("./lib/fio-token");
 const { createGithubToken } = require("./lib/github-token");
 const { mailMissing, GROUPS: MAIL_GROUPS } = require("./lib/mail-accounts");
 const time = require("./lib/time");
@@ -134,6 +134,7 @@ function healthView(user) {
     const groups = MAIL_GROUPS.filter((g) => missing.includes(g.id)).map((g) => g.label);
     if (groups.length) add("email", `Chybí ověřený odesílatel e-mailů: ${groups.join(", ")} – tyto e-maily se neodešlou.`);
     if (missing.includes("noticeRecipients")) add("email", "Chybí příjemci upozornění správcům.");
+    if (accountUnset(prod.config.payment)) add("bank", testMode.get().enabled ? "Provozní Bankovní spojení nemá vyplněný účet – nastavte ho po vypnutí testovacího režimu (nebo přeneste přes Import/Export)." : "Není vyplněný bankovní účet – rybáři nemají kam platit.");
     if (prod.provider.name === "fio") {
       const fio = prod.fioToken.status();
       if (!fio.configured) add("bank", fio.unreadable ? "Token Fio nejde přečíst (změnil se šifrovací klíč serveru) – zadejte ho znovu." : "Chybí token Fio – platby se nepárují automaticky.");
@@ -380,7 +381,7 @@ async function handleApi(req, res, url, ip) {
   // Token Fio (jen admin; vždy provozní databáze, i v testovacím režimu): stav, uložení/smazání s kódem 2FA, ověření.
   if (pathname === "/api/manage/settings/fio-token" && method === "GET") { accounts.requireAdmin(ctx); return send(res, 200, { ...prod.fioToken.status(), provider: prod.provider.name }); }
   if (pathname === "/api/manage/settings/fio-token" && method === "PUT") { const body = await readBody(req); return send(res, 200, { ...prod.fioToken.set(accounts.confirmOtp(ctx, body.otp), body), provider: prod.provider.name }); }
-  if (pathname === "/api/manage/settings/fio-token/verify" && method === "POST") { accounts.requireAdmin(ctx); return send(res, 200, await prod.fioToken.verify()); }
+  if (pathname === "/api/manage/settings/fio-token/verify" && method === "POST") { accounts.requireAdmin(ctx); return send(res, 200, await prod.fioToken.verify({ testConfig: testMode.get().enabled ? current().config : null })); }
   // Napojení na GitHub (jen admin; vždy provozní databáze): stav, uložení/smazání s kódem 2FA, ověření.
   if (pathname === "/api/manage/settings/github" && method === "GET") { accounts.requireAdmin(ctx); return send(res, 200, prod.githubToken.status()); }
   if (pathname === "/api/manage/settings/github" && method === "PUT") { const body = await readBody(req); return send(res, 200, prod.githubToken.set(accounts.confirmOtp(ctx, body.otp), body)); }

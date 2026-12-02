@@ -57,8 +57,21 @@ final class FioToken
         return self::status();
     }
 
+    // Účet bez předčíslí a úvodních nul; nevyplněný = samé nuly (např. 0000000000/0000).
+    private static function core($number): string
+    {
+        return ltrim((string) array_slice(explode('-', (string) $number), -1)[0], '0');
+    }
+
+    public static function accountUnset(array $payment): bool
+    {
+        return self::core($payment['accountNumber'] ?? '') === '' || preg_match('/^0*$/', (string) ($payment['bankCode'] ?? ''));
+    }
+
     // Ověření bez posunu zarážky „last“: pohyby za dnešek (endpoint periods). Fio povoluje 1 dotaz za 30 s na token.
-    public static function verify(array $config): array
+    // Platby stahuje provoz, takže se účet porovnává s provozním Bankovním spojením ($config). V testovacím režimu
+    // ($testConfig) formulář ukazuje testovací nastavení – zpráva pak rozliší, kde účet chybí nebo nesouhlasí.
+    public static function verify(array $config, ?array $testConfig = null): array
     {
         $token = self::token();
         if ($token === '') throw new ApiError(400, 'fio_token_missing', 'Token Fio není nastavený.');
@@ -70,10 +83,15 @@ final class FioToken
         if ($status < 200 || $status >= 300) return ['ok' => false, 'message' => "Fio token odmítlo (HTTP {$status}) – zkontrolujte, že je platný a má oprávnění jen pro čtení."];
         $info = json_decode(wp_remote_retrieve_body($response), true)['accountStatement']['info'] ?? [];
         $account = !empty($info['accountId']) ? $info['accountId'] . '/' . ($info['bankId'] ?? '') : '';
-        $expected = $config['payment']['accountNumber'] . '/' . $config['payment']['bankCode'];
-        $core = fn($number) => ltrim((string) array_slice(explode('-', (string) $number), -1)[0], '0'); // bez předčíslí a úvodních nul
-        $matches = $account !== '' ? $core($info['accountId']) === $core($config['payment']['accountNumber']) && (string) ($info['bankId'] ?? '') === (string) $config['payment']['bankCode'] : null;
-        $message = $account === '' ? 'Token funguje.' : ($matches === false ? "Token funguje, ale patří účtu {$account} – v Bankovním spojení je {$expected}." : "Token funguje – účet {$account}.");
-        return ['ok' => true, 'account' => $account, 'matchesAccount' => $matches, 'message' => $message];
+        if ($account === '') return ['ok' => true, 'account' => '', 'matchesAccount' => null, 'message' => 'Token funguje.'];
+        $same = fn(array $payment) => self::core($info['accountId']) === self::core($payment['accountNumber'] ?? '') && (string) ($info['bankId'] ?? '') === (string) ($payment['bankCode'] ?? '');
+        if ($same($config['payment'])) return ['ok' => true, 'account' => $account, 'matchesAccount' => true, 'message' => "Token funguje – účet {$account}."];
+        $where = $testConfig ? 'provozní Bankovní spojení (mimo testovací režim)' : 'Bankovní spojení';
+        $prod = self::accountUnset($config['payment']) ? "{$where} zatím nemá vyplněný účet" : "{$where} má účet {$config['payment']['accountNumber']}/{$config['payment']['bankCode']}";
+        if ($testConfig && $same($testConfig['payment'])) {
+            return ['ok' => true, 'account' => $account, 'matchesAccount' => true, 'warning' => true, 'message' => "Token funguje – účet {$account} odpovídá tomuto (testovacímu) nastavení, ale {$prod}. Platby z banky stahuje provoz: po vypnutí testovacího režimu nastavte stejný účet i tam (nebo ho přeneste přes Admin → Import/Export)."];
+        }
+        $here = $testConfig ? 'tady je ' . (self::accountUnset($testConfig['payment']) ? 'účet nevyplněný' : "{$testConfig['payment']['accountNumber']}/{$testConfig['payment']['bankCode']}") . ' a ' : '';
+        return ['ok' => true, 'account' => $account, 'matchesAccount' => false, 'message' => "Token funguje, ale patří účtu {$account} – {$here}{$prod}."];
     }
 }
