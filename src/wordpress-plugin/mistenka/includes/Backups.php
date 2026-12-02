@@ -162,6 +162,7 @@ final class Backups
             $tables = 0;
             foreach (Db::tables() as $name) {
                 if (in_array($name, self::RESTORE_SKIP, true)) continue;
+                if (!array_key_exists($name, $data['tables'] ?? [])) continue; // starší záloha bez tabulky (např. bug_reports) ji nemaže
                 $table = Db::table($name);
                 $columns = array_flip($wpdb->get_col("SHOW COLUMNS FROM `{$table}`"));
                 Db::exec("DELETE FROM `{$table}`");

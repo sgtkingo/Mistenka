@@ -196,6 +196,27 @@ final class App
         header('Set-Cookie: ' . self::SESSION_COOKIE . '=; Max-Age=0; ' . $this->cookieAttrs(), false);
     }
 
+    // Výstrahy v menu portálu (červený vykřičník u sekce + text v sekci): co chybí nebo nefunguje. Admin vidí i sekce Admin.
+    private function healthView(array $user): array
+    {
+        $issues = [];
+        $add = function (string $section, string $message) use (&$issues): void { $issues[] = ['section' => $section, 'message' => $message]; };
+        $seasons = $this->operations->listSeasons()['seasons'];
+        if (!array_filter($seasons, fn($s) => in_array($s['state'], ['open', 'upcoming'], true))) $add('seasons', 'Není otevřená ani naplánovaná žádná sezona – místenky nejdou koupit.');
+        if (Accounts::hasRole($user, 'admin')) {
+            $missing = Mailer::missing();
+            $groups = array_values(array_map(fn($g) => $g['label'], array_filter(Mailer::GROUPS, fn($g) => in_array($g['id'], $missing, true))));
+            if ($groups) $add('email', 'Chybí ověřený odesílatel e-mailů: ' . implode(', ', $groups) . ' – tyto e-maily se neodešlou.');
+            if (in_array('noticeRecipients', $missing, true)) $add('email', 'Chybí příjemci upozornění správcům.');
+            if (TestMode::withMode(false, fn() => self::get()->config['payment']['provider']) === 'fio') {
+                $fio = FioToken::status();
+                if (!$fio['configured']) $add('bank', !empty($fio['unreadable']) ? 'Token Fio nejde přečíst (změnil se šifrovací klíč serveru) – zadejte ho znovu.' : 'Chybí token Fio – platby se nepárují automaticky.');
+            }
+            if (GithubToken::status()['unreadable']) $add('bugs', 'Token GitHubu nejde přečíst (změnil se šifrovací klíč serveru) – zadejte ho znovu.');
+        }
+        return ['issues' => $issues];
+    }
+
     private static function body(\WP_REST_Request $request, int $maxBytes = 64 * 1024): array
     {
         $raw = (string) $request->get_body();
@@ -365,6 +386,10 @@ final class App
         if ($path === '/manage/settings/fio-token' && $method === 'GET') { $acc->requireAdmin($ctx); return self::json(200, FioToken::status() + ['provider' => TestMode::withMode(false, fn() => self::get()->config['payment']['provider'])]); }
         if ($path === '/manage/settings/fio-token' && $method === 'PUT') { $body = self::body($request); return self::json(200, FioToken::set($acc->confirmOtp($ctx, $body['otp'] ?? null), $body) + ['provider' => TestMode::withMode(false, fn() => self::get()->config['payment']['provider'])]); }
         if ($path === '/manage/settings/fio-token/verify' && $method === 'POST') { $acc->requireAdmin($ctx); return self::json(200, FioToken::verify(TestMode::withMode(false, fn() => self::get()->config))); }
+        // Napojení na GitHub (jen admin; vždy provozní databáze): stav, uložení/smazání s kódem 2FA, ověření.
+        if ($path === '/manage/settings/github' && $method === 'GET') { $acc->requireAdmin($ctx); return self::json(200, GithubToken::status()); }
+        if ($path === '/manage/settings/github' && $method === 'PUT') { $body = self::body($request); return self::json(200, GithubToken::set($acc->confirmOtp($ctx, $body['otp'] ?? null), $body)); }
+        if ($path === '/manage/settings/github/verify' && $method === 'POST') { $acc->requireAdmin($ctx); return self::json(200, GithubToken::verify()); }
         if (str_starts_with($path, '/manage/settings')) {
             $actor = $acc->requireManager($ctx);
             $sub = substr($path, strlen('/manage/settings'));
@@ -411,6 +436,7 @@ final class App
         if ($path === '/manage/test-mode' && $method === 'GET') { $acc->requireAdmin($ctx); return self::json(200, TestMode::view()); }
         if ($path === '/manage/test-mode' && $method === 'PUT') { $body = self::body($request); return self::json(200, TestMode::set($acc->confirmOtp($ctx, $body['otp'] ?? null), $body)); }
         if ($path === '/manage/test-mode/reset' && $method === 'POST') { $body = self::body($request); return self::json(200, TestMode::reset($acc->confirmOtp($ctx, $body['otp'] ?? null))); }
+        if ($path === '/manage/health' && $method === 'GET') return self::json(200, $this->healthView($acc->requireManager($ctx)));
         if ($path === '/manage/audit' && $method === 'GET') return self::json(200, $acc->listAudit($ctx, $q('limit'), $q('action')));
 
         // E-mailoví klienti: účty spravuje admin, odesílatele skupin vybírá správce i admin.

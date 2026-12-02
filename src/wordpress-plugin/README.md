@@ -26,10 +26,10 @@ Produkční implementace Místenky. Chování je stejné jako u Node verze v `sr
    ```php
    define('MISTENKA_CRON_KEY', '…dlouhý náhodný řetězec…');   // POST /jobs/run z cronu hostingu
    // define('MISTENKA_FIO_TOKEN', '…token Fio jen pro čtení…');  // volitelné – jinak admin zadá token v portálu (Bankovní spojení → Párování s bankou, uloží se zašifrovaný)
-   define('MISTENKA_SECRET_KEY', '…dlouhý náhodný řetězec…');  // šifrování hesel SMTP účtů a tokenu Fio z portálu (doporučeno; jinak soubor v datové složce)
+   define('MISTENKA_SECRET_KEY', '…dlouhý náhodný řetězec…');  // šifrování hesel SMTP účtů a tokenů Fio a GitHub z portálu (doporučeno; jinak soubor v datové složce)
    // volitelně:
    // define('MISTENKA_APP_URL', 'https://mistenka.rybarikarvina.cz');  // pevná adresa aplikace (jinak průvodce)
-   // define('MISTENKA_GITHUB_TOKEN', '…');  // hlášení chyb → GitHub issues (s MISTENKA_GITHUB_REPO)
+   // define('MISTENKA_GITHUB_TOKEN', '…');  // hlášení chyb → GitHub issues; jinak admin zadá token v portálu (Hlášení chyb → Napojení na GitHub)
    // define('MISTENKA_GITHUB_REPO', 'vlastnik/repozitar');
    // define('MISTENKA_TEST_MODE', false);  // ostrý web: testovací režim nejde zapnout
    // define('MISTENKA_MAPY_API_KEY', '…');  // podklad interaktivní mapy revíru z Mapy.com (jinak OpenStreetMap); omezte klíč na doménu
@@ -38,7 +38,7 @@ Produkční implementace Místenky. Chování je stejné jako u Node verze v `sr
 
    Nikdy nedávejte do produkce `MISTENKA_DEV`, `MISTENKA_RATE_LIMIT = false` ani `MISTENKA_MAIL_TRANSPORT = 'file'`.
 4. Nahrát ZIP (Pluginy → Instalace pluginů → Nahrát) a aktivovat.
-5. Po aktivaci se otevře **Nastavení → Místenka → Průvodce nastavením**: (1) adresa aplikace – uloží se a hned ověří (plugin si z ní stáhne `js/env.js` s náhodnou výzvou, na kterou správně odpoví jen tato instalace; upozorní na neexistující subdoménu, chybu HTTPS, jiný web i Místenku jiné instalace – např. produkční adresu z ZIPu na testovacím webu). Adresa převzatá z konfigurace v ZIPu platí až po tomto ověření, (2) pravidla .htaccess, (3) cron hostingu – průvodce ukáže čas posledního běhu, (4) tlačítkem **Vygenerovat odkaz** první admin Místenky (průvodce s 2FA, odkaz platí 60 minut). Záložka **Stav** shrnuje instalaci (konfigurace, datová složka, Fio, e-maily, mapa).
+5. Po aktivaci se otevře **Nastavení → Místenka → Průvodce nastavením**: (1) adresa aplikace – uloží se a hned ověří (plugin si z ní stáhne `js/env.js` s náhodnou výzvou, na kterou správně odpoví jen tato instalace; upozorní na neexistující subdoménu, chybu HTTPS, jiný web i Místenku jiné instalace – např. produkční adresu z ZIPu na testovacím webu). Adresa převzatá z konfigurace v ZIPu platí až po tomto ověření, (2) pravidla .htaccess, (3) cron hostingu – průvodce ukáže čas posledního běhu, (4) tlačítkem **Vygenerovat odkaz** první admin Místenky (průvodce s 2FA, odkaz platí 60 minut), (5) volitelně napojení hlášení chyb na GitHub (repozitář – výchozí `sgtkingo/Mistenka` – a token; uloží se zašifrovaný jako v portálu, kde ho admin později změní). Záložka **Stav** shrnuje instalaci (konfigurace, datová složka, Fio, e-maily, mapa).
 6. Cron hostingu každou minutu. Doporučená je **PHP úloha** (Websupport: typ „PHP 8.3 CRON“), PHP soubor `wp-content/plugins/mistenka/cron.php`. Klíč není potřeba, protože skript z webu vrací 404. Pokud hosting umí jen příkaz s POST:
 
    ```

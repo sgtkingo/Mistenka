@@ -613,3 +613,15 @@ th .info-tip::after{bottom:auto;top:calc(100% + 8px);left:auto;right:-6px;transf
 .transfer-import-head h3{margin:0 0 2px}
 .transfer-import-parts{display:grid;gap:10px;margin:12px 0}
 @media (max-width:520px){.transfer-actions{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.transfer-tile{padding:12px}.transfer-tile small{font-size:11px}}
+
+/* Výstrahy v menu portálu (GET /manage/health) */
+.nav-alert{display:inline-grid;place-items:center;flex:none;width:17px;height:17px;border-radius:50%;background:#c8302a;color:#fff;font-size:11.5px;font-weight:800;line-height:1;margin-left:6px;vertical-align:1px;font-style:normal}
+.health-alert{border:1px solid #f1c4c0;background:#fdeceb;color:#8f241d;border-radius:8px;padding:10px 14px;margin:0 0 16px;font-size:14px;line-height:1.45}
+.health-alert p{display:flex;gap:8px;align-items:flex-start;margin:0}
+.health-alert p+p{margin-top:6px}
+.health-alert .nav-alert{margin:1px 0 0}
+/* Napojení na GitHub (Hlášení chyb) */
+.github-box summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.github-box .fio-card{margin-top:12px}
+.github-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:10px;align-items:end;margin-top:12px}
+@media (max-width:640px){.github-form{grid-template-columns:1fr}}

@@ -15,6 +15,7 @@ qsa(".manage-nav-item").forEach((item) => item.addEventListener("click", () => {
   qsa(".manage-nav-item").forEach((other) => other.classList.toggle("active", other === item));
   const section = item.dataset.section;
   qsa(".manage-section").forEach((el) => el.classList.toggle("hidden", el.id !== `section-${section}`));
+  refreshHealth();
   if (location.hash.slice(1).split("/")[0] !== section) history.replaceState(null, "", section === "tickets" ? location.pathname : `#${section}`);
   // Po kliknutí v menu odscrollovat na začátek sekce: nahoru, když je stránka odscrollovaná dolů (menu je přilepené),
   // a na mobilu dolů, když je sekce pod dlouhým menu mimo obrazovku.
@@ -40,6 +41,7 @@ qsa(".manage-nav-item").forEach((item) => item.addEventListener("click", () => {
   if (section === "announcements") loadAnnouncements();
   if (section === "seasons") loadSeasons();
   if (section === "pricing") loadPricing();
+  if (section === "bugs") loadGithub();
   if (section === "bugs") loadBugs(location.hash.startsWith("#bugs/") ? location.hash.split("/")[1] : "");
   if (section === "email") loadEmail();
   if (section === "notifications") loadNotifications();
@@ -616,6 +618,97 @@ const BUG_PRIORITY = { low: ["Nízká", "off"], normal: ["Běžná", "info"], hi
 let bugFilter = "new";
 let bugGithub = { configured: false, repo: null };
 const bugBadge = (map, key) => `<span class="badge badge-${map[key]?.[1] || "off"}">${esc(map[key]?.[0] || key)}</span>`;
+// Napojení na GitHub (jen admin): token a repozitář pro zakládání issues. Server token nikdy nevrací.
+async function loadGithub() {
+  const box = qs("#githubPanel");
+  try {
+    const s = await api("/manage/settings/github");
+    const editable = s.source !== "env";
+    const [badge, tone] = s.source === "env" ? [`v konfiguraci serveru${s.repo ? ` · ${s.repo}` : ""}`, "ok"] : s.configured ? [`nastaveno · ${s.repo}`, "ok"] : s.unreadable ? ["token nejde přečíst", "bad"] : ["nenastaveno", "off"];
+    qs("#githubBadge").innerHTML = `<span class="badge badge-${tone}">${esc(badge)}</span>`;
+    if (s.unreadable) qs("#githubBox").open = true;
+    const meta = s.source === "env" ? "Token je v konfiguraci serveru (MISTENKA_GITHUB_TOKEN) – v portálu ho nejde změnit."
+      : s.configured ? `Uloženo ${esc(czDateTime(s.updatedAt))}${s.updatedBy ? ` · ${esc(s.updatedBy)}` : ""}`
+        : s.unreadable ? "Změnil se šifrovací klíč serveru – zadejte token znovu." : "Bez napojení se issue zakládá ručně (tlačítko Zkopírovat pro GitHub u hlášení).";
+    box.innerHTML = `<div class="fio-card">
+        <p class="fio-meta">${meta}</p>
+        ${editable ? `<div class="github-form">
+          <div><label class="field-label" for="githubRepo">Repozitář</label><input id="githubRepo" value="${esc(s.repo || s.defaultRepo || "")}" placeholder="${esc(s.defaultRepo || "vlastník/repozitář")}" autocomplete="off" spellcheck="false"${s.repoFromEnv ? " disabled" : ""}></div>
+          <div><label class="field-label${s.hasToken ? "" : " req"}" for="githubToken">Token</label><input id="githubToken" type="password" autocomplete="off" spellcheck="false" placeholder="${s.hasToken ? "Nový token (prázdné = ponechat uložený)" : "github_pat_…"}"></div>
+          <button class="primary-button" type="button" id="githubSave">Uložit</button></div>` : ""}
+        ${s.configured || s.source === "portal" ? `<div class="fio-links">${s.configured ? '<button class="text-button" type="button" id="githubVerify">Ověřit</button>' : ""}${s.source === "portal" ? '<button class="text-button danger-text" type="button" id="githubRemove">Smazat napojení</button>' : ""}<span id="githubResult"></span></div>` : ""}
+        <p class="fio-help">Token vytvoříte na GitHubu v <b>Settings → Developer settings → Fine-grained tokens</b>: přístup jen k repozitáři Místenky, oprávnění <b>Issues: Read and write</b>. Uloží se zašifrovaný a už se nezobrazí; uložení i smazání potvrdíte kódem 2FA.</p>
+      </div>`;
+    const withOtp = async (button, body, message) => {
+      const otp = window.prompt("Kód z ověřovací aplikace (2FA):");
+      if (otp === null) return;
+      button.disabled = true;
+      try { await api("/manage/settings/github", { method: "PUT", body: { ...body, otp: otp.trim() } }); showToast(message, "success"); loadGithub(); loadBugs(); refreshHealth(); }
+      catch (error) { showToast(error.message, "error"); button.disabled = false; }
+    };
+    qs("#githubSave", box)?.addEventListener("click", (event) => {
+      const repo = qs("#githubRepo").value.trim();
+      const token = qs("#githubToken").value.trim();
+      if (!token && !s.hasToken) { showToast("Vložte token GitHubu.", "error"); return; }
+      withOtp(event.currentTarget, { repo, token }, "Napojení na GitHub uloženo.");
+    });
+    qs("#githubRemove", box)?.addEventListener("click", (event) => {
+      if (!window.confirm("Smazat napojení na GitHub? Issue pak půjde zakládat jen ručně.")) return;
+      withOtp(event.currentTarget, { remove: true }, "Napojení na GitHub smazáno.");
+    });
+    qs("#githubVerify", box)?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      const result = qs("#githubResult", box);
+      button.disabled = true;
+      result.textContent = "Ověřuji na GitHubu…";
+      try {
+        const r = await api("/manage/settings/github/verify", { method: "POST" });
+        result.innerHTML = `<b class="${r.ok ? "fio-ok" : "fio-bad"}">${esc(r.message)}</b>`;
+      } catch (error) { result.innerHTML = `<b class="fio-bad">${esc(error.message)}</b>`; } finally { button.disabled = false; }
+    });
+  } catch (error) { box.innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }
+}
+
+// ---------- výstrahy v menu ----------
+// Červený vykřičník u položky menu a text nahoře v sekci, když v ní něco chybí nebo nefunguje (GET /manage/health).
+let healthTimer = null;
+function refreshHealth() {
+  clearTimeout(healthTimer);
+  healthTimer = setTimeout(async () => {
+    let issues;
+    try { ({ issues } = await api("/manage/health")); } catch { return; }
+    const of = (section) => issues.filter((i) => i.section === section).map((i) => i.message);
+    qsa(".manage-nav-item").forEach((item) => {
+      const messages = of(item.dataset.section);
+      let icon = qs(".nav-alert", item);
+      if (!messages.length) { icon?.remove(); item.removeAttribute("title"); return; }
+      if (!icon) {
+        icon = document.createElement("span");
+        icon.className = "nav-alert";
+        icon.setAttribute("role", "img");
+        icon.textContent = "!";
+        item.append(icon);
+      }
+      icon.setAttribute("aria-label", `Pozor: ${messages.join(" ")}`);
+      item.title = messages.join("\n");
+    });
+    qsa(".manage-section").forEach((section) => {
+      // data-health-banner="off": sekce má vlastní podrobný přehled (Emailoví klienti) – jen vykřičník v menu.
+      const messages = section.dataset.healthBanner === "off" ? [] : of(section.id.replace(/^section-/, ""));
+      let box = qs(":scope > .health-alert", section);
+      if (!messages.length) { box?.remove(); return; }
+      if (!box) {
+        box = document.createElement("div");
+        box.className = "health-alert";
+        box.setAttribute("role", "status");
+        (qs(":scope > .panel-heading", section) || section.firstElementChild)?.after(box);
+      }
+      box.innerHTML = messages.map((m) => `<p><span class="nav-alert" aria-hidden="true">!</span><span>${esc(m)}</span></p>`).join("");
+    });
+  }, 150);
+}
+window.MistenkaHealth = { refresh: refreshHealth };
+
 async function loadBugs(openId = "") {
   try {
     const data = await api("/manage/bug-reports", { query: bugFilter ? { status: bugFilter } : {} });
@@ -667,7 +760,7 @@ async function showBug(id) {
           ${r.githubUrl ? `<a class="secondary-button" href="${esc(r.githubUrl)}" target="_blank" rel="noreferrer">Otevřít na GitHubu ↗</a>`
             : bugGithub.configured ? `<button class="secondary-button" type="button" id="bugToGithub">Vytvořit GitHub issue (${esc(bugGithub.repo)})</button>`
               : '<button class="secondary-button" type="button" id="bugCopy">Zkopírovat pro GitHub</button>'}</div>
-        ${!r.githubUrl && !bugGithub.configured ? '<p class="field-help">Automatické zakládání issue zapne nastavení MISTENKA_GITHUB_TOKEN a MISTENKA_GITHUB_REPO na serveru. Do té doby text zkopírujte, založte issue ručně a odkaz vložte výše.</p>' : ""}
+        ${!r.githubUrl && !bugGithub.configured ? '<p class="field-help">Automatické zakládání issue zapnete v <b>Napojení na GitHub</b> nahoře v této sekci. Do té doby text zkopírujte, založte issue ručně a odkaz vložte výše.</p>' : ""}
       </form></div>`;
     qs("#bugForm").addEventListener("submit", (event) => submitForm(event, async () => {
       await api(`/manage/bug-reports/${r.id}`, { method: "PATCH", body: { status: qs("#bugStatus").value, priority: qs("#bugPriority").value, note: qs("#bugNote").value, githubUrl: qs("#bugGithubUrl").value.trim() } });
@@ -796,6 +889,7 @@ qs("#salesPolicyForm").addEventListener("submit", (event) => submitForm(event, a
   loadSalesPolicy();
 }));
 async function loadSeasons() {
+  refreshHealth();
   try {
     const [{ seasons }, { closures }, cfg] = await Promise.all([api("/manage/seasons"), api("/manage/closures"), api("/config")]);
     seasonToday = cfg.today;
@@ -972,6 +1066,7 @@ async function loadAudit() {
 // Admin účty zakládá, upravuje, testuje a maže; správce vybírá odesílatele skupin (jen ověřené účty).
 const ENCRYPTION_LABELS = { ssl: "SSL/TLS (465)", tls: "STARTTLS (587)", none: "bez šifrování" };
 async function loadEmail() {
+  refreshHealth();
   const panel = qs("#emailPanel");
   try {
     const { accounts, senders, groups, noticeRecipients, ready, missing, canEdit, delivery } = await api("/manage/email/accounts");
@@ -1120,6 +1215,7 @@ qs("#showAllNotifications").addEventListener("change", loadNotifications);
     : "Jako správce můžete jmenovat a odvolávat porybné. Správce a adminy jmenuje admin.";
   if (config?.reviry?.length) initManualTicket(); else qs("#manualTicketBox").classList.add("hidden");
   loadTickets();
+  refreshHealth();
   api("/manage/payments").then(({ payments }) => updatePaymentCount(payments.length)).catch(() => {});
   api("/manage/notifications").then(({ pending }) => updateNotificationCount(pending)).catch(() => {});
   // Odkaz přímo na sekci: manage.html#seasons

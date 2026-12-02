@@ -3,8 +3,9 @@
 //
 // Kdokoli (i nepřihlášený) pošle popis, záznam posledních událostí z prohlížeče, čas a volitelně snímek
 // obrazovky. Admin hlášení řeší: stav, priorita, poznámka, odkaz na GitHub issue (nebo ho rovnou založí,
-// je-li nastaven MISTENKA_GITHUB_TOKEN a MISTENKA_GITHUB_REPO). Každé hlášení dostanou e-mailem všichni admini.
+// je-li nastaveno napojení na GitHub – github-token.js). Každé hlášení dostanou e-mailem všichni admini.
 const time = require("./time");
+const { normalizeRepo } = require("./github-token");
 const emails = require("./emails");
 const { ApiError, EMAIL_RE } = require("./validate");
 
@@ -17,21 +18,16 @@ const MAX_SCREENSHOT = 2_000_000; // znaků data URL (~1,5 MB obrázku)
 const SCREENSHOT_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 const GITHUB_URL_RE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+$/;
 
-// Přijme „vlastník/repozitář“ i celou adresu (https://github.com/vlastník/repozitář[.git]).
-function normalizeRepo(value) {
-  const v = String(value || "").trim().replace(/^(https?:\/\/)?(www\.)?github\.com\//i, "").replace(/(\.git)?\/*$/i, "");
-  return /^[\w.-]+\/[\w.-]+$/.test(v) ? v : "";
-}
-
-function createBugs({ db, config, appUrl, github: githubIn = {} }) {
-  const github = { token: githubIn.token || "", repo: normalizeRepo(githubIn.repo) };
+// github = () => ({ token, repo }) – napojení na GitHub (portál nebo proměnné prostředí, github-token.js).
+function createBugs({ db, config, appUrl, github: githubOf = () => ({}) }) {
+  const github = () => { const g = githubOf() || {}; return { token: g.token || "", repo: normalizeRepo(g.repo) }; };
   const audit = (actor, action, id, detail = null) => db.prepare("INSERT INTO audit_events (at, actor_user_id, action, target_type, target_id, detail) VALUES (?, ?, ?, 'bug_report', ?, ?)")
     .run(iso(time.now()), actor?.id ?? null, action, String(id), detail ? JSON.stringify(detail) : null);
   const text = (value, max) => String(value ?? "").replace(/\r\n?/g, "\n").trim().slice(0, max);
   const userOf = (id) => (id ? db.prepare("SELECT first_name, last_name, email, roles FROM users WHERE id = ?").get(id) : null);
   // Jen stránka bez parametrů a kotvy (kód místenky, tokeny z odkazů v e-mailu se neukládají).
   const pageOf = (value) => text(value, 500).split(/[?#]/)[0];
-  const githubConfigured = () => Boolean(github.token && github.repo);
+  const githubConfigured = () => { const g = github(); return Boolean(g.token && g.repo); };
 
   function shape(r, { full = false } = {}) {
     const u = userOf(r.user_id);
@@ -77,7 +73,7 @@ function createBugs({ db, config, appUrl, github: githubIn = {} }) {
     if (status && !STATUSES.includes(status)) throw new ApiError(400, "invalid_status", "Neznámý stav.");
     const rows = db.prepare(`SELECT * FROM bug_reports ${status ? "WHERE status = ?" : ""} ORDER BY id DESC LIMIT 500`).all(...(status ? [status] : []));
     const counts = Object.fromEntries(STATUSES.map((s) => [s, db.prepare("SELECT COUNT(*) AS n FROM bug_reports WHERE status = ?").get(s).n]));
-    return { reports: rows.map((r) => shape(r)), counts, github: { configured: githubConfigured(), repo: github.repo || null } };
+    return { reports: rows.map((r) => shape(r)), counts, github: { configured: githubConfigured(), repo: github().repo || null } };
   }
   const get = (id) => ({ report: shape(find(id), { full: true }) });
   function update(actor, id, body = {}) {
@@ -105,13 +101,14 @@ function createBugs({ db, config, appUrl, github: githubIn = {} }) {
   }
   async function toGithub(actor, id) {
     const row = find(id);
-    if (!githubConfigured()) throw new ApiError(409, "github_not_configured", "GitHub není nastaven (MISTENKA_GITHUB_TOKEN a MISTENKA_GITHUB_REPO na serveru).");
+    if (!githubConfigured()) throw new ApiError(409, "github_not_configured", "GitHub není nastaven – admin ho nastaví v Hlášení chyb → Napojení na GitHub.");
+    const gh = github();
     if (row.github_url) throw new ApiError(409, "already_on_github", "Hlášení už má GitHub issue.");
     let response;
     try {
-      response = await fetch(`https://api.github.com/repos/${github.repo}/issues`, {
+      response = await fetch(`https://api.github.com/repos/${gh.repo}/issues`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${github.token}`, Accept: "application/vnd.github+json", "Content-Type": "application/json", "User-Agent": "mistenka" },
+        headers: { Authorization: `Bearer ${gh.token}`, Accept: "application/vnd.github+json", "Content-Type": "application/json", "User-Agent": "mistenka" },
         body: JSON.stringify({ title: `[Místenka #${row.id}] ${row.description.split("\n")[0].slice(0, 100) || "snímek obrazovky bez popisu"}`, body: issueBody(row), labels: ["bug"] })
       });
     } catch (error) { throw new ApiError(502, "github_failed", `GitHub je nedostupný: ${error.message}`); }

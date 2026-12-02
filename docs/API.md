@@ -360,7 +360,7 @@ Tlačítko s broukem v horním panelu (nalevo od přihlášení) otevře formul�
 | `PATCH /manage/bug-reports/{id}` 🛡 admin | `{ status?, priority?: "low" \| "normal" \| "high" \| "critical", note?, githubUrl? }` | `{ report }`; `400 invalid_status`, `invalid_priority`, `invalid_github_url` (jen `https://github.com/…/issues/N`) |
 | `POST /manage/bug-reports/{id}/github` 🛡 admin | – | `{ report }` s `githubUrl` (založí issue přes GitHub API, bez osobních údajů a snímku; nové hlášení přejde na `in_progress`); `409 github_not_configured`, `409 already_on_github`, `502 github_failed` |
 
-GitHub: Node proměnné `MISTENKA_GITHUB_TOKEN` (token s právem zakládat issues) a `MISTENKA_GITHUB_REPO` (`vlastník/repozitář`), WordPress stejnojmenné konstanty ve `wp-config.php`. Bez nich portál nabídne zkopírování textu pro ruční založení issue. Uchovávání: snímek obrazovky se maže po 90 dnech, vyřízené hlášení (`resolved`, `wontfix`) rok po vyřízení.
+GitHub: admin zadá repozitář (`vlastník/repozitář`, výchozí `sgtkingo/Mistenka`; prázdný = výchozí) a token (fine-grained, oprávnění Issues: Read and write) v portálu (Hlášení chyb → Napojení na GitHub, `PUT /manage/settings/github`); přednost mají Node proměnné `MISTENKA_GITHUB_TOKEN` / `MISTENKA_GITHUB_REPO`, ve WordPressu stejnojmenné konstanty ve `wp-config.php`. Bez napojení portál nabídne zkopírování textu pro ruční založení issue. Uchovávání: snímek obrazovky se maže po 90 dnech, vyřízené hlášení (`resolved`, `wontfix`) rok po vyřízení.
 
 ## Provoz (B4)
 
@@ -428,6 +428,9 @@ Konfigurace = soubor (`config/organization.json` + pravidla druhů, ve WordPress
 | --- | --- | --- |
 | `GET /manage/settings/fio-token` | – | `{ configured, source: "env" \| "portal" \| null, updatedAt, updatedBy, unreadable?, provider }` (jen admin) |
 | `PUT /manage/settings/fio-token` | `{ token, otp }` (prázdný `token` = smazat) | stav jako `GET`; kód 2FA (`401 otp_required` / `invalid_otp`), `400 invalid_fio_token` (20–128 písmen a číslic), `409 fio_token_env`; audit `fio_token_changed` / `fio_token_removed`, e-mail adminům `payment_settings_changed` |
+| `GET /manage/settings/github` | – | `{ configured, source: "env" \| "portal" \| null, repo, repoFromEnv, hasToken, unreadable, updatedAt, updatedBy }` (jen admin; napojení hlášení chyb na GitHub, token se nevrací) |
+| `PUT /manage/settings/github` | `{ repo, token?, otp }` nebo `{ remove: true, otp }` | stav jako `GET`; bez `token` jen změna repozitáře k uloženému tokenu; kód 2FA, `400 invalid_github_repo` / `invalid_github_token`, `409 github_token_env`; audit `github_token_changed` / `github_token_removed`. Token zašifrovaný v provozní databázi (meta `github`), platí i v testovacím režimu |
+| `POST /manage/settings/github/verify` | – | `{ ok, message }` – přístup k repozitáři a zapnuté issues (nic nezakládá) |
 | `POST /manage/settings/fio-token/verify` | – | `{ ok, account?, matchesAccount?, message }` – dotaz na pohyby za dnešek (endpoint `periods`, neposouvá zarážku `last`); upozorní, když token patří jinému účtu než v Bankovním spojení |
 
 | Část (`scope`) | Obsah | Kdo |
@@ -510,6 +513,7 @@ Jen `admin` (jinak `403 forbidden_role`; bez 2FA `403 mfa_required`).
 | `POST /manage/backups` | `{ note? }` | `201 { backup }` |
 | `GET /manage/backups/{id}/download` | – | soubor zálohy (Node `application/vnd.sqlite3`, WordPress `application/gzip`) |
 | `DELETE /manage/backups/{id}` | – | `{ deleted: true }` |
+| `GET /manage/health` (správce) | – | `{ issues: [{ section, message }] }` – výstrahy v menu portálu (červený vykřičník u sekce): `seasons` (žádná otevřená ani naplánovaná sezona); jen admin: `email` (chybí odesílatelé / příjemci upozornění), `bank` (platby přes Fio bez tokenu), `bugs` (token GitHubu nejde přečíst) |
 | `GET /manage/audit?limit=200&action=` | – | `{ events: [{ id, at, action, actor, targetType, targetId, detail }] }` – změny rolí, nastavení, plateb, zadržení, blokace, zálohy … |
 
 ## Ochrana osobních údajů (GDPR)

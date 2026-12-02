@@ -109,6 +109,19 @@ final class Admin
         } catch (\Throwable $e) {
             $appError = $e->getMessage();
         }
+        // Volitelný krok: napojení hlášení chyb na GitHub (stejné uložení jako v portálu – token zašifrovaný v databázi).
+        if ($app && isset($_POST['mistenka_github_save']) && check_admin_referer('mistenka_admin')) {
+            $wpUser = wp_get_current_user();
+            try {
+                GithubToken::set(['id' => null, 'first_name' => $wpUser->display_name . ' (WordPress)', 'last_name' => '', 'email' => $wpUser->user_email], [
+                    'repo' => sanitize_text_field(wp_unslash($_POST['mistenka_github_repo'] ?? '')),
+                    'token' => trim((string) wp_unslash($_POST['mistenka_github_token'] ?? '')), // token se nesanitizuje (ověří ho regulární výraz)
+                ]);
+                $notice = self::notice('success', 'Napojení na GitHub uloženo – nahlášené chyby půjde v portálu převést na GitHub issue.');
+            } catch (ApiError $e) {
+                $notice = self::notice('error', esc_html($e->getMessage()));
+            }
+        }
         if ($app && isset($_POST['mistenka_setup']) && check_admin_referer('mistenka_admin')) {
             $setupLink = $app->accounts->createSetupToken();
             if (!$setupLink) $notice = self::notice('warning', 'Admin Místenky už existuje.');
@@ -242,6 +255,29 @@ final class Admin
             }
         }
         self::stepEnd();
+
+        // 5. GitHub (volitelné – nepočítá se do dokončení průvodce)
+        $gh = $app ? GithubToken::status() : null;
+        self::stepStart(5, 'Hlášení chyb na GitHub (volitelné)', (bool) ($gh['configured'] ?? false));
+        echo '<p>Chyby nahlášené z webu (tlačítko s broukem) přijdou adminům e-mailem a jsou v portálu. S tokenem GitHubu z nich admin jedním tlačítkem založí issue v repozitáři projektu. Krok můžete přeskočit a nastavit později v portálu (<b>Admin → Hlášení chyb → Napojení na GitHub</b>).</p>';
+        if (!$gh) {
+            echo '<p>' . self::mark(false) . 'Aplikace se nenačetla – viz chyba nahoře.</p>';
+        } elseif ($gh['source'] === 'env') {
+            echo '<p>' . self::mark(true) . 'Token je ve <code>wp-config.php</code> (<code>MISTENKA_GITHUB_TOKEN</code>), repozitář <code>' . esc_html($gh['repo']) . '</code>.</p>';
+        } else {
+            if ($gh['configured']) echo '<p>' . self::mark(true) . 'Nastaveno: repozitář <code>' . esc_html($gh['repo']) . '</code>' . ($gh['updatedBy'] ? ' · ' . esc_html($gh['updatedBy']) : '') . '. Token se znovu nezobrazí; nový nahradí uložený.</p>';
+            elseif ($gh['unreadable']) echo '<p>' . self::mark(false) . 'Uložený token nejde přečíst (změnil se šifrovací klíč) – zadejte ho znovu.</p>';
+            ?>
+            <form method="post">
+                <?php wp_nonce_field('mistenka_admin'); ?>
+                <p><label>Repozitář<br><input type="text" name="mistenka_github_repo" class="regular-text code" value="<?php echo esc_attr($gh['repo']); ?>" placeholder="<?php echo esc_attr(GithubToken::DEFAULT_REPO); ?>" spellcheck="false"<?php echo $gh['repoFromEnv'] ? ' disabled' : ''; ?>></label></p>
+                <p><label>Token<br><input type="password" name="mistenka_github_token" class="regular-text code" autocomplete="off" spellcheck="false" placeholder="<?php echo $gh['hasToken'] ? 'nový token (prázdné = ponechat uložený)' : 'github_pat_…'; ?>"></label></p>
+                <p class="description">Fine-grained token (GitHub → Settings → Developer settings → Fine-grained tokens) s přístupem jen k tomuto repozitáři a oprávněním <b>Issues: Read and write</b>. Uloží se zašifrovaný.</p>
+                <p><button class="button<?php echo $gh['configured'] ? '' : ' button-primary'; ?>" name="mistenka_github_save" value="1">Uložit</button></p>
+            </form>
+            <?php
+        }
+        self::stepEnd();
     }
 
     private static function status(?App $app, string $appUrl, string $htaccess): void
@@ -258,6 +294,8 @@ final class Admin
         // Falešná banka mimo vývojový režim = kdokoli může „zaplatit“ místenku přes /dev/payments.
         $fioSource = ['env' => 'token ve wp-config.php', 'portal' => 'token zadaný v portálu'][FioToken::status()['source'] ?? ''] ?? '';
         echo self::row('Platby', $app ? esc_html($fio ? 'Fio API' . (FioToken::token() !== '' ? " ({$fioSource})" : ' – chybí token: zadejte ho v portálu (Bankovní spojení → Párování s bankou), nebo MISTENKA_FIO_TOKEN ve wp-config.php') : 'falešná banka – jen pro vývoj, platby jde simulovat!') : '—', $app ? ($fio ? FioToken::token() !== '' : Env::dev()) : null);
+        $gh = $app ? GithubToken::status() : null;
+        echo self::row('Hlášení chyb → GitHub', $gh ? ($gh['configured'] ? 'napojeno na <code>' . esc_html($gh['repo']) . '</code>' . ($gh['source'] === 'env' ? ' (wp-config.php)' : ' (portál)') : ($gh['unreadable'] ? 'token nejde přečíst – zadejte ho znovu' : 'nenapojeno (volitelné – <a href="' . esc_url(self::url('pruvodce')) . '">průvodce</a> nebo portál)')) : '—', $gh ? ($gh['configured'] ? true : ($gh['unreadable'] ? false : null)) : null);
         echo self::row('Podklad mapy revíru', Env::mapyApiKey() !== '' ? 'Mapy.com (MISTENKA_MAPY_API_KEY)' : 'OpenStreetMap – pro Mapy.com doplňte konstantu <code>MISTENKA_MAPY_API_KEY</code> ve wp-config.php', Env::mapyApiKey() !== '' ? true : null);
         echo self::row('Klíč pro cron', Env::cronKey() !== '' ? 'nastaven' : 'není (stačí PHP cron; pro volání přes URL doplňte <code>MISTENKA_CRON_KEY</code> ve wp-config.php)', Env::cronKey() !== '' ? true : null);
         $cronAt = (int) get_option(Plugin::CRON_OPTION, 0);

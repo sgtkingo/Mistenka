@@ -1,6 +1,6 @@
 <?php
 // Hlášení chyb (tlačítko s broukem → portál, Admin → Hlášení chyb). Smlouva: docs/API.md; referenční
-// chování src/node/lib/bugs.js. GitHub issue jen s konstantami MISTENKA_GITHUB_TOKEN a MISTENKA_GITHUB_REPO.
+// chování src/node/lib/bugs.js. GitHub issue jen s nastaveným napojením na GitHub (GithubToken – portál nebo wp-config).
 // Snímek obrazovky se po 90 dnech maže a vyřízené hlášení rok po vyřízení (Retention).
 namespace Mistenka;
 
@@ -35,20 +35,12 @@ final class Bugs
 
     private static function githubRepo(): string
     {
-        return defined('MISTENKA_GITHUB_REPO') ? self::normalizeRepo((string) MISTENKA_GITHUB_REPO) : '';
-    }
-
-    // Přijme „vlastník/repozitář“ i celou adresu (https://github.com/vlastník/repozitář[.git]).
-    public static function normalizeRepo(string $value): string
-    {
-        $v = preg_replace('#^(https?://)?(www\.)?github\.com/#i', '', trim($value));
-        $v = preg_replace('#(\.git)?/*$#i', '', $v);
-        return preg_match('#^[\w.-]+/[\w.-]+$#', $v) ? $v : '';
+        return GithubToken::repo();
     }
 
     private static function githubToken(): string
     {
-        return defined('MISTENKA_GITHUB_TOKEN') ? (string) MISTENKA_GITHUB_TOKEN : '';
+        return GithubToken::token();
     }
 
     private static function githubConfigured(): bool
@@ -159,7 +151,7 @@ final class Bugs
     public function toGithub(array $actor, $id): array
     {
         $row = $this->find($id);
-        if (!self::githubConfigured()) throw new ApiError(409, 'github_not_configured', 'GitHub není nastaven (MISTENKA_GITHUB_TOKEN a MISTENKA_GITHUB_REPO ve wp-config.php).');
+        if (!self::githubConfigured()) throw new ApiError(409, 'github_not_configured', 'GitHub není nastaven – admin ho nastaví v Hlášení chyb → Napojení na GitHub.');
         if ($row['github_url']) throw new ApiError(409, 'already_on_github', 'Hlášení už má GitHub issue.');
         $first = Js::slice(explode("\n", $row['description'])[0], 0, 100);
         $title = '[Místenka #' . $row['id'] . '] ' . ($first !== '' ? $first : 'snímek obrazovky bez popisu');

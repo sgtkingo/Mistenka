@@ -275,7 +275,7 @@
         <div id="reportsPanel"></div>
       </section>
 
-      <section class="panel-card manage-section hidden" id="section-email">
+      <section class="panel-card manage-section hidden" id="section-email" data-health-banner="off">
         <div class="panel-heading"><div><span class="section-kicker">Admin</span><h1>Emailoví klienti</h1></div></div>
         <p class="panel-intro">Všechny automatické e-maily Místenky odcházejí přes poštovní účty (SMTP) nastavené tady – žádné výchozí odesílání neexistuje. Účet nejdřív ověřte testovacím e-mailem, pak ho vyberte jako odesílatele skupiny e-mailů a nastavte příjemce upozornění správcům. Bez toho nejde otevřít první sezonu.</p>
         <div id="emailPanel"></div>
@@ -284,6 +284,7 @@
       <section class="panel-card manage-section hidden" id="section-bugs">
         <div class="panel-heading"><div><span class="section-kicker">Admin</span><h1>Hlášení chyb</h1></div></div>
         <p class="panel-intro">Chyby nahlášené z webu (tlačítko s broukem v horním panelu): popis, čas, stránka, prohlížeč, záznam posledních událostí a případně snímek obrazovky. Každé hlášení přijde adminům e-mailem. Snímky se po 90 dnech mažou, vyřízená hlášení rok po vyřízení.</p>
+        <details class="invite-box github-box" id="githubBox"><summary>Napojení na GitHub <span id="githubBadge"></span></summary><div id="githubPanel"><p class="muted">Načítám…</p></div></details>
         <div class="tabs bug-tabs" id="bugTabs"></div>
         <div id="bugList"></div>
         <div id="bugDetail"></div>

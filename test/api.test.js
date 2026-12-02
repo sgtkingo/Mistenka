@@ -24,7 +24,7 @@ before(async () => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mistenka-test-"));
   // PORT=0: volný port vybere systém, server ho vypíše (žádné kolize při souběhu).
   child = spawn(process.execPath, ["--no-warnings", path.join(__dirname, "..", "src", "node", "server.js")], {
-    env: { ...process.env, PORT: "0", DATA_DIR: tmpDir, MISTENKA_CONFIG: path.join(__dirname, "fixtures", "organization.test.json"), MISTENKA_DEV: "1", MISTENKA_RATE_LIMIT: "0", MISTENKA_JOBS_INTERVAL_MS: "0", APP_URL: "http://localhost:3999" },
+    env: { ...process.env, PORT: "0", DATA_DIR: tmpDir, MISTENKA_CONFIG: path.join(__dirname, "fixtures", "organization.test.json"), MISTENKA_DEV: "1", MISTENKA_RATE_LIMIT: "0", MISTENKA_JOBS_INTERVAL_MS: "0", APP_URL: "http://localhost:3999", MISTENKA_ENV_FILE: "none" },
     stdio: ["ignore", "pipe", "inherit"]
   });
   const port = await new Promise((resolve, reject) => {
@@ -2096,6 +2096,59 @@ test("token Fio v portálu: jen admin s 2FA, server ho nevrací, audit a e-mail 
   const removed = await put({ token: "", otp: await otp() });
   assert.equal(removed.data.configured, false);
   assert.ok((await call("GET", "/manage/audit?action=fio_token_removed", { session })).data.events.length >= 1);
+  await call("POST", "/dev/users/roles", { body: { email: admin.email, roles: [] } });
+  await setClock("2026-06-10T08:00:00Z");
+});
+
+test("napojení na GitHub v portálu: jen admin s 2FA, token se nevrací, změna repozitáře, audit, smazání; výstrahy v menu", async () => {
+  const t0 = Date.parse("2026-06-10T11:00:00Z");
+  await setClock(new Date(t0).toISOString());
+  const admin = await verifiedAccount();
+  await call("POST", "/dev/users/roles", { body: { email: admin.email, roles: ["admin"] } });
+  const secret = await enableTwoFactor(admin.session, t0 + 30_000);
+  const session = admin.session;
+  let step = 1;
+  const otp = async () => { step += 1; const at = t0 + step * 30_000; await setClock(new Date(at).toISOString()); return totp(secret, at); };
+  const put = (body) => call("PUT", "/manage/settings/github", { body, session });
+  const TOKEN = "github_pat_" + "A1b2".repeat(10);
+
+  assert.equal((await call("GET", "/manage/settings/github")).status, 401);
+  const manager = await managerAccount();
+  assert.equal((await call("GET", "/manage/settings/github", { session: manager.session })).data.code, "forbidden_role");
+  const initialGh = (await call("GET", "/manage/settings/github", { session })).data;
+  assert.deepEqual([initialGh.configured, initialGh.repo], [false, "sgtkingo/Mistenka"], "výchozí repozitář projektu");
+  assert.equal((await put({ token: TOKEN, repo: "mo/mistenka" })).data.code, "otp_required");
+  assert.equal((await put({ token: TOKEN, repo: "neni repozitar", otp: await otp() })).data.code, "invalid_github_repo");
+  assert.equal((await put({ token: "kratky", repo: "mo/mistenka", otp: await otp() })).data.code, "invalid_github_token");
+  assert.equal((await put({ repo: "mo/mistenka", otp: await otp() })).data.code, "invalid_github_token", "bez uloženého tokenu je token povinný");
+  const saved = await put({ token: TOKEN, repo: "https://github.com/mo/mistenka.git", otp: await otp() });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.deepEqual([saved.data.configured, saved.data.source, saved.data.repo], [true, "portal", "mo/mistenka"]);
+  const status = await call("GET", "/manage/settings/github", { session });
+  assert.ok(!JSON.stringify(status.data).includes(TOKEN) && !JSON.stringify(saved.data).includes(TOKEN), "token se nevrací");
+  assert.deepEqual((await call("GET", "/manage/bug-reports", { session })).data.github, { configured: true, repo: "mo/mistenka" });
+  assert.equal((await put({ repo: "", otp: await otp() })).data.repo, "sgtkingo/Mistenka", "prázdný repozitář = výchozí");
+  const moved = await put({ repo: "mo/jiny-repozitar", otp: await otp() });
+  assert.deepEqual([moved.data.configured, moved.data.repo], [true, "mo/jiny-repozitar"], "změna repozitáře s uloženým tokenem");
+  assert.ok((await call("GET", "/manage/audit?action=github_token_changed", { session })).data.events.length >= 2);
+  // V testovacím režimu platí provozní nastavení.
+  assert.equal((await call("PUT", "/manage/test-mode", { body: { enabled: true, payments: "fake", otp: await otp() }, session })).status, 200);
+  const inTest = await call("GET", "/manage/bug-reports", { session });
+  assert.equal(inTest.data.github?.configured, true, JSON.stringify(inTest));
+  assert.equal((await call("PUT", "/manage/test-mode", { body: { enabled: false, otp: await otp() }, session })).data.enabled, false);
+  const removed = await put({ remove: true, otp: await otp() });
+  assert.equal(removed.data.configured, false);
+  assert.equal((await call("GET", "/manage/bug-reports", { session })).data.github.configured, false);
+  assert.ok((await call("GET", "/manage/audit?action=github_token_removed", { session })).data.events.length >= 1);
+
+  // Výstrahy v menu: správce jen své sekce, admin i sekce Admin.
+  const member = await verifiedAccount();
+  assert.equal((await call("GET", "/manage/health", { session: member.session })).data.code, "forbidden_role");
+  const forManager = (await call("GET", "/manage/health", { session: manager.session })).data.issues;
+  assert.ok(Array.isArray(forManager) && forManager.every((i) => typeof i.section === "string" && typeof i.message === "string"));
+  assert.ok(!forManager.some((i) => ["email", "bank", "bugs"].includes(i.section)), "správce nevidí sekce Admin");
+  const forAdmin = (await call("GET", "/manage/health", { session })).data.issues;
+  assert.ok(forAdmin.length >= forManager.length);
   await call("POST", "/dev/users/roles", { body: { email: admin.email, roles: [] } });
   await setClock("2026-06-10T08:00:00Z");
 });

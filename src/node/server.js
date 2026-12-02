@@ -2,7 +2,8 @@
 // Lokální vývojový server Místenky (Node.js + SQLite). Produkční implementace je PHP plugin
 // pro WordPress; obě musí dodržet stejnou smlouvu API (docs/API.md) a projít stejnými testy (test/).
 //
-// Proměnné prostředí:
+// Proměnné prostředí (nebo soubor .env v kořeni projektu – doplní jen proměnné, které v prostředí nejsou):
+//   MISTENKA_ENV_FILE=...     jiná cesta k souboru .env; "none" = nenačítat (testy)
 //   PORT=3000                 port serveru
 //   DATA_DIR=data             databáze a odeslané e-maily (outbox)
 //   APP_URL=http://localhost:3000   základ odkazů v e-mailech
@@ -14,11 +15,19 @@
 //   MISTENKA_RATE_LIMIT=0     vypne omezení počtu požadavků (jen pro testy)
 //   FIO_TOKEN=...             token Fio API (jen při payment.provider = "fio")
 //   MISTENKA_TEST_MODE=0      zakáže testovací režim (Admin → Testování) – ostrý server
-//   MISTENKA_GITHUB_TOKEN, MISTENKA_GITHUB_REPO   hlášení chyb → GitHub issues (token s právem issues, "vlastník/repozitář")
+//   MISTENKA_GITHUB_TOKEN, MISTENKA_GITHUB_REPO   hlášení chyb → GitHub issues (volitelné; jinak se zadají v portálu)
 //   MISTENKA_SECRET_KEY=...   klíč pro šifrování hesel SMTP účtů (jinak se vygeneruje DATA_DIR/secret.key)
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
+// .env (KLÍČ=hodnota) vedle package.json: tajné údaje mimo repozitář (.env je v .gitignore). Proměnné nastavené
+// v prostředí mají přednost. Načte se před ostatními moduly, aby je viděly.
+const ENV_FILE = process.env.MISTENKA_ENV_FILE || path.join(__dirname, "..", "..", ".env");
+if (ENV_FILE !== "none" && fs.existsSync(ENV_FILE)) {
+  const values = require("node:util").parseEnv(fs.readFileSync(ENV_FILE, "utf8"));
+  for (const [key, value] of Object.entries(values)) if (process.env[key] === undefined) process.env[key] = value;
+  console.log(`Načten ${path.relative(process.cwd(), ENV_FILE) || ".env"} (${Object.keys(values).length} proměnných, prostředí má přednost).`);
+}
 const { loadConfig, publicConfig, getRevir } = require("./lib/config");
 const { openDatabase, serviceLaunched, seasonOpen } = require("./lib/db");
 const { createProvider, createFakeProvider } = require("./lib/payments");
@@ -35,6 +44,8 @@ const { createMailAccounts } = require("./lib/mail-accounts");
 const { createSmtpMailer } = require("./lib/smtp");
 const { createBugs } = require("./lib/bugs");
 const { createFioToken } = require("./lib/fio-token");
+const { createGithubToken } = require("./lib/github-token");
+const { mailMissing, GROUPS: MAIL_GROUPS } = require("./lib/mail-accounts");
 const time = require("./lib/time");
 
 const PORT = Number(process.env.PORT || 3000);
@@ -64,8 +75,10 @@ function buildContext({ dataDir, test = false, payments = "fake" }) {
   const service = createService({ db, config, provider, mailer, appUrl: APP_URL, operations, settings, mailAccounts, vsRange: VS_RANGES[test ? "test" : "production"], forwardTransaction: test ? null : forwardToTest });
   const accounts = createAccounts({ db, config, appUrl: APP_URL });
   const reports = createReports({ db, config, appUrl: APP_URL });
-  // Hlášení chyb; GitHub issue jen s MISTENKA_GITHUB_TOKEN a MISTENKA_GITHUB_REPO (vlastník/repozitář).
-  const bugs = createBugs({ db, config, appUrl: APP_URL, github: { token: process.env.MISTENKA_GITHUB_TOKEN || "", repo: process.env.MISTENKA_GITHUB_REPO || "" } });
+  // Hlášení chyb → GitHub issues: token a repozitář z portálu (zašifrovaně v provozní databázi) nebo z proměnných
+  // prostředí; testovací kontext používá provozní nastavení.
+  const githubToken = test ? prod.githubToken : createGithubToken({ db, dataDir });
+  const bugs = createBugs({ db, config, appUrl: APP_URL, github: () => ({ token: githubToken.token(), repo: githubToken.repo() }) });
   const backups = createBackups({ db, dataDir, onRestored: () => settings.reload() });
   if (db.autoRestored) accounts.notifyAutoRestore(db.autoRestored);
   reports.onSeasonReport((report) => backups.afterSeasonReport(report)); // trvalá záloha po každé uzávěrce
@@ -74,7 +87,7 @@ function buildContext({ dataDir, test = false, payments = "fake" }) {
   const retention = createRetention({ db, config, backups });
   service.addJob("retention", () => retention.run()); // GDPR: anonymizace a mazání po uplynutí lhůt
   service.addJob("accounts", () => accounts.cleanup());
-  return { test, payments, config, db, provider, fioToken, settings, operations, mailAccounts, service, accounts, reports, bugs, backups };
+  return { test, payments, config, db, provider, fioToken, githubToken, settings, operations, mailAccounts, service, accounts, reports, bugs, backups };
 }
 
 const testMode = createTestModeState(DATA_DIR);
@@ -109,6 +122,26 @@ async function runAllJobs(options = {}) {
 const actorName = (user) => `${user.first_name || ""} ${user.last_name || ""}`.trim() || user.email; // uživatel relace (řádek tabulky users)
 // Ostré platby v testu potřebují Fio v provozu; ve vývoji je zastoupí falešná banka provozu (/dev/payments).
 const fioAvailable = () => (prod.provider.name === "fio" && Boolean(prod.fioToken.token())) || DEV;
+// Výstrahy v menu portálu (červený vykřičník u sekce + text v sekci): co chybí nebo nefunguje. Admin vidí i sekce Admin.
+function healthView(user) {
+  const admin = String(user.roles || "").split(",").includes("admin");
+  const ctx = current();
+  const issues = [];
+  const add = (section, message) => issues.push({ section, message });
+  if (!ctx.operations.listSeasons().seasons.some((s) => s.state === "open" || s.state === "upcoming")) add("seasons", "Není otevřená ani naplánovaná žádná sezona – místenky nejdou koupit.");
+  if (admin) {
+    const missing = mailMissing(ctx.db);
+    const groups = MAIL_GROUPS.filter((g) => missing.includes(g.id)).map((g) => g.label);
+    if (groups.length) add("email", `Chybí ověřený odesílatel e-mailů: ${groups.join(", ")} – tyto e-maily se neodešlou.`);
+    if (missing.includes("noticeRecipients")) add("email", "Chybí příjemci upozornění správcům.");
+    if (prod.provider.name === "fio") {
+      const fio = prod.fioToken.status();
+      if (!fio.configured) add("bank", fio.unreadable ? "Token Fio nejde přečíst (změnil se šifrovací klíč serveru) – zadejte ho znovu." : "Chybí token Fio – platby se nepárují automaticky.");
+    }
+    if (prod.githubToken.status().unreadable) add("bugs", "Token GitHubu nejde přečíst (změnil se šifrovací klíč serveru) – zadejte ho znovu.");
+  }
+  return { issues };
+}
 function testModeView() {
   const state = testMode.get();
   return { enabled: state.enabled, payments: state.payments, locked: testMode.locked, since: state.enabled ? state.since : null, by: state.enabled ? state.by : null,
@@ -348,6 +381,10 @@ async function handleApi(req, res, url, ip) {
   if (pathname === "/api/manage/settings/fio-token" && method === "GET") { accounts.requireAdmin(ctx); return send(res, 200, { ...prod.fioToken.status(), provider: prod.provider.name }); }
   if (pathname === "/api/manage/settings/fio-token" && method === "PUT") { const body = await readBody(req); return send(res, 200, { ...prod.fioToken.set(accounts.confirmOtp(ctx, body.otp), body), provider: prod.provider.name }); }
   if (pathname === "/api/manage/settings/fio-token/verify" && method === "POST") { accounts.requireAdmin(ctx); return send(res, 200, await prod.fioToken.verify()); }
+  // Napojení na GitHub (jen admin; vždy provozní databáze): stav, uložení/smazání s kódem 2FA, ověření.
+  if (pathname === "/api/manage/settings/github" && method === "GET") { accounts.requireAdmin(ctx); return send(res, 200, prod.githubToken.status()); }
+  if (pathname === "/api/manage/settings/github" && method === "PUT") { const body = await readBody(req); return send(res, 200, prod.githubToken.set(accounts.confirmOtp(ctx, body.otp), body)); }
+  if (pathname === "/api/manage/settings/github/verify" && method === "POST") { accounts.requireAdmin(ctx); return send(res, 200, await prod.githubToken.verify()); }
   if (pathname.startsWith("/api/manage/settings")) {
     const actor = accounts.requireManager(ctx);
     const sub = pathname.slice("/api/manage/settings".length);
@@ -410,6 +447,7 @@ async function handleApi(req, res, url, ip) {
   if (pathname === "/api/manage/test-mode" && method === "GET") { accounts.requireAdmin(ctx); return send(res, 200, testModeView()); }
   if (pathname === "/api/manage/test-mode" && method === "PUT") { const body = await readBody(req); return send(res, 200, setTestMode(accounts.confirmOtp(ctx, body.otp), body)); }
   if (pathname === "/api/manage/test-mode/reset" && method === "POST") { const body = await readBody(req); return send(res, 200, resetTestDatabase(accounts.confirmOtp(ctx, body.otp))); }
+  if (pathname === "/api/manage/health" && method === "GET") return send(res, 200, healthView(accounts.requireManager(ctx)));
   if (pathname === "/api/manage/audit" && method === "GET") return send(res, 200, accounts.listAudit(ctx, { limit: url.searchParams.get("limit"), action: url.searchParams.get("action") || "" }));
 
   // Zarybnění, přehledy, uzávěrky (B6).

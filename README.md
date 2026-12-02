@@ -33,7 +33,7 @@ npm test        # sdílené testy API (spustí vlastní server s testovací konf
 - Platby jsou v konfiguraci nastavené na falešnou banku (`"provider": "fake"`). Na platební stránce je tlačítko **Simulovat příchozí platbu**.
 - S `MISTENKA_DEV=1` se e-maily neodesílají, ukládají se do `data/outbox/` (HTML a text). Bez něj je odešle vlastní SMTP klient přes poštovní účty z portálu (Admin → Emailoví klienti). Výchozí odesílání neexistuje: skupina e-mailů bez odesílatele čeká ve frontě.
 - **Čerstvá databáze je zavřená** (sezona uzavřena, rybáři se nemohou registrovat ani přihlásit). Admin v portálu nastaví Emailoví klienti (odesílatele všech skupin a příjemce upozornění) a otevře první sezonu – tím službu spustí. `npm run seed` vytvoří rovnou spuštěnou službu s celoroční sezonou a ukázkovým poštovním účtem.
-- Další proměnné prostředí jsou popsané v hlavičce [src/node/server.js](src/node/server.js).
+- Další proměnné prostředí jsou popsané v hlavičce [src/node/server.js](src/node/server.js). Server je při startu načte i ze souboru `.env` v kořeni projektu (`KLÍČ=hodnota`, je v `.gitignore`); proměnné nastavené v prostředí mají přednost.
 
 ## Účty a role
 

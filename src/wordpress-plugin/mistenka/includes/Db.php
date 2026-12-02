@@ -7,7 +7,7 @@ defined('ABSPATH') || exit;
 
 final class Db
 {
-    public const SCHEMA_VERSION = 19;
+    public const SCHEMA_VERSION = 20; // v20: bug_reports v seznamu tabulek (testovací databáze, zálohy, odinstalace)
 
     // Sloupce, které se z $wpdb (vrací řetězce) převádějí na čísla – výstup API musí mít čísla jako Node.
     private const INT = ['id', 'ticket_id', 'user_id', 'price_halere', 'amount_due_halere', 'return_late', 'no_catch', 'seized_by', 'cancelled_by',
@@ -232,7 +232,7 @@ final class Db
     {
         return ['meta', 'users', 'sessions', 'auth_tokens', 'audit_events', 'tickets', 'settings_versions', 'stocking_events', 'stocking_budgets',
             'backups', 'season_reports', 'ticket_checks', 'limit_violations', 'member_blocks', 'announcements', 'seasons', 'closures',
-            'ticket_tokens', 'catches', 'vouchers', 'bank_transactions', 'email_outbox', 'email_accounts', 'warden_requests', 'rate_limits'];
+            'ticket_tokens', 'catches', 'vouchers', 'bank_transactions', 'email_outbox', 'email_accounts', 'warden_requests', 'bug_reports', 'rate_limits'];
     }
 
     // Vytvoření a aktualizace tabulek (dbDelta) – při aktivaci a po aktualizaci pluginu.

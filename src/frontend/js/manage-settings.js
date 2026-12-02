@@ -172,6 +172,7 @@
     if (!box) return;
     try {
       const s = await api("/manage/settings/fio-token");
+      window.MistenkaHealth?.refresh(); // po uložení / smazání tokenu se panel načítá znovu
       const editable = s.source !== "env";
       const [badge, tone] = s.source === "env" ? ["v konfiguraci serveru", "ok"] : s.configured ? ["nastaven", "ok"] : s.unreadable ? ["nejde přečíst", "bad"] : ["nenastaven", "warn"];
       const meta = s.source === "env" ? "Token je ve wp-config.php (FIO_TOKEN) – v portálu ho nejde změnit."
