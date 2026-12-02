@@ -208,15 +208,13 @@ final class App
             $groups = array_values(array_map(fn($g) => $g['label'], array_filter(Mailer::GROUPS, fn($g) => in_array($g['id'], $missing, true))));
             if ($groups) $add('email', 'Chybí ověřený odesílatel e-mailů: ' . implode(', ', $groups) . ' – tyto e-maily se neodešlou.');
             if (in_array('noticeRecipients', $missing, true)) $add('email', 'Chybí příjemci upozornění správcům.');
-            if (TestMode::enabled() && TestMode::payments() === 'fio') {
-                $own = FioToken::status(true);
-                if (!empty($own['unreadable'])) $add('bank', 'Token Fio testovacího režimu nejde přečíst (změnil se šifrovací klíč serveru) – zadejte ho znovu.');
-                elseif (FioToken::ownTestToken() === '' && !FioToken::sameAccount(TestMode::withMode(true, fn() => self::get()->config['payment']), TestMode::withMode(false, fn() => self::get()->config['payment']))) $add('bank', 'Testovací Bankovní spojení má jiný účet než provoz – platby na něj se nestáhnou. Zadejte token Fio pro testovací režim, nebo nastavte stejný účet jako v provozu.');
-            }
-            if (FioToken::accountUnset(TestMode::withMode(false, fn() => self::get()->config['payment']))) $add('bank', Db::isTest() ? 'Provozní Bankovní spojení nemá vyplněný účet – nastavte ho po vypnutí testovacího režimu (nebo přeneste přes Import/Export).' : 'Není vyplněný bankovní účet – rybáři nemají kam platit.');
-            if (TestMode::withMode(false, fn() => self::get()->config['payment']['provider']) === 'fio') {
-                $fio = FioToken::status();
-                if (!$fio['configured']) $add('bank', !empty($fio['unreadable']) ? 'Token Fio nejde přečíst (změnil se šifrovací klíč serveru) – zadejte ho znovu.' : 'Chybí token Fio – platby se nepárují automaticky.');
+            // Bankovní spojení té databáze, která teď běží (provoz, nebo testovací režim – každý má své).
+            $test = Db::isTest();
+            if (FioToken::accountUnset($this->config['payment'])) $add('bank', $test ? 'Testovací Bankovní spojení nemá vyplněný účet – testovací platby nemají kam přijít.' : 'Není vyplněný bankovní účet – rybáři nemají kam platit.');
+            if ($test ? TestMode::payments() === 'fio' : $this->config['payment']['provider'] === 'fio') {
+                $fio = FioToken::status($test);
+                if (!empty($fio['unreadable'])) $add('bank', 'Token Fio' . ($test ? ' v testovacím režimu' : '') . ' nejde přečíst (změnil se šifrovací klíč serveru) – zadejte ho znovu.');
+                elseif ($test ? FioToken::ownTestToken() === '' : !$fio['configured']) $add('bank', $test ? 'Testovací režim nemá token Fio – ostré platby v testu se nestáhnou.' : 'Chybí token Fio – platby se nepárují automaticky.');
             }
             if (GithubToken::status()['unreadable']) $add('bugs', 'Token GitHubu nejde přečíst (změnil se šifrovací klíč serveru) – zadejte ho znovu.');
         }
@@ -388,28 +386,17 @@ final class App
             if ($method === 'DELETE' && $id !== '') return self::json(200, $kind === 'announcements' ? $o->deleteAnnouncement($actor, $id) : ($kind === 'seasons' ? $o->deleteSeason($actor, $id) : $o->deleteClosure($actor, $id)));
         }
         // Nastavení (B5). Platební údaje jen admin (kontrola v Settings::save).
-        // Token Fio (jen admin; vždy provozní databáze, i v testovacím režimu): stav, uložení/smazání s kódem 2FA, ověření.
-        // target: "test" = vlastní token testovacího režimu (jen při zapnutém režimu, v testovací databázi).
+        // Token Fio (jen admin): stav, uložení/smazání s kódem 2FA, ověření.
+        // Vždy token té databáze, která běží – v testovacím režimu token testu (provozní se tam nezobrazuje ani nemění).
         if (str_starts_with($path, '/manage/settings/fio-token')) {
-            $fioView = function (): array {
-                $test = TestMode::enabled() ? ['payments' => TestMode::payments()] + FioToken::status(true) + ['sameAsProduction' => FioToken::token(true) !== '' && FioToken::ownTestToken() === ''] : null;
-                return FioToken::status() + ['provider' => TestMode::withMode(false, fn() => self::get()->config['payment']['provider']), 'test' => $test];
-            };
-            $isTest = function (array $body): bool {
-                if (($body['target'] ?? null) !== 'test') return false;
-                if (!TestMode::enabled()) throw new ApiError(409, 'test_mode_off', 'Token testovacího režimu jde nastavit jen při zapnutém testovacím režimu.');
-                return true;
+            $test = Db::isTest();
+            $fioView = function () use ($test): array {
+                $provider = TestMode::withMode(false, fn() => self::get()->config['payment']['provider']);
+                return FioToken::status($test) + ['provider' => $test && TestMode::payments() !== 'fio' ? 'fake' : $provider, 'test' => $test ? ['payments' => TestMode::payments(), 'sameAsProduction' => FioToken::token(true) !== '' && FioToken::ownTestToken() === ''] : null];
             };
             if ($path === '/manage/settings/fio-token' && $method === 'GET') { $acc->requireAdmin($ctx); return self::json(200, $fioView()); }
-            if ($path === '/manage/settings/fio-token' && $method === 'PUT') { $body = self::body($request); $actor = $acc->confirmOtp($ctx, $body['otp'] ?? null); FioToken::set($actor, $body, $isTest($body)); return self::json(200, $fioView()); }
-            if ($path === '/manage/settings/fio-token/verify' && $method === 'POST') {
-                $acc->requireAdmin($ctx);
-                $body = self::body($request);
-                if ($isTest($body)) return self::json(200, FioToken::verify(TestMode::withMode(true, fn() => self::get()->config), null, true));
-                // Provozní token v testu bez vlastního tokenu: provoz stahuje i pro test – porovnat i s testovacím účtem.
-                $testConfig = TestMode::enabled() && FioToken::ownTestToken() === '' ? TestMode::withMode(true, fn() => self::get()->config) : null;
-                return self::json(200, FioToken::verify(TestMode::withMode(false, fn() => self::get()->config), $testConfig));
-            }
+            if ($path === '/manage/settings/fio-token' && $method === 'PUT') { $body = self::body($request); FioToken::set($acc->confirmOtp($ctx, $body['otp'] ?? null), $body, $test); return self::json(200, $fioView()); }
+            if ($path === '/manage/settings/fio-token/verify' && $method === 'POST') { $acc->requireAdmin($ctx); return self::json(200, FioToken::verify($this->config, $test)); }
         }
         // Napojení na GitHub (jen admin; vždy provozní databáze): stav, uložení/smazání s kódem 2FA, ověření.
         if ($path === '/manage/settings/github' && $method === 'GET') { $acc->requireAdmin($ctx); return self::json(200, GithubToken::status()); }
@@ -535,14 +522,6 @@ final class App
         }
         if ($path === '/dev/payments' && $method === 'POST') {
             $body = self::body($request);
-            if (Db::isTest() && TestMode::payments() === 'fio') {
-                // Ostré platby v testu: příchozí platbu simuluje falešná banka provozu (jen vývoj) a provoz ji předá testu.
-                $prodProvider = TestMode::withMode(false, fn() => self::get()->service->provider());
-                if (!Env::dev() || !$prodProvider instanceof FakeProvider) throw new ApiError(404, 'not_found', 'Simulace plateb je dostupná jen s falešnou bankou.');
-                $ticket = Js::truthy($body['code'] ?? null) ? Db::row('SELECT variable_symbol, amount_due_halere FROM {p}tickets WHERE code = ?', strtoupper(Js::str($body['code']))) : null;
-                $input = ['variableSymbol' => Js::truthy($body['variableSymbol'] ?? null) ? $body['variableSymbol'] : ($ticket['variable_symbol'] ?? ''), 'amountHalere' => $body['amountHalere'] ?? ($ticket['amount_due_halere'] ?? null), 'currency' => $body['currency'] ?? null];
-                return self::json(200, TestMode::withMode(false, fn() => self::get()->service->simulatePayment($input)));
-            }
             return self::json(200, $svc->simulatePayment($body));
         }
         if (Env::dev()) {

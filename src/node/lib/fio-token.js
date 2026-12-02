@@ -3,10 +3,10 @@
 //
 // Zdroj tokenu: proměnná prostředí FIO_TOKEN (má přednost, v portálu ji nejde změnit), jinak token zadaný adminem
 // v portálu (Bankovní spojení → Párování s bankou). Ten je v provozní databázi jen zašifrovaný (meta fio_token,
-// klíč MISTENKA_SECRET_KEY / DATA_DIR/secret.key) a server ho nikdy nevrací. Testovací databáze provozní token
-// nedostane. Testovací režim může mít vlastní token (test: true, v testovací databázi): pak si test stahuje platby
-// sám ze svého účtu; bez něj je stahuje provoz a testu předá platby s testovacím VS (test-mode.js). Token testu
-// musí být jiný než provozní – zarážka stahování („last“) patří tokenu, se stejným by si provoz a test platby rozebraly.
+// klíč MISTENKA_SECRET_KEY / DATA_DIR/secret.key) a server ho nikdy nevrací. Provoz a testovací režim mají bankovní
+// spojení úplně oddělené: test má vlastní token (test: true, v testovací databázi – provozní ho nedostane) a stahuje
+// platby sám z účtu v testovacím Bankovním spojení. Token testu musí být jiný než provozní – zarážka stahování
+// („last“) patří tokenu, se stejným by si provoz a test platby rozebraly.
 const time = require("./time");
 const emails = require("./emails");
 const { secretBox } = require("./mail-accounts");
@@ -65,9 +65,8 @@ function createFioToken({ db, config, dataDir, env = process.env, test = false, 
   }
 
   // Ověření bez posunu zarážky „last“: pohyby za dnešek (endpoint periods). Fio povoluje 1 dotaz za 30 s na token.
-  // Platby stahuje provoz, takže se účet porovnává s provozním Bankovním spojením. V testovacím režimu (testConfig)
-  // formulář ukazuje testovací nastavení – zpráva pak rozliší, kde účet chybí nebo nesouhlasí.
-  async function verify({ testConfig = null } = {}) {
+  // Účet tokenu se porovná s Bankovním spojením téže databáze (provoz, nebo testovací režim).
+  async function verify() {
     const value = token();
     if (!value) throw new ApiError(400, "fio_token_missing", "Token Fio není nastavený.");
     const day = time.pragueToday();
@@ -81,25 +80,14 @@ function createFioToken({ db, config, dataDir, env = process.env, test = false, 
     if (!response.ok) return { ok: false, message: `Fio token odmítlo (HTTP ${response.status}) – zkontrolujte, že je platný a má oprávnění jen pro čtení.` };
     const info = (await response.json().catch(() => null))?.accountStatement?.info || {};
     const account = info.accountId ? `${info.accountId}/${info.bankId || ""}` : "";
-    return { ok: true, account, ...accountMatch(info, account, testConfig) };
-  }
-  function accountMatch(info, account, testConfig) {
-    if (!account) return { matchesAccount: null, message: "Token funguje." };
-    const same = (payment) => accountCore(info.accountId) === accountCore(payment.accountNumber) && String(info.bankId || "") === String(payment.bankCode);
-    if (same(config.payment)) return { matchesAccount: true, message: `Token funguje – účet ${account}.` };
-    const where = testConfig ? "provozní Bankovní spojení (mimo testovací režim)" : "Bankovní spojení";
-    const prod = accountUnset(config.payment) ? `${where} zatím nemá vyplněný účet` : `${where} má účet ${config.payment.accountNumber}/${config.payment.bankCode}`;
-    if (testConfig && same(testConfig.payment)) {
-      return { matchesAccount: true, warning: true, message: `Token funguje – účet ${account} odpovídá tomuto (testovacímu) nastavení, ale ${prod}. Platby z banky stahuje provoz: po vypnutí testovacího režimu nastavte stejný účet i tam (nebo ho přeneste přes Admin → Import/Export).` };
-    }
-    const here = testConfig ? `tady je ${accountUnset(testConfig.payment) ? "účet nevyplněný" : `${testConfig.payment.accountNumber}/${testConfig.payment.bankCode}`} a ` : "";
-    return { matchesAccount: false, message: `Token funguje, ale patří účtu ${account} – ${here}${prod}.` };
+    if (!account) return { ok: true, account, matchesAccount: null, message: "Token funguje." };
+    const matches = accountCore(info.accountId) === accountCore(config.payment.accountNumber) && String(info.bankId || "") === String(config.payment.bankCode);
+    if (matches) return { ok: true, account, matchesAccount: true, message: `Token funguje – účet ${account}.` };
+    const where = test ? "testovací Bankovní spojení" : "Bankovní spojení";
+    return { ok: true, account, matchesAccount: false, message: `Token funguje, ale patří účtu ${account} – ${accountUnset(config.payment) ? `${where} zatím nemá vyplněný účet` : `v ${test ? "testovacím Bankovním spojení" : "Bankovním spojení"} je ${config.payment.accountNumber}/${config.payment.bankCode}`}.` };
   }
 
   return { token, ownToken, status, set, verify };
 }
 
-// Stejný účet (bez předčíslí a úvodních nul).
-const sameAccount = (a, b) => accountCore(a?.accountNumber) === accountCore(b?.accountNumber) && String(a?.bankCode || "") === String(b?.bankCode || "");
-
-module.exports = { createFioToken, accountUnset, sameAccount };
+module.exports = { createFioToken, accountUnset };

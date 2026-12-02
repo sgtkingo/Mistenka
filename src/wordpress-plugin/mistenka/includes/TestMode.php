@@ -131,8 +131,8 @@ final class TestMode
 
     private static function fioAvailable(): bool
     {
-        // Vlastní token testu stačí také (test pak stahuje sám); ve vývoji zastoupí banku provozu falešná banka (/dev/payments).
-        return FioToken::token() !== '' || FioToken::ownTestToken() !== '' || Env::dev();
+        // Ostré platby v testu stahuje test sám vlastním tokenem (Bankovní spojení v testovacím režimu); ve vývoji falešná banka.
+        return FioToken::ownTestToken() !== '' || Env::dev();
     }
 
     private static function actorName(array $user): string
@@ -154,7 +154,7 @@ final class TestMode
         $enabled = array_key_exists('enabled', $body) ? $body['enabled'] === true : $before['enabled'];
         $payments = array_key_exists('payments', $body) ? Js::str($body['payments']) : $before['payments'];
         if (!in_array($payments, self::PAYMENTS, true)) throw new ApiError(400, 'invalid_payments', 'Platby v testu musí být „fake“ (simulované) nebo „fio“ (ostré).');
-        if ($payments === 'fio' && !self::fioAvailable()) throw new ApiError(400, 'fio_unavailable', 'Ostré platby v testu potřebují token Fio – provozní, nebo vlastní token testovacího režimu (Bankovní spojení).');
+        if ($payments === 'fio' && !self::fioAvailable()) throw new ApiError(400, 'fio_unavailable', 'Ostré platby v testu potřebují token Fio testovacího režimu – zadejte ho v testovacím režimu v Bankovním spojení → Párování s bankou.');
         if ($enabled && self::locked()) throw new ApiError(403, 'test_mode_locked', 'Testovací režim je na tomto webu zakázaný (MISTENKA_TEST_MODE ve wp-config.php).');
         $name = $actor ? self::actorName($actor) : 'administrátor webu';
         $changes = ['enabled' => $enabled, 'payments' => $payments];
@@ -178,17 +178,5 @@ final class TestMode
     private static function notify(?array $actor, string $action, array $detail): void
     {
         self::withMode(false, fn() => App::get()->accounts->notifyTestMode($actor, $action, $detail));
-    }
-
-    // Ostré platby v testu: provoz předá transakci s testovacím VS testovací databázi (null = zpracuje ji provoz).
-    public static function forward(array $tx): ?string
-    {
-        if (Db::isTest()) return null;
-        $s = self::state();
-        if (!$s['enabled'] || $s['payments'] !== 'fio' || !self::isTestVs($tx['variableSymbol'] ?? '')) return null;
-        if (FioToken::ownTestToken() !== '') return null; // test s vlastním tokenem stahuje sám
-        $vs = ltrim(Js::str($tx['variableSymbol']), '0');
-        if (Db::row('SELECT 1 AS x FROM {p}tickets WHERE variable_symbol = ?', $vs)) return null; // starší provozní místenka s VS na 9
-        return self::withMode(true, fn() => App::get()->service->processTransaction($tx));
     }
 }

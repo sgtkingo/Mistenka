@@ -31,7 +31,7 @@ if (ENV_FILE !== "none" && fs.existsSync(ENV_FILE)) {
 const { loadConfig, publicConfig, getRevir } = require("./lib/config");
 const { openDatabase, serviceLaunched, seasonOpen } = require("./lib/db");
 const { createProvider, createFakeProvider, createFioProvider } = require("./lib/payments");
-const { PAYMENTS, VS_RANGES, isTestVs, createTestModeState, seedTestDatabase, syncStaff, createTestFioProvider, testDir } = require("./lib/test-mode");
+const { PAYMENTS, VS_RANGES, createTestModeState, seedTestDatabase, syncStaff, testDir } = require("./lib/test-mode");
 const { createFileMailer } = require("./lib/emails");
 const { createService, ApiError } = require("./lib/service");
 const { createAccounts } = require("./lib/accounts");
@@ -43,7 +43,7 @@ const { createRetention } = require("./lib/retention");
 const { createMailAccounts } = require("./lib/mail-accounts");
 const { createSmtpMailer } = require("./lib/smtp");
 const { createBugs } = require("./lib/bugs");
-const { createFioToken, accountUnset, sameAccount } = require("./lib/fio-token");
+const { createFioToken, accountUnset } = require("./lib/fio-token");
 const { createGithubToken } = require("./lib/github-token");
 const { mailMissing, GROUPS: MAIL_GROUPS } = require("./lib/mail-accounts");
 const time = require("./lib/time");
@@ -64,19 +64,20 @@ function buildContext({ dataDir, test = false, payments = "fake" }) {
   const config = loadConfig();
   if (test) for (const target of [config.source.raw.payment, config.payment]) Object.assign(target, { provider: payments, testMode: true });
   const db = openDatabase(dataDir);
-  // Token Fio: FIO_TOKEN, nebo zadaný v portálu (zašifrovaný v provozní databázi). Test může mít vlastní token
-  // (v testovací databázi, jiný než provozní) – pak stahuje sám, jinak mu provoz předává platby s testovacím VS.
+  // Token Fio: provoz FIO_TOKEN, nebo zadaný v portálu (zašifrovaný v provozní databázi). Testovací režim má bankovní
+  // spojení úplně oddělené: vlastní token (v testovací databázi, jiný než provozní) a vlastní účet; ostré platby
+  // v testu stahuje sám. Ve vývoji s falešnou bankou provozu má i test falešnou banku (bez volání Fio API).
   const fioToken = test
     ? createFioToken({ db, config, dataDir: DATA_DIR, test: true, other: () => prod.fioToken.token() })
     : createFioToken({ db, config, dataDir, other: () => (testCtx ? testCtx.fioToken.token() : "") });
-  const provider = test ? (payments === "fio" ? createTestFioProvider({ getOwnToken: () => fioToken.ownToken(), createFioProvider }) : createFakeProvider())
-    : createProvider(config, { getToken: () => fioToken.token() });
+  const provider = !test ? createProvider(config, { getToken: () => fioToken.token() })
+    : payments === "fio" && !(DEV && prod.provider.name === "fake") ? createFioProvider({ getToken: () => fioToken.ownToken() }) : createFakeProvider();
   const mailer = MAIL_TRANSPORT === "file" ? createFileMailer(path.join(dataDir, "outbox")) : createSmtpMailer();
   const settings = createSettings({ db, config }); // nastavení z portálu (B5) přepíše hodnoty ze souboru
   const operations = createOperations({ db, config, appUrl: APP_URL });
   // SMTP účty (Admin → Emailoví klienti); klíč k heslům je společný – testovací databáze má kopie účtů z provozu.
   const mailAccounts = createMailAccounts({ db, config, dataDir: DATA_DIR, mailer });
-  const service = createService({ db, config, provider, mailer, appUrl: APP_URL, operations, settings, mailAccounts, vsRange: VS_RANGES[test ? "test" : "production"], forwardTransaction: test ? null : forwardToTest });
+  const service = createService({ db, config, provider, mailer, appUrl: APP_URL, operations, settings, mailAccounts, vsRange: VS_RANGES[test ? "test" : "production"] });
   const accounts = createAccounts({ db, config, appUrl: APP_URL });
   const reports = createReports({ db, config, appUrl: APP_URL });
   // Hlášení chyb → GitHub issues: token a repozitář z portálu (zašifrovaně v provozní databázi) nebo z proměnných
@@ -108,15 +109,6 @@ function testContext() {
 }
 const current = () => (testMode.get().enabled ? testContext() : prod);
 
-// Ostré platby v testu: provoz stahuje z Fio i během testu a transakci s testovacím VS předá testovací databázi.
-function forwardToTest(tx) {
-  const state = testMode.get();
-  if (!state.enabled || state.payments !== "fio" || !isTestVs(tx.variableSymbol)) return null;
-  if (testContext().fioToken.ownToken()) return null; // test s vlastním tokenem stahuje sám
-  const vs = String(tx.variableSymbol).replace(/^0+/, "");
-  if (prod.db.prepare("SELECT 1 FROM tickets WHERE variable_symbol = ?").get(vs)) return null; // starší provozní místenka s VS na 9
-  return testContext().service.processTransaction(tx);
-}
 // Plánované úlohy: provoz vždy (platby, rezervace, e-maily), test jen při zapnutém režimu.
 async function runAllJobs(options = {}) {
   const report = await prod.service.runJobs(options);
@@ -125,10 +117,9 @@ async function runAllJobs(options = {}) {
 }
 
 const actorName = (user) => `${user.first_name || ""} ${user.last_name || ""}`.trim() || user.email; // uživatel relace (řádek tabulky users)
-// Ostré platby v testu potřebují Fio v provozu; ve vývoji je zastoupí falešná banka provozu (/dev/payments).
-// Vlastní token testu stačí také (test pak stahuje sám).
-const testOwnToken = () => (testMode.get().enabled ? testContext().fioToken.ownToken() : "");
-const fioAvailable = () => (prod.provider.name === "fio" && Boolean(prod.fioToken.token() || testOwnToken())) || DEV;
+// Ostré platby v testu potřebují Fio a token testovacího režimu (zadává se v testovacím režimu v Bankovním spojení);
+// ve vývoji je zastoupí falešná banka.
+const fioAvailable = () => (prod.provider.name === "fio" && Boolean(testMode.get().enabled && testContext().fioToken.ownToken())) || DEV;
 // Výstrahy v menu portálu (červený vykřičník u sekce + text v sekci): co chybí nebo nefunguje. Admin vidí i sekce Admin.
 function healthView(user) {
   const admin = String(user.roles || "").split(",").includes("admin");
@@ -141,16 +132,13 @@ function healthView(user) {
     const groups = MAIL_GROUPS.filter((g) => missing.includes(g.id)).map((g) => g.label);
     if (groups.length) add("email", `Chybí ověřený odesílatel e-mailů: ${groups.join(", ")} – tyto e-maily se neodešlou.`);
     if (missing.includes("noticeRecipients")) add("email", "Chybí příjemci upozornění správcům.");
-    const state = testMode.get();
-    if (state.enabled && state.payments === "fio") {
-      const own = ctx.fioToken.status();
-      if (own.unreadable) add("bank", "Token Fio testovacího režimu nejde přečíst (změnil se šifrovací klíč serveru) – zadejte ho znovu.");
-      else if (!ctx.fioToken.ownToken() && !sameAccount(ctx.config.payment, prod.config.payment)) add("bank", "Testovací Bankovní spojení má jiný účet než provoz – platby na něj se nestáhnou. Zadejte token Fio pro testovací režim, nebo nastavte stejný účet jako v provozu.");
-    }
-    if (accountUnset(prod.config.payment)) add("bank", testMode.get().enabled ? "Provozní Bankovní spojení nemá vyplněný účet – nastavte ho po vypnutí testovacího režimu (nebo přeneste přes Import/Export)." : "Není vyplněný bankovní účet – rybáři nemají kam platit.");
-    if (prod.provider.name === "fio") {
-      const fio = prod.fioToken.status();
-      if (!fio.configured) add("bank", fio.unreadable ? "Token Fio nejde přečíst (změnil se šifrovací klíč serveru) – zadejte ho znovu." : "Chybí token Fio – platby se nepárují automaticky.");
+    // Bankovní spojení té databáze, která teď běží (provoz, nebo testovací režim – každý má své).
+    const where = ctx.test ? "testovacím režimu" : "";
+    if (accountUnset(ctx.config.payment)) add("bank", ctx.test ? "Testovací Bankovní spojení nemá vyplněný účet – testovací platby nemají kam přijít." : "Není vyplněný bankovní účet – rybáři nemají kam platit.");
+    if (ctx.test ? ctx.payments === "fio" : prod.provider.name === "fio") {
+      const fio = ctx.fioToken.status();
+      if (fio.unreadable) add("bank", `Token Fio${where ? ` v ${where}` : ""} nejde přečíst (změnil se šifrovací klíč serveru) – zadejte ho znovu.`);
+      else if (ctx.test ? !ctx.fioToken.ownToken() : !fio.configured) add("bank", ctx.test ? "Testovací režim nemá token Fio – ostré platby v testu se nestáhnou." : "Chybí token Fio – platby se nepárují automaticky.");
     }
     if (prod.githubToken.status().unreadable) add("bugs", "Token GitHubu nejde přečíst (změnil se šifrovací klíč serveru) – zadejte ho znovu.");
   }
@@ -391,27 +379,13 @@ async function handleApi(req, res, url, ip) {
     if (method === "DELETE" && id) return send(res, 200, { announcements: operations.deleteAnnouncement, seasons: operations.deleteSeason, closures: operations.deleteClosure }[kind](actor, id));
   }
   // Nastavení (B5). Platební údaje jen admin (kontrola v settings.save).
-  // Token Fio (jen admin; vždy provozní databáze, i v testovacím režimu): stav, uložení/smazání s kódem 2FA, ověření.
-  // target: "test" = vlastní token testovacího režimu (jen při zapnutém režimu, v testovací databázi).
+  // Token Fio (jen admin): stav, uložení/smazání s kódem 2FA, ověření. Vždy token té databáze, která běží – v testovacím
+  // režimu token testu (provozní se tam nezobrazuje ani nemění), jinak provozní.
   if (pathname.startsWith("/api/manage/settings/fio-token")) {
-    const fioView = () => {
-      const state = testMode.get();
-      return { ...prod.fioToken.status(), provider: prod.provider.name, test: state.enabled ? { payments: state.payments, ...testContext().fioToken.status(), sameAsProduction: Boolean(testContext().fioToken.token() && !testOwnToken()) } : null };
-    };
-    const targetOf = (body) => {
-      if (body?.target !== "test") return prod.fioToken;
-      if (!testMode.get().enabled) throw new ApiError(409, "test_mode_off", "Token testovacího režimu jde nastavit jen při zapnutém testovacím režimu.");
-      return testContext().fioToken;
-    };
+    const fioView = () => ({ ...c.fioToken.status(), provider: c.test ? (c.payments === "fio" ? prod.provider.name : "fake") : prod.provider.name, test: c.test ? { payments: c.payments, sameAsProduction: Boolean(c.fioToken.token() && !c.fioToken.ownToken()) } : null });
     if (pathname === "/api/manage/settings/fio-token" && method === "GET") { accounts.requireAdmin(ctx); return send(res, 200, fioView()); }
-    if (pathname === "/api/manage/settings/fio-token" && method === "PUT") { const body = await readBody(req); const actor = accounts.confirmOtp(ctx, body.otp); targetOf(body).set(actor, body); return send(res, 200, fioView()); }
-    if (pathname === "/api/manage/settings/fio-token/verify" && method === "POST") {
-      accounts.requireAdmin(ctx);
-      const body = await readBody(req);
-      if (body.target === "test") return send(res, 200, await targetOf(body).verify());
-      // Provozní token v testu bez vlastního tokenu: provoz stahuje i pro test – porovnat i s testovacím účtem.
-      return send(res, 200, await prod.fioToken.verify({ testConfig: testMode.get().enabled && !testOwnToken() ? current().config : null }));
-    }
+    if (pathname === "/api/manage/settings/fio-token" && method === "PUT") { const body = await readBody(req); c.fioToken.set(accounts.confirmOtp(ctx, body.otp), body); return send(res, 200, fioView()); }
+    if (pathname === "/api/manage/settings/fio-token/verify" && method === "POST") { accounts.requireAdmin(ctx); return send(res, 200, await c.fioToken.verify()); }
   }
   // Napojení na GitHub (jen admin; vždy provozní databáze): stav, uložení/smazání s kódem 2FA, ověření.
   if (pathname === "/api/manage/settings/github" && method === "GET") { accounts.requireAdmin(ctx); return send(res, 200, prod.githubToken.status()); }
@@ -535,12 +509,6 @@ async function handleApi(req, res, url, ip) {
   }
   if (pathname === "/api/dev/payments" && method === "POST") {
     const body = await readBody(req);
-    if (c.test && c.payments === "fio") {
-      // Ostré platby v testu: příchozí platbu simuluje falešná banka provozu (jen vývoj) a provoz ji předá testu.
-      if (!DEV || prod.provider.name !== "fake") throw new ApiError(404, "not_found", "Simulace plateb je dostupná jen s falešnou bankou.");
-      const ticket = body.code ? db.prepare("SELECT variable_symbol, amount_due_halere FROM tickets WHERE code = ?").get(String(body.code).toUpperCase()) : null;
-      return send(res, 200, await prod.service.simulatePayment({ variableSymbol: body.variableSymbol || ticket?.variable_symbol, amountHalere: body.amountHalere ?? ticket?.amount_due_halere, currency: body.currency }));
-    }
     return send(res, 200, await service.simulatePayment(body));
   }
   if (pathname === "/api/dev/clock" && method === "POST" && DEV) {

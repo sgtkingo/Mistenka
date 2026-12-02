@@ -60,8 +60,7 @@ function catchOutlier(species, length, weight, weightEstimated, plausibility) {
 }
 
 // vsRange: rozsah variabilních symbolů [od, do) – provoz a testovací režim se nepřekrývají (test-mode.js).
-// forwardTransaction(tx): provoz předá transakci testovací databázi (vrátí výsledek), jinak null.
-function createService({ db, config, provider, mailer, appUrl, operations, settings, mailAccounts, vsRange = [1_000_000_000, 9_000_000_000], forwardTransaction = null }) {
+function createService({ db, config, provider, mailer, appUrl, operations, settings, mailAccounts, vsRange = [1_000_000_000, 9_000_000_000] }) {
   // ---------- pomocné ----------
   function makeCode() {
     for (;;) {
@@ -1006,7 +1005,12 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
       } else {
         const vs = String(tx.variableSymbol || "").replace(/^0+/, "");
         const ticket = vs ? db.prepare("SELECT * FROM tickets WHERE variable_symbol = ?").get(vs) : null;
-        if (!ticket) {
+        if (!ticket && /^\d{10}$/.test(vs) && (Number(vs) < vsRange[0] || Number(vs) >= vsRange[1])) {
+          // VS z rozsahu druhého webu (provoz 1…–8…, testovací režim 9…): provoz a test můžou stahovat stejný účet
+          // každý svým tokenem – cizí platba se zapíše, ale nepatří mezi nespárované.
+          result = "other_environment";
+          note = Number(vs) >= 9_000_000_000 ? "platba testovacího režimu (VS 9…)" : "platba provozu";
+        } else if (!ticket) {
           result = "unmatched";
         } else {
           ticketId = ticket.id;
@@ -1045,7 +1049,7 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
     if (!force && Date.now() - lastSync < provider.minIntervalMs) return { skipped: true, results: [] };
     lastSync = Date.now();
     const transactions = await provider.fetchTransactions();
-    return { skipped: false, results: transactions.map((tx) => { const forwarded = forwardTransaction ? forwardTransaction(tx) : null; return forwarded ? `test:${forwarded}` : processTransaction(tx); }) };
+    return { skipped: false, results: transactions.map((tx) => processTransaction(tx)) };
   }
 
   function expireReservations() {

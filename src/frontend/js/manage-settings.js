@@ -129,7 +129,7 @@
     const ro = view.canEditPayment ? "" : "disabled";
     return `<form class="settings-form" data-scope="payment" novalidate>
       <h3>Podklady pro bankovní převody a QR platby${infoTip("Z těchto údajů se skládá QR platba (SPAYD) a pokyny k platbě v e-mailu; platby se párují podle variabilního symbolu.")}</h3>
-      ${testMode ? '<div class="info-box info-warning"><b>Testovací režim:</b> upravujete údaje v testovací databázi – provozní bankovní spojení se nezmění. Provozní údaje uvidíte po vypnutí testovacího režimu.</div>' : ""}
+      ${testMode ? '<div class="info-box info-warning"><b>Testovací režim – testovací platby.</b> Účet i token Fio tady platí jen pro testovací web; provoz má vlastní bankovní spojení, které se nemění a stahuje platby dál samo. Provozní údaje uvidíte po vypnutí testovacího režimu.</div>' : ""}
       <div class="info-box">${view.canEditPayment ? "Změnu účtu dostanou e-mailem všichni admini. Nové objednávky se budou platit na nový účet, rozpracované zůstávají na původním." : "Platební údaje smí měnit jen admin."}</div>
       <div class="form-two-col">${field("pAccount", "Číslo účtu (s předčíslím: 19-123456789)", p.accountNumber, ro)}${field("pBank", "Kód banky", p.bankCode, `${ro} maxlength="4"`)}</div>
       <p class="field-help">IBAN: <b>${esc(view.payment.iban)}</b> · ${paymentSource()}</p>
@@ -166,81 +166,59 @@
     input.addEventListener("input", update);
     update();
   }
-  // Token Fio API (jen admin). Server token nikdy nevrací – jen zda je nastaven. V testovacím režimu dvě karty:
-  // vlastní token testu (test pak stahuje platby sám ze svého účtu) a provozní token.
+  // Token Fio API (jen admin). Server token nikdy nevrací – jen zda je nastaven. Vždy token té databáze, která běží:
+  // v testovacím režimu token testu (provoz má vlastní, tady se nezobrazuje ani nemění).
   async function loadFio() {
     const box = qs("#fioPanel");
     if (!box) return;
     try {
       const s = await api("/manage/settings/fio-token");
       window.MistenkaHealth?.refresh(); // po uložení / smazání tokenu se panel načítá znovu
-      box.innerHTML = `${s.test ? testFioCard(s) : ""}${prodFioCard(s)}`;
-      bindFioCard(box, "test");
-      bindFioCard(box, "prod");
+      const test = s.test;
+      const editable = s.source !== "env";
+      const [badge, tone] = test?.sameAsProduction ? ["stejný jako provozní – nepoužívá se", "bad"]
+        : s.source === "env" ? ["v konfiguraci serveru", "ok"] : s.configured ? ["nastaven", "ok"] : s.unreadable ? ["nejde přečíst", "bad"] : ["nenastaven", "warn"];
+      const meta = s.source === "env" ? "Token je v konfiguraci serveru (MISTENKA_FIO_TOKEN ve wp-config.php, u Node FIO_TOKEN) – v portálu ho nejde změnit."
+        : s.configured ? `Uložen ${esc(czDateTime(s.updatedAt))}${s.updatedBy ? ` · ${esc(s.updatedBy)}` : ""}`
+          : s.unreadable ? "Změnil se šifrovací klíč serveru – zadejte token znovu."
+            : test ? "Bez tokenu se ostré platby v testu nestáhnou." : "Bez tokenu se platby párují ručně v sekci Platby.";
+      const note = test
+        ? (test.payments === "fio" ? "" : '<br><b>Platby v testu jsou teď simulované</b> – token se uplatní, až je v <a class="text-link" href="#testing" onclick="document.querySelector(\'[data-section=testing]\').click();return false">Admin → Testování</a> přepnete na ostré.')
+        : s.provider !== "fio" ? "<br>Server teď platby z Fio nestahuje (v konfiguraci serveru je falešná banka pro vývoj) – token se uplatní až s platbami přes Fio." : "";
+      box.innerHTML = `<div class="fio-card${test ? " fio-card-test" : ""}">
+          <div class="fio-head"><b>Fio banka</b>${test ? '<span class="badge badge-warn">testovací režim</span>' : ""}<span class="badge badge-${tone}">Token API: ${badge}</span></div>
+          <p class="fio-meta">${meta}${note}</p>
+          ${editable ? `<div class="fio-row"><input id="fioToken" type="password" autocomplete="off" spellcheck="false" placeholder="${s.configured ? "Nový token (nahradí uložený)" : "Vložte token API z Fio"}" aria-label="Token API Fio" onkeydown="if(event.key==='Enter')event.preventDefault()"><button class="primary-button" type="button" id="fioSave">Uložit token</button></div>` : ""}
+          ${s.configured || s.source === "portal" ? `<div class="fio-links">${s.configured ? '<button class="text-button" type="button" id="fioVerify">Ověřit token</button>' : ""}${s.source === "portal" ? '<button class="text-button danger-text" type="button" id="fioRemove">Smazat token</button>' : ""}<span id="fioResult"></span></div>` : ""}
+          <p class="fio-help">Token vygenerujte v internetovém bankovnictví Fio (Nastavení → API) <b>jen pro čtení</b>. Uloží se zašifrovaný a už se nezobrazí; uložení i smazání potvrdíte kódem 2FA a admini dostanou e-mail.${test ? " Token testu musí být <b>jiný než provozní</b> (ke stejnému nebo jinému účtu) – zarážka stahování patří tokenu, se stejným by si provoz a test platby rozebraly. Nové založení testovací databáze ho smaže." : ""}</p>
+        </div>`;
+      const withOtp = async (button, token, message) => {
+        const otp = window.prompt("Kód z ověřovací aplikace (2FA):");
+        if (otp === null) return;
+        button.disabled = true;
+        try { await api("/manage/settings/fio-token", { method: "PUT", body: { token, otp: otp.trim() } }); showToast(message, "success"); loadFio(); }
+        catch (error) { showToast(error.message, "error"); button.disabled = false; }
+      };
+      qs("#fioSave", box)?.addEventListener("click", (event) => {
+        const token = val("fioToken");
+        if (!token) { showToast("Vložte token z internetového bankovnictví Fio.", "error"); return; }
+        withOtp(event.currentTarget, token, "Token Fio uložen.");
+      });
+      qs("#fioRemove", box)?.addEventListener("click", (event) => {
+        if (!window.confirm(test ? "Smazat token testovacího režimu? Ostré platby v testu se pak nestáhnou." : "Smazat token Fio? Platby se pak nebudou párovat automaticky.")) return;
+        withOtp(event.currentTarget, "", "Token Fio smazán.");
+      });
+      qs("#fioVerify", box)?.addEventListener("click", async (event) => {
+        const button = event.currentTarget;
+        const result = qs("#fioResult", box);
+        button.disabled = true;
+        result.textContent = "Ověřuji u Fio…";
+        try {
+          const r = await api("/manage/settings/fio-token/verify", { method: "POST" });
+          result.innerHTML = `<b class="${!r.ok || r.matchesAccount === false ? "fio-bad" : r.warning ? "fio-warn" : "fio-ok"}">${esc(r.message)}</b>`;
+        } catch (error) { result.innerHTML = `<b class="fio-bad">${esc(error.message)}</b>`; } finally { button.disabled = false; }
+      });
     } catch (error) { box.innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }
-  }
-  const fioSaved = (st) => `Uložen ${esc(czDateTime(st.updatedAt))}${st.updatedBy ? ` · ${esc(st.updatedBy)}` : ""}`;
-  function fioControls(target, st, { editable = true, placeholder }) {
-    return `${editable ? `<div class="fio-row"><input data-fio-input type="password" autocomplete="off" spellcheck="false" placeholder="${esc(placeholder)}" aria-label="Token API Fio" onkeydown="if(event.key==='Enter')event.preventDefault()"><button class="primary-button" type="button" data-fio-save>Uložit token</button></div>` : ""}
-      ${st.configured || st.source === "portal" ? `<div class="fio-links">${st.configured ? '<button class="text-button" type="button" data-fio-verify>Ověřit token</button>' : ""}${st.source === "portal" ? '<button class="text-button danger-text" type="button" data-fio-remove>Smazat token</button>' : ""}<span data-fio-result></span></div>` : ""}`;
-  }
-  function testFioCard(s) {
-    const t = s.test;
-    const [badge, tone] = t.sameAsProduction ? ["stejný jako provozní – nepoužívá se", "bad"] : t.configured ? ["vlastní token", "ok"] : t.unreadable ? ["nejde přečíst", "bad"] : ["bez vlastního tokenu", "off"];
-    const how = t.configured && !t.sameAsProduction
-      ? `${fioSaved(t)} · Test si stahuje platby sám z účtu nastaveného výše; provoz mu nic nepředává.`
-      : t.unreadable ? "Změnil se šifrovací klíč serveru – zadejte token znovu."
-        : "Platby teď stahuje provoz (provozním tokenem z provozního účtu) a testu předá jen platby s testovacím variabilním symbolem – účet výše proto musí být stejný jako v provozu. S vlastním tokenem může mít test i jiný účet.";
-    return `<div class="fio-card fio-card-test" data-fio="test">
-        <div class="fio-head"><b>Token pro testovací režim</b><span class="badge badge-${tone}">${esc(badge)}</span></div>
-        <p class="fio-meta">${how}${t.payments !== "fio" ? '<br><b>Platby v testu jsou teď simulované</b> – token se uplatní, až je v <a class="text-link" href="#testing" onclick="document.querySelector(\'[data-section=testing]\').click();return false">Admin → Testování</a> přepnete na ostré.' : ""}</p>
-        ${fioControls("test", t, { placeholder: t.configured ? "Nový token testu (nahradí uložený)" : "Token API z Fio pro testovací režim" })}
-        <p class="fio-help">Token musí být <b>jiný než provozní</b>: ve Fio vygenerujte nový token jen pro čtení (ke stejnému nebo jinému účtu) – zarážka stahování patří tokenu, se stejným by si provoz a test platby rozebraly. Uloží se zašifrovaný v testovací databázi (nové založení testovací databáze ho smaže); uložení i smazání potvrdíte kódem 2FA.</p>
-      </div>`;
-  }
-  function prodFioCard(s) {
-    const editable = s.source !== "env";
-    const [badge, tone] = s.source === "env" ? ["v konfiguraci serveru", "ok"] : s.configured ? ["nastaven", "ok"] : s.unreadable ? ["nejde přečíst", "bad"] : ["nenastaven", "warn"];
-    const meta = s.source === "env" ? "Token je v konfiguraci serveru (MISTENKA_FIO_TOKEN ve wp-config.php, u Node FIO_TOKEN) – v portálu ho nejde změnit."
-      : s.configured ? fioSaved(s)
-        : s.unreadable ? "Změnil se šifrovací klíč serveru – zadejte token znovu." : "Bez tokenu se platby párují ručně v sekci Platby.";
-    return `<div class="fio-card" data-fio="prod">
-        <div class="fio-head"><b>${s.test ? "Provozní token" : "Fio banka"}</b><span class="badge badge-${tone}">Token API: ${badge}</span></div>
-        <p class="fio-meta">${meta}${s.test ? "<br>Stahuje platby z účtu v provozním Bankovním spojení (mimo testovací režim)." : ""}${s.provider !== "fio" ? `<br>Server teď platby z Fio nestahuje (v konfiguraci serveru je falešná banka pro vývoj) – token se uplatní až s platbami přes Fio.` : ""}</p>
-        ${fioControls("prod", s, { editable, placeholder: s.configured ? "Nový token (nahradí uložený)" : "Vložte token API z Fio" })}
-        ${s.test ? "" : '<p class="fio-help">Token vygenerujte v internetovém bankovnictví Fio (Nastavení → API) <b>jen pro čtení</b>. Uloží se zašifrovaný a už se nezobrazí; uložení i smazání potvrdíte kódem 2FA a admini dostanou e-mail.</p>'}
-      </div>`;
-  }
-  function bindFioCard(root, target) {
-    const card = qs(`[data-fio="${target}"]`, root);
-    if (!card) return;
-    const extra = target === "test" ? { target: "test" } : {};
-    const withOtp = async (button, token, message) => {
-      const otp = window.prompt("Kód z ověřovací aplikace (2FA):");
-      if (otp === null) return;
-      button.disabled = true;
-      try { await api("/manage/settings/fio-token", { method: "PUT", body: { token, otp: otp.trim(), ...extra } }); showToast(message, "success"); loadFio(); }
-      catch (error) { showToast(error.message, "error"); button.disabled = false; }
-    };
-    qs("[data-fio-save]", card)?.addEventListener("click", (event) => {
-      const token = qs("[data-fio-input]", card).value.trim();
-      if (!token) { showToast("Vložte token z internetového bankovnictví Fio.", "error"); return; }
-      withOtp(event.currentTarget, token, target === "test" ? "Token testovacího režimu uložen." : "Token Fio uložen.");
-    });
-    qs("[data-fio-remove]", card)?.addEventListener("click", (event) => {
-      if (!window.confirm(target === "test" ? "Smazat token testovacího režimu? Platby pak bude stahovat provoz." : "Smazat token Fio? Platby se pak nebudou párovat automaticky.")) return;
-      withOtp(event.currentTarget, "", target === "test" ? "Token testovacího režimu smazán." : "Token Fio smazán.");
-    });
-    qs("[data-fio-verify]", card)?.addEventListener("click", async (event) => {
-      const button = event.currentTarget;
-      const result = qs("[data-fio-result]", card);
-      button.disabled = true;
-      result.textContent = "Ověřuji u Fio…";
-      try {
-        const r = await api("/manage/settings/fio-token/verify", { method: "POST", body: extra });
-        result.innerHTML = `<b class="${!r.ok || r.matchesAccount === false ? "fio-bad" : r.warning ? "fio-warn" : "fio-ok"}">${esc(r.message)}</b>`;
-      } catch (error) { result.innerHTML = `<b class="fio-bad">${esc(error.message)}</b>`; } finally { button.disabled = false; }
-    });
   }
   // Platební brána (karty, Apple/Google Pay) – připraveno pro budoucí rozšíření.
   function gatewayForm() {

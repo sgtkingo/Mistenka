@@ -1253,7 +1253,13 @@ final class Service
             } else {
                 $vs = ltrim(Js::s($tx['variableSymbol'] ?? null), '0');
                 $ticket = $vs !== '' ? Db::row('SELECT * FROM {p}tickets WHERE variable_symbol = ?', $vs) : null;
-                if (!$ticket) {
+                [$min, $max] = TestMode::VS_RANGES[Db::isTest() ? 'test' : 'production'];
+                if (!$ticket && preg_match('/^\d{10}$/', $vs) && ((int) $vs < $min || (int) $vs > $max)) {
+                    // VS z rozsahu druhého webu (provoz 1…–8…, testovací režim 9…): provoz a test můžou stahovat stejný účet
+                    // každý svým tokenem – cizí platba se zapíše, ale nepatří mezi nespárované.
+                    $result = 'other_environment';
+                    $note = (int) $vs >= 9000000000 ? 'platba testovacího režimu (VS 9…)' : 'platba provozu';
+                } elseif (!$ticket) {
                     $result = 'unmatched';
                 } else {
                     $ticketId = $ticket['id'];
@@ -1298,10 +1304,7 @@ final class Service
         if (!$force && $nowMs - $last < $provider->minIntervalMs()) return ['skipped' => true, 'results' => []];
         update_option($option, $nowMs, false);
         $results = [];
-        foreach ($provider->fetchTransactions() as $tx) {
-            $forwarded = TestMode::forward($tx); // ostré platby v testu: transakci s testovacím VS zpracuje testovací databáze
-            $results[] = $forwarded !== null ? 'test:' . $forwarded : $this->processTransaction($tx);
-        }
+        foreach ($provider->fetchTransactions() as $tx) $results[] = $this->processTransaction($tx);
         return ['skipped' => false, 'results' => $results];
     }
 

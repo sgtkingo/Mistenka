@@ -1996,7 +1996,7 @@ test("pozvání správce: admin pozve správce, účet jen pro správu, heslo z 
   assert.equal((await call("PATCH", "/me", { body: { memberId: "" }, session: member.session })).data.code, "invalid_member_id");
 });
 
-test("testovací režim: oddělená databáze (provozní místenky v testu nejsou a naopak), VS na 9, ostré platby přes provoz, jen admin s 2FA", async () => {
+test("testovací režim: oddělená databáze (provozní místenky v testu nejsou a naopak), VS na 9, oddělené platby (cizí VS nejsou nespárované), jen admin s 2FA", async () => {
   const t0 = Date.parse("2026-06-10T10:00:00Z");
   await setClock(new Date(t0).toISOString());
   const admin = await verifiedAccount();
@@ -2028,14 +2028,17 @@ test("testovací režim: oddělená databáze (provozní místenky v testu nejso
   assert.equal((await pay({ code: testOrder.ticket.code })).data.result, "matched", "simulovaná platba v testu");
   assert.notEqual((await call("GET", `/tickets/${testOrder.ticket.code}`)).data.state, "pending_payment", "místenka v testu vystavena");
 
-  // Ostré platby v testu: transakci stáhne provoz a podle VS ji předá testovací databázi.
+  // Ostré platby v testu: test stahuje sám (vlastní token a účet; ve vývoji vlastní falešná banka), provoz nic nepředává.
   const fio = await mode({ payments: "fio", otp: await otp() });
   assert.equal(fio.status, 200, JSON.stringify(fio.data));
   assert.equal(fio.data.payments, "fio");
   const fioOrder = await order({ date: "2026-06-12" });
   assert.match(fioOrder.ticket.payment.variableSymbol, /^9\d{9}$/);
-  assert.equal((await pay({ code: fioOrder.ticket.code })).data.result, "test:matched", "platbu zpracoval provoz a předal testu");
+  assert.equal((await pay({ code: fioOrder.ticket.code })).data.result, "matched", "platbu zpracoval test sám");
   assert.notEqual((await call("GET", `/tickets/${fioOrder.ticket.code}`)).data.state, "pending_payment", "místenka v testu vystavena");
+  // Stejný účet, dva tokeny: provozní platba (VS 1…–8…) v testu není nespárovaná.
+  assert.equal((await pay({ variableSymbol: "1234567890", amountHalere: 10000 })).data.result, "other_environment");
+  assert.ok(!(await call("GET", "/manage/payments", { session })).data.payments.some((p) => p.variableSymbol === "1234567890"), "cizí platba není mezi nespárovanými");
 
   const off = await mode({ enabled: false, otp: await otp() });
   assert.equal(off.data.enabled, false);
@@ -2044,6 +2047,10 @@ test("testovací režim: oddělená databáze (provozní místenky v testu nejso
   assert.equal((await call("GET", `/tickets/${testOrder.ticket.code}`)).status, 404, "testovací místenka v provozu není");
   const prodOrder = await order({ date: "2026-06-12" });
   assert.doesNotMatch(prodOrder.ticket.payment.variableSymbol, /^9/, "provozní VS nezačíná 9");
+  assert.equal((await pay({ variableSymbol: "9123456789", amountHalere: 10000 })).data.result, "other_environment", "testovací platba v provozu není nespárovaná");
+  assert.ok(!(await call("GET", "/manage/payments", { session })).data.payments.some((p) => p.variableSymbol === "9123456789"));
+  assert.equal((await pay({ variableSymbol: "7777", amountHalere: 10000 })).data.result, "unmatched", "jiný VS zůstává k ručnímu vyřízení");
+  assert.ok((await call("GET", "/manage/payments", { session })).data.payments.some((p) => p.variableSymbol === "7777"), "nespárovaná platba v seznamu je");
   assert.ok((await call("GET", "/manage/audit?action=test_mode_enabled", { session })).data.events.length >= 1, "audit zapnutí");
   const notice = await lastEmail(admin.email, "test_mode_changed");
   assert.ok(notice && /testovací režim/i.test(notice.subject), "e-mail adminům");
@@ -2091,28 +2098,22 @@ test("token Fio v portálu: jen admin s 2FA, server ho nevrací, audit a e-mail 
   // V testovacím režimu: token je nastavení instalace (provoz), testovací databáze ho nemá.
   assert.equal((await call("PUT", "/manage/test-mode", { body: { enabled: true, payments: "fake", otp: await otp() }, session })).status, 200);
   const inTest = (await call("GET", "/manage/settings/fio-token", { session })).data;
-  assert.equal(inTest.configured, true);
-  assert.deepEqual([inTest.test?.payments, inTest.test?.configured], ["fake", false], "token testu zatím není");
-  // Vlastní token testovacího režimu: jiný než provozní, provozní zůstává.
+  assert.deepEqual([inTest.configured, inTest.test?.payments], [false, "fake"], "v testu se ukazuje token testu (zatím není), ne provozní");
+  // Bankovní spojení testu je oddělené: v testovacím režimu se ukazuje a mění jen token testu (jiný než provozní).
   const TEST_TOKEN = "Fio0Token0Pro0Test0" + "y".repeat(24);
-  assert.equal((await put({ token: TOKEN, target: "test", otp: await otp() })).data.code, "fio_token_same", "stejný token jako provoz se odmítne");
-  const ownSaved = await put({ token: TEST_TOKEN, target: "test", otp: await otp() });
+  assert.equal((await put({ token: TOKEN, otp: await otp() })).data.code, "fio_token_same", "stejný token jako provoz se odmítne");
+  const ownSaved = await put({ token: TEST_TOKEN, otp: await otp() });
   assert.equal(ownSaved.status, 200, JSON.stringify(ownSaved.data));
-  assert.deepEqual([ownSaved.data.configured, ownSaved.data.test.configured, ownSaved.data.test.sameAsProduction], [true, true, false]);
+  assert.deepEqual([ownSaved.data.configured, ownSaved.data.test.sameAsProduction], [true, false]);
   assert.ok(!JSON.stringify(ownSaved.data).includes(TEST_TOKEN), "token testu se nevrací");
-  // Ostré platby v testu: jiný účet bez vlastního tokenu = výstraha, s vlastním tokenem v pořádku.
+  const noToken = async () => (await call("GET", "/manage/health", { session })).data.issues.some((i) => i.section === "bank" && /Testovací režim nemá token Fio/.test(i.message));
   assert.equal((await call("PUT", "/manage/test-mode", { body: { payments: "fio", otp: await otp() }, session })).status, 200);
-  const testPayment = (await call("GET", "/manage/settings", { session })).data.payment.data;
-  assert.equal((await call("PUT", "/manage/settings/payment", { body: { data: { ...testPayment, accountNumber: "2903657395" } }, session })).status, 200);
-  const bankIssue = async () => (await call("GET", "/manage/health", { session })).data.issues.some((i) => i.section === "bank" && /jiný účet než provoz/.test(i.message));
-  assert.equal(await bankIssue(), false, "s vlastním tokenem si test stahuje sám");
-  assert.equal((await put({ token: "", target: "test", otp: await otp() })).data.test.configured, false);
-  assert.equal(await bankIssue(), true, "bez vlastního tokenu a s jiným účtem se platby nestáhnou");
-  await call("POST", "/manage/settings/reset", { body: { scope: "payment" }, session });
-  assert.equal(await bankIssue(), false, "stejný účet jako provoz");
+  assert.equal(await noToken(), false, "ostré platby v testu s vlastním tokenem");
+  assert.equal((await put({ token: "", otp: await otp() })).data.configured, false);
+  assert.equal(await noToken(), true, "bez tokenu testu se ostré platby nestáhnou");
   assert.equal((await call("PUT", "/manage/test-mode", { body: { enabled: false, payments: "fake", otp: await otp() }, session })).data.enabled, false);
-  assert.equal((await call("GET", "/manage/settings/fio-token", { session })).data.test, null);
-  assert.equal((await put({ token: TEST_TOKEN, target: "test", otp: await otp() })).data.code, "test_mode_off");
+  const backInProd = (await call("GET", "/manage/settings/fio-token", { session })).data;
+  assert.deepEqual([backInProd.configured, backInProd.test], [true, null], "provozní token se testem nezměnil");
 
   const removed = await put({ token: "", otp: await otp() });
   assert.equal(removed.data.configured, false);

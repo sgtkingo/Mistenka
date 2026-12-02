@@ -4,9 +4,9 @@
 // Zdroj tokenu: konstanta MISTENKA_FIO_TOKEN ve wp-config.php (má přednost, v portálu ji nejde změnit), jinak token
 // zadaný adminem v portálu (Bankovní spojení → Párování s bankou). Ten je v provozní databázi jen zašifrovaný
 // (meta fio_token, klíč MISTENKA_SECRET_KEY / secret.key v datové složce) a server ho nikdy nevrací. Testovací
-// databáze provozní token nedostane. Testovací režim může mít vlastní token ($test = true, v testovací databázi):
-// pak si test stahuje platby sám ze svého účtu; bez něj je stahuje provoz a testu předá platby s testovacím VS
-// (TestMode::forward). Token testu musí být jiný než provozní – zarážka stahování („last“) patří tokenu.
+// databáze provozní token nedostane. Provoz a testovací režim mají bankovní spojení úplně oddělené: test má vlastní
+// token ($test = true, v testovací databázi) a stahuje platby sám z účtu v testovacím Bankovním spojení. Token testu
+// musí být jiný než provozní – zarážka stahování („last“) patří tokenu, se stejným by si provoz a test platby rozebraly.
 namespace Mistenka;
 
 defined('ABSPATH') || exit;
@@ -78,20 +78,14 @@ final class FioToken
         return ltrim((string) array_slice(explode('-', (string) $number), -1)[0], '0');
     }
 
-    public static function sameAccount(array $a, array $b): bool
-    {
-        return self::core($a['accountNumber'] ?? '') === self::core($b['accountNumber'] ?? '') && (string) ($a['bankCode'] ?? '') === (string) ($b['bankCode'] ?? '');
-    }
-
     public static function accountUnset(array $payment): bool
     {
         return self::core($payment['accountNumber'] ?? '') === '' || preg_match('/^0*$/', (string) ($payment['bankCode'] ?? ''));
     }
 
     // Ověření bez posunu zarážky „last“: pohyby za dnešek (endpoint periods). Fio povoluje 1 dotaz za 30 s na token.
-    // Platby stahuje provoz, takže se účet porovnává s provozním Bankovním spojením ($config). V testovacím režimu
-    // ($testConfig) formulář ukazuje testovací nastavení – zpráva pak rozliší, kde účet chybí nebo nesouhlasí.
-    public static function verify(array $config, ?array $testConfig = null, bool $test = false): array
+    // Účet tokenu se porovná s Bankovním spojením téže databáze ($config – provoz, nebo testovací režim).
+    public static function verify(array $config, bool $test = false): array
     {
         $token = self::token($test);
         if ($token === '') throw new ApiError(400, 'fio_token_missing', 'Token Fio není nastavený.');
@@ -104,14 +98,10 @@ final class FioToken
         $info = json_decode(wp_remote_retrieve_body($response), true)['accountStatement']['info'] ?? [];
         $account = !empty($info['accountId']) ? $info['accountId'] . '/' . ($info['bankId'] ?? '') : '';
         if ($account === '') return ['ok' => true, 'account' => '', 'matchesAccount' => null, 'message' => 'Token funguje.'];
-        $same = fn(array $payment) => self::core($info['accountId']) === self::core($payment['accountNumber'] ?? '') && (string) ($info['bankId'] ?? '') === (string) ($payment['bankCode'] ?? '');
-        if ($same($config['payment'])) return ['ok' => true, 'account' => $account, 'matchesAccount' => true, 'message' => "Token funguje – účet {$account}."];
-        $where = $testConfig ? 'provozní Bankovní spojení (mimo testovací režim)' : 'Bankovní spojení';
-        $prod = self::accountUnset($config['payment']) ? "{$where} zatím nemá vyplněný účet" : "{$where} má účet {$config['payment']['accountNumber']}/{$config['payment']['bankCode']}";
-        if ($testConfig && $same($testConfig['payment'])) {
-            return ['ok' => true, 'account' => $account, 'matchesAccount' => true, 'warning' => true, 'message' => "Token funguje – účet {$account} odpovídá tomuto (testovacímu) nastavení, ale {$prod}. Platby z banky stahuje provoz: po vypnutí testovacího režimu nastavte stejný účet i tam (nebo ho přeneste přes Admin → Import/Export)."];
-        }
-        $here = $testConfig ? 'tady je ' . (self::accountUnset($testConfig['payment']) ? 'účet nevyplněný' : "{$testConfig['payment']['accountNumber']}/{$testConfig['payment']['bankCode']}") . ' a ' : '';
-        return ['ok' => true, 'account' => $account, 'matchesAccount' => false, 'message' => "Token funguje, ale patří účtu {$account} – {$here}{$prod}."];
+        $matches = self::core($info['accountId']) === self::core($config['payment']['accountNumber'] ?? '') && (string) ($info['bankId'] ?? '') === (string) ($config['payment']['bankCode'] ?? '');
+        if ($matches) return ['ok' => true, 'account' => $account, 'matchesAccount' => true, 'message' => "Token funguje – účet {$account}."];
+        $where = $test ? 'testovací Bankovní spojení' : 'Bankovní spojení';
+        $detail = self::accountUnset($config['payment']) ? "{$where} zatím nemá vyplněný účet" : 'v ' . ($test ? 'testovacím Bankovním spojení' : 'Bankovním spojení') . " je {$config['payment']['accountNumber']}/{$config['payment']['bankCode']}";
+        return ['ok' => true, 'account' => $account, 'matchesAccount' => false, 'message' => "Token funguje, ale patří účtu {$account} – {$detail}."];
     }
 }

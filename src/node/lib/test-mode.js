@@ -94,21 +94,4 @@ function syncStaff(prodDb, testDb) {
 }
 
 // Platby v testu přes Fio: test sám banku nestahuje, transakce mu předává provoz (viz výše).
-function createForwardedProvider() {
-  return { name: "fio", minIntervalMs: 0, forwarded: true, async fetchTransactions() { return []; } };
-}
-// Ostré platby v testu: s vlastním tokenem testu (getOwnToken) stahuje test sám ze svého účtu, jinak čeká na
-// transakce předané provozem. Rozhoduje se při každém stažení, takže uložení / smazání tokenu platí hned.
-function createTestFioProvider({ getOwnToken, createFioProvider }) {
-  const own = createFioProvider({ getToken: getOwnToken });
-  const forwarded = createForwardedProvider();
-  const active = () => (getOwnToken() ? own : forwarded);
-  return {
-    name: "fio",
-    get minIntervalMs() { return active().minIntervalMs; },
-    get forwarded() { return active() === forwarded; },
-    fetchTransactions: () => active().fetchTransactions()
-  };
-}
-
-module.exports = { PAYMENTS, VS_RANGES, isTestVs, createTestModeState, seedTestDatabase, syncStaff, createForwardedProvider, createTestFioProvider, testDir, testDbFile };
+module.exports = { PAYMENTS, VS_RANGES, isTestVs, createTestModeState, seedTestDatabase, syncStaff, testDir, testDbFile };

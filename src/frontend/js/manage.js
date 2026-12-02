@@ -380,7 +380,7 @@ function initManualTicket() {
 }
 qs("#moreTickets").addEventListener("click", () => loadTickets(true));
 
-const RESULT_LABELS = { matched: "spárováno", amount_mismatch: "jiná částka", duplicate_payment: "duplicitní platba", late: "po vypršení / zrušená", unmatched: "nespárováno", ignored: "odchozí" };
+const RESULT_LABELS = { matched: "spárováno", amount_mismatch: "jiná částka", duplicate_payment: "duplicitní platba", late: "po vypršení / zrušená", unmatched: "nespárováno", ignored: "odchozí", other_environment: "platba druhého webu (provoz / test)" };
 const RESOLUTION_LABELS = { assigned: "přiřazeno k místence", refunded: "vráceno", ignored: "bez akce" };
 // Lístek pro rybáře bez e-mailu: kód, revír, den a QR. Hned po vystavení vede QR na místenku v telefonu
 // (odkaz s přístupovým tokenem – PDF, odevzdání bez dalších údajů), později na odevzdání (kód + číslo legitimace).
@@ -1027,7 +1027,7 @@ async function loadTesting() {
       <fieldset class="test-settings"${dis}>
         <h2 class="test-heading">Platby v testu</h2>
         <label class="test-choice"><input type="radio" name="testPayments" value="fake"${s.payments === "fake" ? " checked" : ""}> <span><b>Simulované</b> – na stránce platby je tlačítko „Simulovat platbu“, nikdo nic neplatí.</span></label>
-        <label class="test-choice${s.fioAvailable ? "" : " unavailable"}"><input type="radio" name="testPayments" value="fio"${s.payments === "fio" ? " checked" : ""}${s.fioAvailable ? "" : " disabled"}> <span><b>Ostré přes Fio</b> – skutečný převod s testovacím variabilním symbolem (začíná 9). Bez vlastního tokenu testu stahuje banku provoz a testovací platby předá testu (účet musí být stejný jako v provozu); s vlastním tokenem testu (Bankovní spojení → Párování s bankou) si test stahuje platby sám, i z jiného účtu.${s.fioAvailable ? "" : " <em>Vyžaduje Fio banku a token API – provozní, nebo vlastní token testu (Bankovní spojení → Párování s bankou).</em>"}</span></label>
+        <label class="test-choice${s.fioAvailable ? "" : " unavailable"}"><input type="radio" name="testPayments" value="fio"${s.payments === "fio" ? " checked" : ""}${s.fioAvailable ? "" : " disabled"}> <span><b>Ostré přes Fio</b> – skutečný převod s testovacím variabilním symbolem (začíná 9) na účet z testovacího Bankovního spojení; test si platby stahuje sám vlastním tokenem Fio. Provoz má bankovní spojení vlastní a běží dál.${s.fioAvailable ? "" : " <em>Vyžaduje token Fio testovacího režimu – zadejte ho v Bankovní spojení → Párování s bankou (v testovacím režimu).</em>"}</span></label>
         <h2 class="test-heading">Testovací databáze</h2>
         <p class="field-help">${s.seededAt ? `Založena ${esc(czDateTime(s.seededAt))} kopií provozu. Při dalším zapnutí se použije znovu (s dosavadními testovacími daty).` : "Zatím není – vznikne kopií provozu při prvním zapnutí."}</p>
         ${s.seededAt ? '<button class="secondary-button" type="button" id="testReset">Založit znovu z provozu</button>' : ""}

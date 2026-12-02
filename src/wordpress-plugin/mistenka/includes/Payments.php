@@ -94,23 +94,17 @@ final class FioProvider implements PaymentProvider
     }
 }
 
-// Ostré platby v testovacím režimu: test banku sám nestahuje, transakce mu předává provoz (TestMode::forward).
-final class ForwardedProvider implements PaymentProvider
-{
-    public function name(): string { return 'fio'; }
-    public function minIntervalMs(): int { return 0; }
-    public function fetchTransactions(): array { return []; }
-}
 
 final class Payments
 {
     public static function provider(array $config): PaymentProvider
     {
         $name = $config['payment']['provider'];
-        // Ostré platby v testu: s vlastním tokenem testu stahuje test sám ze svého účtu, jinak čeká na transakce předané provozem.
+        // Ostré platby v testu: test stahuje sám vlastním tokenem z účtu v testovacím Bankovním spojení (bez tokenu nic).
+        // Ve vývoji s falešnou bankou provozu má i test falešnou banku (bez volání Fio API).
         if ($name === 'fio' && !empty($config['payment']['testMode'])) {
-            $own = FioToken::ownTestToken();
-            return $own !== '' ? new FioProvider($own) : new ForwardedProvider();
+            if (Env::dev() && TestMode::withMode(false, fn() => App::get()->config['payment']['provider']) === 'fake') return new FakeProvider();
+            return new FioProvider(FioToken::ownTestToken());
         }
         if ($name === 'fio') return new FioProvider(FioToken::token());
         if ($name === 'fake') return new FakeProvider();
