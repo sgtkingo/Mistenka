@@ -107,7 +107,11 @@ final class Payments
     public static function provider(array $config): PaymentProvider
     {
         $name = $config['payment']['provider'];
-        if ($name === 'fio' && !empty($config['payment']['testMode'])) return new ForwardedProvider();
+        // Ostré platby v testu: s vlastním tokenem testu stahuje test sám ze svého účtu, jinak čeká na transakce předané provozem.
+        if ($name === 'fio' && !empty($config['payment']['testMode'])) {
+            $own = FioToken::ownTestToken();
+            return $own !== '' ? new FioProvider($own) : new ForwardedProvider();
+        }
         if ($name === 'fio') return new FioProvider(FioToken::token());
         if ($name === 'fake') return new FakeProvider();
         throw new \RuntimeException("Neznámý poskytovatel plateb: {$name}");

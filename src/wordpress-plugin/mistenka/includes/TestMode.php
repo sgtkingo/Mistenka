@@ -131,7 +131,8 @@ final class TestMode
 
     private static function fioAvailable(): bool
     {
-        return FioToken::token() !== '' || Env::dev(); // ve vývoji zastoupí banku provozu falešná banka (/dev/payments)
+        // Vlastní token testu stačí také (test pak stahuje sám); ve vývoji zastoupí banku provozu falešná banka (/dev/payments).
+        return FioToken::token() !== '' || FioToken::ownTestToken() !== '' || Env::dev();
     }
 
     private static function actorName(array $user): string
@@ -153,7 +154,7 @@ final class TestMode
         $enabled = array_key_exists('enabled', $body) ? $body['enabled'] === true : $before['enabled'];
         $payments = array_key_exists('payments', $body) ? Js::str($body['payments']) : $before['payments'];
         if (!in_array($payments, self::PAYMENTS, true)) throw new ApiError(400, 'invalid_payments', 'Platby v testu musí být „fake“ (simulované) nebo „fio“ (ostré).');
-        if ($payments === 'fio' && !self::fioAvailable()) throw new ApiError(400, 'fio_unavailable', 'Ostré platby v testu potřebují platby přes Fio (MISTENKA_FIO_TOKEN).');
+        if ($payments === 'fio' && !self::fioAvailable()) throw new ApiError(400, 'fio_unavailable', 'Ostré platby v testu potřebují token Fio – provozní, nebo vlastní token testovacího režimu (Bankovní spojení).');
         if ($enabled && self::locked()) throw new ApiError(403, 'test_mode_locked', 'Testovací režim je na tomto webu zakázaný (MISTENKA_TEST_MODE ve wp-config.php).');
         $name = $actor ? self::actorName($actor) : 'administrátor webu';
         $changes = ['enabled' => $enabled, 'payments' => $payments];
@@ -185,6 +186,7 @@ final class TestMode
         if (Db::isTest()) return null;
         $s = self::state();
         if (!$s['enabled'] || $s['payments'] !== 'fio' || !self::isTestVs($tx['variableSymbol'] ?? '')) return null;
+        if (FioToken::ownTestToken() !== '') return null; // test s vlastním tokenem stahuje sám
         $vs = ltrim(Js::str($tx['variableSymbol']), '0');
         if (Db::row('SELECT 1 AS x FROM {p}tickets WHERE variable_symbol = ?', $vs)) return null; // starší provozní místenka s VS na 9
         return self::withMode(true, fn() => App::get()->service->processTransaction($tx));

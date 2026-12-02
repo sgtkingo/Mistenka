@@ -639,3 +639,5 @@ th .info-tip::after{bottom:auto;top:calc(100% + 8px);left:auto;right:-6px;transf
 .github-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
 .github-fields .field-help{margin:4px 0 0}
 @media (max-width:640px){.github-fields{grid-template-columns:1fr}.github-facts>div{grid-template-columns:1fr;gap:2px}}
+.fio-card+.fio-card{margin-top:12px}
+.fio-card-test{border-color:#f0c48a;background:#fffaf2}

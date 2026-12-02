@@ -208,6 +208,11 @@ final class App
             $groups = array_values(array_map(fn($g) => $g['label'], array_filter(Mailer::GROUPS, fn($g) => in_array($g['id'], $missing, true))));
             if ($groups) $add('email', 'Chybí ověřený odesílatel e-mailů: ' . implode(', ', $groups) . ' – tyto e-maily se neodešlou.');
             if (in_array('noticeRecipients', $missing, true)) $add('email', 'Chybí příjemci upozornění správcům.');
+            if (TestMode::enabled() && TestMode::payments() === 'fio') {
+                $own = FioToken::status(true);
+                if (!empty($own['unreadable'])) $add('bank', 'Token Fio testovacího režimu nejde přečíst (změnil se šifrovací klíč serveru) – zadejte ho znovu.');
+                elseif (FioToken::ownTestToken() === '' && !FioToken::sameAccount(TestMode::withMode(true, fn() => self::get()->config['payment']), TestMode::withMode(false, fn() => self::get()->config['payment']))) $add('bank', 'Testovací Bankovní spojení má jiný účet než provoz – platby na něj se nestáhnou. Zadejte token Fio pro testovací režim, nebo nastavte stejný účet jako v provozu.');
+            }
             if (FioToken::accountUnset(TestMode::withMode(false, fn() => self::get()->config['payment']))) $add('bank', Db::isTest() ? 'Provozní Bankovní spojení nemá vyplněný účet – nastavte ho po vypnutí testovacího režimu (nebo přeneste přes Import/Export).' : 'Není vyplněný bankovní účet – rybáři nemají kam platit.');
             if (TestMode::withMode(false, fn() => self::get()->config['payment']['provider']) === 'fio') {
                 $fio = FioToken::status();
@@ -384,9 +389,28 @@ final class App
         }
         // Nastavení (B5). Platební údaje jen admin (kontrola v Settings::save).
         // Token Fio (jen admin; vždy provozní databáze, i v testovacím režimu): stav, uložení/smazání s kódem 2FA, ověření.
-        if ($path === '/manage/settings/fio-token' && $method === 'GET') { $acc->requireAdmin($ctx); return self::json(200, FioToken::status() + ['provider' => TestMode::withMode(false, fn() => self::get()->config['payment']['provider'])]); }
-        if ($path === '/manage/settings/fio-token' && $method === 'PUT') { $body = self::body($request); return self::json(200, FioToken::set($acc->confirmOtp($ctx, $body['otp'] ?? null), $body) + ['provider' => TestMode::withMode(false, fn() => self::get()->config['payment']['provider'])]); }
-        if ($path === '/manage/settings/fio-token/verify' && $method === 'POST') { $acc->requireAdmin($ctx); return self::json(200, FioToken::verify(TestMode::withMode(false, fn() => self::get()->config), Db::isTest() ? $this->config : null)); }
+        // target: "test" = vlastní token testovacího režimu (jen při zapnutém režimu, v testovací databázi).
+        if (str_starts_with($path, '/manage/settings/fio-token')) {
+            $fioView = function (): array {
+                $test = TestMode::enabled() ? ['payments' => TestMode::payments()] + FioToken::status(true) + ['sameAsProduction' => FioToken::token(true) !== '' && FioToken::ownTestToken() === ''] : null;
+                return FioToken::status() + ['provider' => TestMode::withMode(false, fn() => self::get()->config['payment']['provider']), 'test' => $test];
+            };
+            $isTest = function (array $body): bool {
+                if (($body['target'] ?? null) !== 'test') return false;
+                if (!TestMode::enabled()) throw new ApiError(409, 'test_mode_off', 'Token testovacího režimu jde nastavit jen při zapnutém testovacím režimu.');
+                return true;
+            };
+            if ($path === '/manage/settings/fio-token' && $method === 'GET') { $acc->requireAdmin($ctx); return self::json(200, $fioView()); }
+            if ($path === '/manage/settings/fio-token' && $method === 'PUT') { $body = self::body($request); $actor = $acc->confirmOtp($ctx, $body['otp'] ?? null); FioToken::set($actor, $body, $isTest($body)); return self::json(200, $fioView()); }
+            if ($path === '/manage/settings/fio-token/verify' && $method === 'POST') {
+                $acc->requireAdmin($ctx);
+                $body = self::body($request);
+                if ($isTest($body)) return self::json(200, FioToken::verify(TestMode::withMode(true, fn() => self::get()->config), null, true));
+                // Provozní token v testu bez vlastního tokenu: provoz stahuje i pro test – porovnat i s testovacím účtem.
+                $testConfig = TestMode::enabled() && FioToken::ownTestToken() === '' ? TestMode::withMode(true, fn() => self::get()->config) : null;
+                return self::json(200, FioToken::verify(TestMode::withMode(false, fn() => self::get()->config), $testConfig));
+            }
+        }
         // Napojení na GitHub (jen admin; vždy provozní databáze): stav, uložení/smazání s kódem 2FA, ověření.
         if ($path === '/manage/settings/github' && $method === 'GET') { $acc->requireAdmin($ctx); return self::json(200, GithubToken::status()); }
         if ($path === '/manage/settings/github' && $method === 'PUT') { $body = self::body($request); return self::json(200, GithubToken::set($acc->confirmOtp($ctx, $body['otp'] ?? null), $body)); }
