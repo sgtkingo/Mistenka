@@ -4,55 +4,40 @@
 // e-mailu s vystavenou místenkou a stahuje tlačítkem „Stáhnout PDF“ (GET /orders/{code}/pdf). Stejně ve WordPressu
 // (includes/TicketPdf.php).
 //
-// Vektorové PDF se standardními písmy (Helvetica, Helvetica-Bold, Courier-Bold – nevkládají se) a vlastním 8bitovým
-// kódováním s českými a slovenskými znaky (Differences + ToUnicode, takže text jde kopírovat i vyhledat).
+// Vektorové PDF s vloženými písmy Mistenka Sans / Mistenka Mono (zmenšené Liberation Fonts, SIL OFL – src/node/fonts,
+// scripts/build-fonts.py): Type0 / CIDFontType2, kódování Identity-H (glyfy písma), ToUnicode pro kopírování a hledání.
+// Standardní písma PDF nestačí – mobilní prohlížeče (Adobe Reader) v nich nemají č, ř, ů … a kreslí je přes sebe.
+const fs = require("node:fs");
+const path = require("node:path");
 const zlib = require("node:zlib");
 const qrcode = require("../../frontend/vendor/qrcode.js");
 
 // ---------- písma ----------
-// Šířky znaků 32–126 (WinAnsi, v tisícinách velikosti písma) podle metrik standardních písem PDF.
-const HELV = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
-  1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
-  333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584];
-const HELV_BOLD = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611,
-  975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556,
-  333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584];
-// Znaky nad ASCII: kód 128 a výš = [znak, název glyfu, šířka Helvetica, šířka Helvetica-Bold].
-const EXTRA = [
-  ["Á", "Aacute", 667, 722], ["á", "aacute", 556, 556], ["Č", "Ccaron", 722, 722], ["č", "ccaron", 500, 556], ["Ď", "Dcaron", 722, 722], ["ď", "dcaron", 643, 719],
-  ["É", "Eacute", 667, 667], ["é", "eacute", 556, 556], ["Ě", "Ecaron", 667, 667], ["ě", "ecaron", 556, 556], ["Í", "Iacute", 278, 278], ["í", "iacute", 278, 278],
-  ["Ň", "Ncaron", 722, 722], ["ň", "ncaron", 556, 611], ["Ó", "Oacute", 778, 778], ["ó", "oacute", 556, 611], ["Ř", "Rcaron", 722, 722], ["ř", "rcaron", 333, 389],
-  ["Š", "Scaron", 667, 667], ["š", "scaron", 500, 556], ["Ť", "Tcaron", 611, 611], ["ť", "tcaron", 317, 389], ["Ú", "Uacute", 722, 722], ["ú", "uacute", 556, 611],
-  ["Ů", "Uring", 722, 722], ["ů", "uring", 556, 611], ["Ý", "Yacute", 667, 667], ["ý", "yacute", 500, 556], ["Ž", "Zcaron", 611, 611], ["ž", "zcaron", 500, 500],
-  ["Ä", "Adieresis", 667, 722], ["ä", "adieresis", 556, 556], ["Ö", "Odieresis", 778, 778], ["ö", "odieresis", 556, 611], ["Ü", "Udieresis", 722, 722], ["ü", "udieresis", 556, 611],
-  ["Ô", "Ocircumflex", 778, 778], ["ô", "ocircumflex", 556, 611], ["Ľ", "Lcaron", 556, 611], ["ľ", "lcaron", 299, 400], ["Ĺ", "Lacute", 556, 611], ["ĺ", "lacute", 222, 278],
-  ["Ŕ", "Racute", 722, 722], ["ŕ", "racute", 333, 389], ["„", "quotedblbase", 333, 500], ["“", "quotedblleft", 333, 500], ["”", "quotedblright", 333, 500],
-  ["‚", "quotesinglbase", 222, 278], ["‘", "quoteleft", 222, 278], ["’", "quoteright", 222, 278], ["–", "endash", 556, 556], ["—", "emdash", 1000, 1000],
-  ["…", "ellipsis", 1000, 1000], ["·", "periodcentered", 278, 278], ["×", "multiply", 584, 584], ["°", "degree", 400, 400], ["€", "Euro", 556, 556]
-];
-const EXTRA_CODE = new Map(EXTRA.map(([ch], i) => [ch, 128 + i]));
-const SPACES = new Set([" ", " ", " ", "\t"]);
+const FONT_DIR = path.join(__dirname, "..", "fonts");
+const FONT_FILES = { regular: "sans", bold: "sans-bold", mono: "mono-bold" };
 const FONTS = { regular: "F1", bold: "F2", mono: "F3" };
+let fontCache = null;
+// Metriky a soubory písem (načtou se jednou): glyphs = { znak: [glyf, šířka v tisícinách] }.
+function fonts() {
+  if (fontCache) return fontCache;
+  const metrics = JSON.parse(fs.readFileSync(path.join(FONT_DIR, "metrics.json"), "utf8"));
+  fontCache = Object.fromEntries(Object.entries(FONT_FILES).map(([kind, file]) => [kind, { ...metrics[file], file: fs.readFileSync(path.join(FONT_DIR, `${file}.ttf`)) }]));
+  return fontCache;
+}
+const SPACES = new Set(["\u00a0", "\u202f", "\u2009", "\t"]);
 
-// Text → kódy písma (neznámý znak = „?“).
-function encode(str) {
-  const codes = [];
-  for (const ch of String(str ?? "")) {
-    const cp = ch.codePointAt(0);
-    if (cp >= 32 && cp <= 126) codes.push(cp);
-    else if (EXTRA_CODE.has(ch)) codes.push(EXTRA_CODE.get(ch));
-    else if (SPACES.has(ch)) codes.push(32);
-    else if (ch !== "\n" && ch !== "\r") codes.push(63);
+// Text → [glyf, šířka] (mezery sjednotí, neznámý znak = „?“).
+function glyphs(str, font = "regular") {
+  const map = fonts()[font].glyphs;
+  const out = [];
+  for (let ch of String(str ?? "")) {
+    if (ch === "\n" || ch === "\r") continue;
+    if (SPACES.has(ch) && !map[ch]) ch = " ";
+    out.push(map[ch] || map["?"]);
   }
-  return codes;
+  return out;
 }
-function charWidth(code, font) {
-  if (font === "mono") return 600;
-  if (code < 128) return (font === "bold" ? HELV_BOLD : HELV)[code - 32] ?? 556;
-  const extra = EXTRA[code - 128];
-  return extra ? extra[font === "bold" ? 3 : 2] : 556;
-}
-const textWidth = (str, { size, font = "regular", spacing = 0 }) => encode(str).reduce((sum, code) => sum + (charWidth(code, font) / 1000) * size + spacing, 0);
+const textWidth = (str, { size, font = "regular", spacing = 0 }) => glyphs(str, font).reduce((sum, [, w]) => sum + (w / 1000) * size + spacing, 0);
 
 // ---------- lístek (souřadnice v px tisku, šířka CARD – jako common.js) ----------
 const CARD = 340;
@@ -156,7 +141,8 @@ const PAGE_W = 420; // A5 v bodech
 const PAGE_H = 595;
 const MARGIN = 17; // 6 mm
 const num = (n) => (Math.round(n * 100) / 100).toString();
-const pdfString = (codes) => `(${codes.map((c) => (c === 40 || c === 41 || c === 92 ? `\\${String.fromCharCode(c)}` : c < 128 ? String.fromCharCode(c) : `\\${c.toString(8).padStart(3, "0")}`)).join("")})`;
+const hex4 = (n) => n.toString(16).toUpperCase().padStart(4, "0");
+const pdfString = (str, font) => `<${glyphs(str, font).map(([gid]) => hex4(gid)).join("")}>`; // Identity-H: dvoubajtové glyfy
 const utf16Hex = (str) => `<FEFF${Array.from(Buffer.from(String(str), "utf16le").swap16()).map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase()}>`;
 
 function content(ops, height) {
@@ -168,7 +154,7 @@ function content(ops, height) {
   const out = ["0 g 0 G 1 J 1 j"];
   for (const op of ops) {
     if (op.type === "text") {
-      out.push(`BT ${op.color ? "1 g" : "0 g"} /${FONTS[op.font]} ${num(op.size * s)} Tf ${num(op.spacing * s)} Tc ${X(op.x)} ${Y(op.y)} Td ${pdfString(encode(op.str))} Tj ET`);
+      out.push(`BT ${op.color ? "1 g" : "0 g"} /${FONTS[op.font]} ${num(op.size * s)} Tf ${num(op.spacing * s)} Tc ${X(op.x)} ${Y(op.y)} Td ${pdfString(op.str, op.font)} Tj ET`);
     } else if (op.type === "rect") {
       out.push(`0 g ${X(op.x)} ${num(PAGE_H - (oy + (op.y + op.h) * s))} ${num(op.w * s)} ${num(op.h * s)} re f`);
     } else if (op.type === "line") {
@@ -184,34 +170,46 @@ function content(ops, height) {
   return out.join("\n");
 }
 
-function toUnicodeCmap() {
-  const hex = (n, len) => n.toString(16).toUpperCase().padStart(len, "0");
-  const chars = EXTRA.map(([ch], i) => `<${hex(128 + i, 2)}> <${hex(ch.codePointAt(0), 4)}>`);
+// ToUnicode: glyf → znak (kopírování a vyhledávání textu).
+function toUnicodeCmap(font) {
+  const pairs = Object.entries(font.glyphs).filter(([ch]) => ch.codePointAt(0) <= 0xffff).sort((a, b) => a[1][0] - b[1][0] || a[0].codePointAt(0) - b[0].codePointAt(0))
+    .map(([ch, [gid]]) => `<${hex4(gid)}> <${hex4(ch.codePointAt(0))}>`);
+  const blocks = [];
+  for (let i = 0; i < pairs.length; i += 100) blocks.push(`${pairs.slice(i, i + 100).length} beginbfchar`, ...pairs.slice(i, i + 100), "endbfchar");
   return ["/CIDInit /ProcSet findresource begin", "12 dict begin", "begincmap", "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def",
-    "/CMapName /Mistenka-UCS def", "/CMapType 2 def", "1 begincodespacerange", "<00> <FF>", "endcodespacerange", "1 beginbfrange", "<20> <7E> <0020>", "endbfrange",
-    `${chars.length} beginbfchar`, ...chars, "endbfchar", "endcmap", "CMapName currentdict /CMap defineresource pop", "end", "end"].join("\n");
+    "/CMapName /Mistenka-UCS def", "/CMapType 2 def", "1 begincodespacerange", "<0000> <FFFF>", "endcodespacerange", ...blocks, "endcmap",
+    "CMapName currentdict /CMap defineresource pop", "end", "end"].join("\n");
 }
 
 // slip = { organization, code, rows: [[popisek, hodnota]], qr: { url, title, text }, site, returnTitle, returnText, band, receipt }
 function ticketPdf(slip) {
   const { ops, height } = layout(slip);
   const stream = (dict, data) => {
-    const body = zlib.deflateSync(Buffer.from(data, "latin1"));
-    return [Buffer.from(`<< ${dict} /Filter /FlateDecode /Length ${body.length} >>\nstream\n`, "latin1"), body, Buffer.from("\nendstream", "latin1")];
+    const body = zlib.deflateSync(Buffer.isBuffer(data) ? data : Buffer.from(data, "latin1"));
+    return [Buffer.from(`<< ${dict}/Filter /FlateDecode /Length ${body.length} >>\nstream\n`, "latin1"), body, Buffer.from("\nendstream", "latin1")];
   };
-  // Šířky znaků přímo v PDF (/Widths): některé prohlížeče u standardních písem neznají metriky znaků s háčky (č, ř …)
-  // a kreslily by další písmeno přes ně.
-  const last = 127 + EXTRA.length;
-  const widths = (kind) => Array.from({ length: last - 31 }, (_, i) => (i + 32 === 127 ? 0 : charWidth(i + 32, kind))).join(" ");
-  const font = (base, kind) => `<< /Type /Font /Subtype /Type1 /BaseFont /${base} /Encoding 5 0 R /ToUnicode 6 0 R /FirstChar 32 /LastChar ${last} /Widths [${widths(kind)}] >>`;
+  // Objekty: 1 katalog, 2 stránky, 3 stránka, 4 obsah, pak pro každé písmo 5 objektů (Type0, CIDFont, popis,
+  // soubor písma, ToUnicode), nakonec informace o dokumentu.
+  const kinds = ["regular", "bold", "mono"];
+  const fontObjects = kinds.flatMap((kind, i) => {
+    const f = fonts()[kind];
+    const base = 5 + i * 5;
+    const name = `MSTKA${"ABC"[i]}+${f.name}`; // značka podmnožiny písma + jméno
+    const widths = Object.values(f.glyphs).map(([gid, w]) => [gid, w]).sort((a, b) => a[0] - b[0]).map(([gid, w]) => `${gid} [${w}]`).join(" ");
+    return [
+      `<< /Type /Font /Subtype /Type0 /BaseFont /${name} /Encoding /Identity-H /DescendantFonts [${base + 1} 0 R] /ToUnicode ${base + 4} 0 R >>`,
+      `<< /Type /Font /Subtype /CIDFontType2 /BaseFont /${name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${base + 2} 0 R /DW ${f.missingWidth} /W [${widths}] /CIDToGIDMap /Identity >>`,
+      `<< /Type /FontDescriptor /FontName /${name} /Flags ${kind === "mono" ? 33 : 32} /FontBBox [${f.bbox.join(" ")}] /ItalicAngle 0 /Ascent ${f.ascent} /Descent ${f.descent} /CapHeight ${f.capHeight} /StemV ${f.stemV} /FontFile2 ${base + 3} 0 R >>`,
+      stream(`/Length1 ${f.file.length} `, f.file),
+      stream("", toUnicodeCmap(f))
+    ];
+  });
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 7 0 R /F2 8 0 R /F3 9 0 R >> >> /Contents 4 0 R >>`,
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 5 0 R /F2 10 0 R /F3 15 0 R >> >> /Contents 4 0 R >>`,
     stream("", content(ops, height)),
-    `<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [128 ${EXTRA.map(([, glyph]) => `/${glyph}`).join(" ")}] >>`,
-    stream("", toUnicodeCmap()),
-    font("Helvetica", "regular"), font("Helvetica-Bold", "bold"), font("Courier-Bold", "mono"),
+    ...fontObjects,
     `<< /Title ${utf16Hex(`Místenka ${slip.code}`)} /Producer (Mistenka) >>`
   ];
   const parts = [Buffer.from("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n", "latin1")];
@@ -264,4 +262,4 @@ function slipOf(owner, { organization, appUrl, testMode }) {
   };
 }
 
-module.exports = { ticketPdf, slipOf, receiptOf, encode, textWidth };
+module.exports = { ticketPdf, slipOf, receiptOf, textWidth };

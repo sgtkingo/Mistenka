@@ -3,8 +3,9 @@
 // printTicketSlip) a jako src/node/lib/ticket-pdf.js: kód, údaje, QR na kontrolu platnosti, odevzdání a poznámka
 // o dokladu. Posílá se jako příloha e-mailu s vystavenou místenkou a stahuje přes GET /orders/{code}/pdf.
 //
-// Vektorové PDF se standardními písmy (Helvetica, Helvetica-Bold, Courier-Bold – nevkládají se) a vlastním 8bitovým
-// kódováním s českými a slovenskými znaky (Differences + ToUnicode, takže text jde kopírovat i vyhledat).
+// Vektorové PDF s vloženými písmy Mistenka Sans / Mistenka Mono (zmenšené Liberation Fonts, SIL OFL – složka fonts/,
+// scripts/build-fonts.py): Type0 / CIDFontType2, kódování Identity-H (glyfy písma), ToUnicode pro kopírování a hledání.
+// Standardní písma PDF nestačí – mobilní prohlížeče (Adobe Reader) v nich nemají č, ř, ů … a kreslí je přes sebe.
 namespace Mistenka;
 
 defined('ABSPATH') || exit;
@@ -13,28 +14,9 @@ require_once __DIR__ . '/vendor/qrcode.php';
 
 final class TicketPdf
 {
-    // Šířky znaků 32–126 (WinAnsi, v tisícinách velikosti písma) podle metrik standardních písem PDF.
-    private const HELV = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
-        1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
-        333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584];
-    private const HELV_BOLD = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611,
-        975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556,
-        333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584];
-    // Znaky nad ASCII: kód 128 a výš = [znak, název glyfu, šířka Helvetica, šířka Helvetica-Bold].
-    private const EXTRA = [
-        ['Á', 'Aacute', 667, 722], ['á', 'aacute', 556, 556], ['Č', 'Ccaron', 722, 722], ['č', 'ccaron', 500, 556], ['Ď', 'Dcaron', 722, 722], ['ď', 'dcaron', 643, 719],
-        ['É', 'Eacute', 667, 667], ['é', 'eacute', 556, 556], ['Ě', 'Ecaron', 667, 667], ['ě', 'ecaron', 556, 556], ['Í', 'Iacute', 278, 278], ['í', 'iacute', 278, 278],
-        ['Ň', 'Ncaron', 722, 722], ['ň', 'ncaron', 556, 611], ['Ó', 'Oacute', 778, 778], ['ó', 'oacute', 556, 611], ['Ř', 'Rcaron', 722, 722], ['ř', 'rcaron', 333, 389],
-        ['Š', 'Scaron', 667, 667], ['š', 'scaron', 500, 556], ['Ť', 'Tcaron', 611, 611], ['ť', 'tcaron', 317, 389], ['Ú', 'Uacute', 722, 722], ['ú', 'uacute', 556, 611],
-        ['Ů', 'Uring', 722, 722], ['ů', 'uring', 556, 611], ['Ý', 'Yacute', 667, 667], ['ý', 'yacute', 500, 556], ['Ž', 'Zcaron', 611, 611], ['ž', 'zcaron', 500, 500],
-        ['Ä', 'Adieresis', 667, 722], ['ä', 'adieresis', 556, 556], ['Ö', 'Odieresis', 778, 778], ['ö', 'odieresis', 556, 611], ['Ü', 'Udieresis', 722, 722], ['ü', 'udieresis', 556, 611],
-        ['Ô', 'Ocircumflex', 778, 778], ['ô', 'ocircumflex', 556, 611], ['Ľ', 'Lcaron', 556, 611], ['ľ', 'lcaron', 299, 400], ['Ĺ', 'Lacute', 556, 611], ['ĺ', 'lacute', 222, 278],
-        ['Ŕ', 'Racute', 722, 722], ['ŕ', 'racute', 333, 389], ['„', 'quotedblbase', 333, 500], ['“', 'quotedblleft', 333, 500], ['”', 'quotedblright', 333, 500],
-        ['‚', 'quotesinglbase', 222, 278], ['‘', 'quoteleft', 222, 278], ['’', 'quoteright', 222, 278], ['–', 'endash', 556, 556], ['—', 'emdash', 1000, 1000],
-        ['…', 'ellipsis', 1000, 1000], ['·', 'periodcentered', 278, 278], ['×', 'multiply', 584, 584], ['°', 'degree', 400, 400], ['€', 'Euro', 556, 556],
-    ];
     private const SPACES = ["\u{00a0}", "\u{202f}", "\u{2009}", "\t"];
     private const FONTS = ['regular' => 'F1', 'bold' => 'F2', 'mono' => 'F3'];
+    private const FONT_FILES = ['regular' => 'sans', 'bold' => 'sans-bold', 'mono' => 'mono-bold'];
     private const CARD = 340; // šířka lístku v px tisku (jako common.js)
     private const P = 16; // vodorovné odsazení
     private const PAGE_W = 420; // A5 v bodech
@@ -44,7 +26,7 @@ final class TicketPdf
     private const WEEKDAYS = ['neděle', 'pondělí', 'úterý', 'středa', 'čtvrtek', 'pátek', 'sobota'];
     private const STATES = ['expired_returned' => 'ODEVZDANÁ', 'seized' => 'ZADRŽENÁ', 'cancelled' => 'ZRUŠENÁ', 'closed_unreturned' => 'NEODEVZDANÁ', 'payment_expired' => 'NEZAPLACENÁ', 'pending_payment' => 'ČEKÁ NA PLATBU'];
 
-    private static ?array $extraCode = null;
+    private static ?array $fonts = null;
 
     // ---------- písma ----------
     private static function chars(string $str): array
@@ -52,36 +34,34 @@ final class TicketPdf
         return $str === '' ? [] : preg_split('//u', $str, -1, PREG_SPLIT_NO_EMPTY);
     }
 
-    // Text → kódy písma (neznámý znak = „?“).
-    public static function encode(string $str): array
+    // Metriky a soubory písem (načtou se jednou): glyphs = [znak => [glyf, šířka v tisícinách]].
+    private static function fonts(): array
     {
-        if (self::$extraCode === null) {
-            self::$extraCode = [];
-            foreach (self::EXTRA as $i => $e) self::$extraCode[$e[0]] = 128 + $i;
-        }
-        $codes = [];
-        foreach (self::chars($str) as $ch) {
-            $cp = strlen($ch) === 1 ? ord($ch) : -1;
-            if ($cp >= 32 && $cp <= 126) $codes[] = $cp;
-            elseif (isset(self::$extraCode[$ch])) $codes[] = self::$extraCode[$ch];
-            elseif (in_array($ch, self::SPACES, true)) $codes[] = 32;
-            elseif ($ch !== "\n" && $ch !== "\r") $codes[] = 63;
-        }
-        return $codes;
+        if (self::$fonts !== null) return self::$fonts;
+        $dir = dirname(__DIR__) . '/fonts/';
+        $metrics = json_decode((string) file_get_contents($dir . 'metrics.json'), true);
+        self::$fonts = [];
+        foreach (self::FONT_FILES as $kind => $file) self::$fonts[$kind] = $metrics[$file] + ['file' => (string) file_get_contents($dir . $file . '.ttf')];
+        return self::$fonts;
     }
 
-    private static function charWidth(int $code, string $font): int
+    // Text → [[glyf, šířka]] (mezery sjednotí, neznámý znak = „?“).
+    private static function glyphs(string $str, string $font = 'regular'): array
     {
-        if ($font === 'mono') return 600;
-        if ($code < 128) return ($font === 'bold' ? self::HELV_BOLD : self::HELV)[$code - 32] ?? 556;
-        $extra = self::EXTRA[$code - 128] ?? null;
-        return $extra ? $extra[$font === 'bold' ? 3 : 2] : 556;
+        $map = self::fonts()[$font]['glyphs'];
+        $out = [];
+        foreach (self::chars($str) as $ch) {
+            if ($ch === "\n" || $ch === "\r") continue;
+            if (in_array($ch, self::SPACES, true) && !isset($map[$ch])) $ch = ' ';
+            $out[] = $map[$ch] ?? $map['?'];
+        }
+        return $out;
     }
 
     public static function textWidth(string $str, float $size, string $font = 'regular', float $spacing = 0): float
     {
         $w = 0.0;
-        foreach (self::encode($str) as $code) $w += self::charWidth($code, $font) / 1000 * $size + $spacing;
+        foreach (self::glyphs($str, $font) as [, $width]) $w += $width / 1000 * $size + $spacing;
         return $w;
     }
 
@@ -197,15 +177,10 @@ final class TicketPdf
         return rtrim(rtrim($s, '0'), '.') ?: '0';
     }
 
-    private static function pdfString(array $codes): string
+    // Identity-H: dvoubajtové glyfy.
+    private static function pdfString(string $str, string $font): string
     {
-        $out = '(';
-        foreach ($codes as $c) {
-            if ($c === 40 || $c === 41 || $c === 92) $out .= '\\' . chr($c);
-            elseif ($c < 128) $out .= chr($c);
-            else $out .= '\\' . str_pad(decoct($c), 3, '0', STR_PAD_LEFT);
-        }
-        return $out . ')';
+        return '<' . implode('', array_map(fn($g) => sprintf('%04X', $g[0]), self::glyphs($str, $font))) . '>';
     }
 
     private static function content(array $ops, float $height): string
@@ -219,7 +194,7 @@ final class TicketPdf
         $out = ['0 g 0 G 1 J 1 j'];
         foreach ($ops as $op) {
             if ($op['type'] === 'text') {
-                $out[] = 'BT ' . ($op['color'] ? '1 g' : '0 g') . ' /' . self::FONTS[$op['font']] . ' ' . $n($op['size'] * $s) . ' Tf ' . $n($op['spacing'] * $s) . ' Tc ' . $X($op['x']) . ' ' . $Y($op['y']) . ' Td ' . self::pdfString(self::encode($op['str'])) . ' Tj ET';
+                $out[] = 'BT ' . ($op['color'] ? '1 g' : '0 g') . ' /' . self::FONTS[$op['font']] . ' ' . $n($op['size'] * $s) . ' Tf ' . $n($op['spacing'] * $s) . ' Tc ' . $X($op['x']) . ' ' . $Y($op['y']) . ' Td ' . self::pdfString($op['str'], $op['font']) . ' Tj ET';
             } elseif ($op['type'] === 'rect') {
                 $out[] = '0 g ' . $X($op['x']) . ' ' . $n(self::PAGE_H - ($oy + ($op['y'] + $op['h']) * $s)) . ' ' . $n($op['w'] * $s) . ' ' . $n($op['h'] * $s) . ' re f';
             } elseif ($op['type'] === 'line') {
@@ -237,13 +212,20 @@ final class TicketPdf
         return implode("\n", $out);
     }
 
-    private static function toUnicodeCmap(): string
+    // ToUnicode: glyf → znak (kopírování a vyhledávání textu).
+    private static function toUnicodeCmap(array $font): string
     {
-        $chars = [];
-        foreach (self::EXTRA as $i => $e) $chars[] = sprintf('<%02X> <%04X>', 128 + $i, self::utf8Codepoint($e[0]));
+        $list = [];
+        foreach ($font['glyphs'] as $ch => [$gid]) {
+            $cp = self::utf8Codepoint((string) $ch);
+            if ($cp <= 0xFFFF) $list[] = [$gid, $cp];
+        }
+        usort($list, fn($a, $b) => $a[0] <=> $b[0] ?: $a[1] <=> $b[1]); // podle glyfu (stejně jako Node)
+        $pairs = array_map(fn($e) => sprintf('<%04X> <%04X>', $e[0], $e[1]), $list);
+        $blocks = [];
+        foreach (array_chunk($pairs, 100) as $chunk) $blocks = array_merge($blocks, [count($chunk) . ' beginbfchar'], $chunk, ['endbfchar']);
         return implode("\n", array_merge(['/CIDInit /ProcSet findresource begin', '12 dict begin', 'begincmap', '/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def',
-            '/CMapName /Mistenka-UCS def', '/CMapType 2 def', '1 begincodespacerange', '<00> <FF>', 'endcodespacerange', '1 beginbfrange', '<20> <7E> <0020>', 'endbfrange',
-            count($chars) . ' beginbfchar'], $chars, ['endbfchar', 'endcmap', 'CMapName currentdict /CMap defineresource pop', 'end', 'end']));
+            '/CMapName /Mistenka-UCS def', '/CMapType 2 def', '1 begincodespacerange', '<0000> <FFFF>', 'endcodespacerange'], $blocks, ['endcmap', 'CMapName currentdict /CMap defineresource pop', 'end', 'end']));
     }
 
     // Kódový bod znaku UTF-8 bez mbstring.
@@ -270,30 +252,32 @@ final class TicketPdf
     public static function render(array $slip): string
     {
         [$ops, $height] = self::layout($slip);
-        $stream = function (string $data): string {
+        $stream = function (string $data, string $dict = ''): string {
             $body = gzcompress($data, 6);
-            return '<<  /Filter /FlateDecode /Length ' . strlen($body) . " >>\nstream\n" . $body . "\nendstream";
+            return "<< {$dict}/Filter /FlateDecode /Length " . strlen($body) . " >>\nstream\n" . $body . "\nendstream";
         };
-        // Šířky znaků přímo v PDF (/Widths): některé prohlížeče u standardních písem neznají metriky znaků s háčky (č, ř …)
-        // a kreslily by další písmeno přes ně.
-        $last = 127 + count(self::EXTRA);
-        $widths = function (string $kind) use ($last): string {
-            $list = [];
-            for ($code = 32; $code <= $last; $code++) $list[] = $code === 127 ? 0 : self::charWidth($code, $kind);
-            return implode(' ', $list);
-        };
-        $font = fn(string $base, string $kind): string => "<< /Type /Font /Subtype /Type1 /BaseFont /{$base} /Encoding 5 0 R /ToUnicode 6 0 R /FirstChar 32 /LastChar {$last} /Widths [" . $widths($kind) . '] >>';
-        $differences = implode(' ', array_map(fn($e) => '/' . $e[1], self::EXTRA));
-        $objects = [
+        // Objekty: 1 katalog, 2 stránky, 3 stránka, 4 obsah, pak pro každé písmo 5 objektů (Type0, CIDFont, popis,
+        // soubor písma, ToUnicode), nakonec informace o dokumentu.
+        $fontObjects = [];
+        foreach (['regular', 'bold', 'mono'] as $i => $kind) {
+            $f = self::fonts()[$kind];
+            $base = 5 + $i * 5;
+            $name = 'MSTKA' . 'ABC'[$i] . '+' . $f['name']; // značka podmnožiny písma + jméno
+            $list = array_values($f['glyphs']);
+            usort($list, fn($a, $b) => $a[0] <=> $b[0]);
+            $widths = implode(' ', array_map(fn($g) => "{$g[0]} [{$g[1]}]", $list));
+            $fontObjects[] = "<< /Type /Font /Subtype /Type0 /BaseFont /{$name} /Encoding /Identity-H /DescendantFonts [" . ($base + 1) . ' 0 R] /ToUnicode ' . ($base + 4) . ' 0 R >>';
+            $fontObjects[] = "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{$name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor " . ($base + 2) . " 0 R /DW {$f['missingWidth']} /W [{$widths}] /CIDToGIDMap /Identity >>";
+            $fontObjects[] = "<< /Type /FontDescriptor /FontName /{$name} /Flags " . ($kind === 'mono' ? 33 : 32) . ' /FontBBox [' . implode(' ', $f['bbox']) . "] /ItalicAngle 0 /Ascent {$f['ascent']} /Descent {$f['descent']} /CapHeight {$f['capHeight']} /StemV {$f['stemV']} /FontFile2 " . ($base + 3) . ' 0 R >>';
+            $fontObjects[] = $stream($f['file'], '/Length1 ' . strlen($f['file']) . ' ');
+            $fontObjects[] = $stream(self::toUnicodeCmap($f));
+        }
+        $objects = array_merge([
             '<< /Type /Catalog /Pages 2 0 R >>',
             '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-            '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' . self::PAGE_W . ' ' . self::PAGE_H . '] /Resources << /Font << /F1 7 0 R /F2 8 0 R /F3 9 0 R >> >> /Contents 4 0 R >>',
+            '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' . self::PAGE_W . ' ' . self::PAGE_H . '] /Resources << /Font << /F1 5 0 R /F2 10 0 R /F3 15 0 R >> >> /Contents 4 0 R >>',
             $stream(self::content($ops, $height)),
-            "<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [128 {$differences}] >>",
-            $stream(self::toUnicodeCmap()),
-            $font('Helvetica', 'regular'), $font('Helvetica-Bold', 'bold'), $font('Courier-Bold', 'mono'),
-            '<< /Title ' . self::utf16Hex('Místenka ' . $slip['code']) . ' /Producer (Mistenka) >>',
-        ];
+        ], $fontObjects, ['<< /Title ' . self::utf16Hex('Místenka ' . $slip['code']) . ' /Producer (Mistenka) >>']);
         $pdf = "%PDF-1.4\n%\xe2\xe3\xcf\xd3\n";
         $offsets = [];
         foreach ($objects as $i => $obj) {

@@ -98,6 +98,33 @@ function accountBody(overrides = {}) {
   accountSeq += 1;
   return { email: `ucet${accountSeq}@example.cz`, password: "tajne-heslo-123", firstName: "Eva", lastName: "Účtová", birthDate: "1990-04-01", memberId: String(50000000 + accountSeq), consent: true, ...overrides };
 }
+// Text stránky PDF místenky přes ToUnicode jednotlivých písem (jako kopírování textu v prohlížeči).
+function pdfText(buf) {
+  const raw = buf.toString("latin1");
+  const start = {};
+  for (const m of raw.matchAll(/(\d+) 0 obj\n/g)) start[m[1]] = m.index + m[0].length;
+  const body = (n) => raw.slice(start[n], raw.indexOf("\nendobj", start[n]));
+  const stream = (n) => {
+    const m = body(n).match(/\/Length (\d+) >>\r?\nstream\r?\n/);
+    const from = start[n] + m.index + m[0].length;
+    return zlib.inflateSync(buf.subarray(from, from + Number(m[1]))).toString("latin1");
+  };
+  const page = Object.keys(start).find((n) => /\/Type \/Page\b/.test(body(n)));
+  const maps = {};
+  for (const [, name, ref] of body(page).matchAll(/\/(F\d+) (\d+) 0 R/g)) {
+    const cmap = stream(body(ref).match(/\/ToUnicode (\d+) 0 R/)[1]);
+    maps[name] = Object.fromEntries([...cmap.matchAll(/<([0-9A-F]{4})> <([0-9A-F]{4})>/g)].map(([, gid, cp]) => [gid, String.fromCharCode(parseInt(cp, 16))]));
+  }
+  const content = stream(body(page).match(/\/Contents (\d+) 0 R/)[1]);
+  let font = null;
+  let out = "";
+  for (const [, f, hex] of content.matchAll(/\/(F\d+) [\d.]+ Tf|<([0-9A-F]+)> Tj/g)) {
+    if (f) font = f;
+    else out += `${hex.match(/.{4}/g).map((gid) => maps[font][gid] ?? "?").join("")}\n`;
+  }
+  return out;
+}
+
 async function lastEmail(to, kind) {
   const { data } = await call("GET", `/dev/outbox?to=${encodeURIComponent(to)}`);
   return data.emails.find((mail) => !kind || mail.kind === kind) || null;
@@ -2193,10 +2220,10 @@ test("PDF místenky: A5 s kódem a poznámkou o dokladu, jen vystavená a jen dr
   const raw = file.buf.toString("latin1");
   assert.ok(raw.startsWith("%PDF-1."), "soubor PDF");
   assert.match(raw, /\/MediaBox \[0 0 420 595\]/, "stránka A5");
-  const streams = [...raw.matchAll(/\/Length (\d+) >>\r?\nstream\r?\n/g)].map((m) => zlib.inflateSync(file.buf.subarray(m.index + m[0].length, m.index + m[0].length + Number(m[1]))).toString("latin1"));
-  const page = streams.find((stream) => stream.includes(" Tj")) || "";
-  assert.ok(page.includes(`(${ticket.code}) Tj`), "kód místenky na lístku");
-  assert.ok(page.includes("(Doklad o zaplacen"), "poznámka o dokladu na lístku");
+  assert.equal((raw.match(/\/FontFile2 /g) || []).length, 3, "vložená písma (bez spoléhání na písma prohlížeče)");
+  const text = pdfText(file.buf);
+  assert.ok(text.includes(ticket.code), "kód místenky na lístku");
+  assert.ok(text.includes(`Doklad o zaplacení místenky ${ticket.code}`), `poznámka o dokladu na lístku: ${text.slice(-200)}`);
   const owner = (await call("GET", `/orders/${ticket.code}`, { token })).data;
   assert.match(owner.receipt, new RegExp(`^Doklad o zaplacení místenky ${ticket.code} · .+ převodem · vystaveno \\d`), owner.receipt);
   const issued = await lastEmail(owner.email, "ticket_issued");
