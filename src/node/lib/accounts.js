@@ -176,8 +176,10 @@ function createAccounts({ db, config, appUrl }) {
   }
 
   // ---------- registrace a přihlášení ----------
-  // Kdo se smí přihlásit: správa vždy; rybáři jen po spuštění služby a při otevřené sezoně.
-  const closedReason = () => (!serviceLaunched(db) ? ["service_not_launched", NOT_LAUNCHED] : !seasonOpen(db, time.pragueToday()) ? ["season_closed", SEASON_CLOSED] : null);
+  // Kdo se smí přihlásit: správa vždy; rybáři jen po spuštění služby a když je otevřená sezona dnes nebo v okně
+  // prodeje dopředu (sezona od soboty – registrovat se a kupovat jde už ve čtvrtek).
+  const closedReason = () => (!serviceLaunched(db) ? ["service_not_launched", NOT_LAUNCHED]
+    : !seasonOpen(db, time.pragueToday(), config.salesPolicy?.bookingDaysAhead || 0) ? ["season_closed", SEASON_CLOSED] : null);
   const requireLaunchedFor = (user) => {
     const closed = isStaff(user) ? null : closedReason();
     if (closed) throw new ApiError(409, closed[0], closed[1]);

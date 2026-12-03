@@ -476,7 +476,12 @@ function transaction(db, fn) {
 // Spuštění služby: čerstvá instalace je zavřená (sezona uzavřena, registrace a přihlášení rybářů vypnuté),
 // dokud správce ručně neotevře první sezonu. Stav se drží v meta (při obnově ze zálohy se nemění).
 // Je dnes otevřená některá sezona? Při uzavřené sezoně se přihlásí jen správci a admini.
-const seasonOpen = (db, today) => Boolean(db.prepare("SELECT 1 FROM seasons WHERE deleted_at IS NULL AND opens_on <= ? AND (closes_on IS NULL OR closes_on >= ?) LIMIT 1").get(today, today));
+// Je otevřená některá sezona v období today … today + daysAhead (okno prodeje dopředu)? Rybáři se pak smí registrovat
+// a přihlásit – i když sezona začíná až za pár dní a dnes se kupuje dopředu.
+const seasonOpen = (db, today, daysAhead = 0) => {
+  const until = new Date(Date.parse(`${today}T00:00:00Z`) + daysAhead * 86_400_000).toISOString().slice(0, 10);
+  return Boolean(db.prepare("SELECT 1 FROM seasons WHERE deleted_at IS NULL AND opens_on <= ? AND (closes_on IS NULL OR closes_on >= ?) LIMIT 1").get(until, today));
+};
 const serviceLaunched = (db) => Boolean(db.prepare("SELECT value FROM meta WHERE key = 'service_launched_at'").get()?.value);
 const markLaunched = (db, at) => db.prepare("INSERT INTO meta (key, value) VALUES ('service_launched_at', ?) ON CONFLICT (key) DO NOTHING").run(at);
 

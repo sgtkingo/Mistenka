@@ -130,7 +130,7 @@ Není součástí API. Frontend ji načítá přímo z [Open-Meteo](https://open
 ## Endpointy
 
 ### `GET /config`
-Veřejná konfigurace: `organization` (`name`, `shortName`, `web`, `privacyUrl`, `contact`), `payment` (`mode`: `fake` | `fio`, `reservationMinutes`), `reviry[]` (včetně `species`), `today` (Praha), `now`, `devMode`, `testMode` (testovací režim – viz Testovací režim), `service: { launched, seasonOpen }` (viz Spuštění služby; `seasonOpen` = dnes je otevřená některá sezona). Nikdy neobsahuje číslo účtu, IBAN ani tokeny.
+Veřejná konfigurace: `organization` (`name`, `shortName`, `web`, `privacyUrl`, `contact`), `payment` (`mode`: `fake` | `fio`, `reservationMinutes`), `reviry[]` (včetně `species`), `today` (Praha), `now`, `devMode`, `testMode` (testovací režim – viz Testovací režim), `service: { launched, seasonOpen }` (viz Spuštění služby; `seasonOpen` = otevřená sezona dnes nebo v okně prodeje dopředu – rybáři se smí registrovat a přihlásit). Nikdy neobsahuje číslo účtu, IBAN ani tokeny.
 
 GPS: revír bez podrevírů má společnou `gps: { lat, lon, label? }`; revír s podrevíry má `gps` u každé položky `subdistrictList` (společná GPS je pak jen pro počasí a jako náhradní poloha podrevíru bez GPS). Server kontroluje rozsah (šířka −90 až 90, délka −180 až 180). E-mail `ticket_issued` a rekapitulace zvýrazní **místo lovu** – podrevír místenky s jeho GPS, jinak celý revír s GPS revíru.
 
@@ -253,7 +253,7 @@ Dokud neexistuje žádný admin, server při startu vypíše do konzole jednorá
 | `GET /auth/me` | – | `{ user: <User> \| null, csrf }` (vždy `200`) |
 | `POST /auth/register` | `{ email, firstName, lastName, birthDate, memberId, password?, consent: true, wardenRequest? }` (`wardenRequest: true` = „Jsem porybný“, žádost se odešle po ověření e-mailu) | `{ sent: true }`; `400 invalid_email`, `invalid_name`, `invalid_birth_date`, `invalid_member_id`, `weak_password`, `consent_required`; `409 member_id_taken`, `409 service_not_launched` (před spuštěním služby) |
 | `POST /auth/verify` | `{ token }` | `{ user, csrf }` + cookie; `400 invalid_link` |
-| `POST /auth/login` | `{ email, password, otp? }` | `{ user, csrf }` + cookie; `401 invalid_credentials`, `401 otp_required`, `401 invalid_otp`, `403 email_not_verified` (pošle nový ověřovací odkaz), `409 service_not_launched` (rybář před spuštěním služby), `409 season_closed` (rybář při uzavřené sezoně – dnes není otevřená žádná sezona); správce a admin se přihlásí vždy. Registrace vrací stejné kódy, žádosti o odkaz rybářům v té době nic nepošlou |
+| `POST /auth/login` | `{ email, password, otp? }` | `{ user, csrf }` + cookie; `401 invalid_credentials`, `401 otp_required`, `401 invalid_otp`, `403 email_not_verified` (pošle nový ověřovací odkaz), `409 service_not_launched` (rybář před spuštěním služby), `409 season_closed` (rybář při uzavřené sezoně – ani dnes, ani v okně prodeje dopředu `salesPolicy.bookingDaysAhead` není otevřená žádná sezona; sezona od soboty tedy pustí rybáře už ve čtvrtek); správce a admin se přihlásí vždy. Registrace vrací stejné kódy, žádosti o odkaz rybářům v té době nic nepošlou |
 | `POST /auth/magic-link` | `{ email }` | `{ sent: true }` |
 | `POST /auth/magic` | `{ token, otp? }` | `{ user, csrf }` + cookie; `400 invalid_link`, `401 otp_required`/`invalid_otp` (odkaz pak zůstává platný) |
 | `POST /auth/password-reset` | `{ email }` | `{ sent: true }` |

@@ -265,7 +265,7 @@ final class App
         $acc = $this->accounts;
         $svc = $this->service;
 
-        if ($path === '/config' && $method === 'GET') return self::json(200, Config::publicConfig($this->config, ['today' => Time::pragueToday(), 'now' => Time::nowIso(), 'devMode' => Env::dev(), 'service' => ['launched' => Db::serviceLaunched(), 'seasonOpen' => Db::seasonOpen(Time::pragueToday())]]));
+        if ($path === '/config' && $method === 'GET') return self::json(200, Config::publicConfig($this->config, ['today' => Time::pragueToday(), 'now' => Time::nowIso(), 'devMode' => Env::dev(), 'service' => ['launched' => Db::serviceLaunched(), 'seasonOpen' => Db::seasonOpen(Time::pragueToday(), (int) ($this->config['salesPolicy']['bookingDaysAhead'] ?? 0))]]));
         if ($match('#^/reviry/([a-z0-9-]+)/availability$#') && $method === 'GET') return self::json(200, $svc->availability($m[1]));
         // Mapa revíru (veřejná): zakreslené plochy a body.
         if ($match('#^/maps/([a-z0-9-]+)$#') && $method === 'GET') {

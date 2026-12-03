@@ -240,23 +240,24 @@ final class Accounts
     }
 
     // ---------- registrace a přihlášení ----------
-    // Kdo se smí přihlásit: správa vždy; rybáři jen po spuštění služby a při otevřené sezoně.
-    private static function closedReason(): ?array
+    // Kdo se smí přihlásit: správa vždy; rybáři jen po spuštění služby a když je otevřená sezona dnes nebo v okně
+    // prodeje dopředu (sezona od soboty – registrovat se a kupovat jde už ve čtvrtek).
+    private function closedReason(): ?array
     {
         if (!Db::serviceLaunched()) return ['service_not_launched', self::NOT_LAUNCHED];
-        if (!Db::seasonOpen(Time::pragueToday())) return ['season_closed', self::SEASON_CLOSED];
+        if (!Db::seasonOpen(Time::pragueToday(), (int) ($this->app->config['salesPolicy']['bookingDaysAhead'] ?? 0))) return ['season_closed', self::SEASON_CLOSED];
         return null;
     }
 
-    private static function requireLaunchedFor(array $user): void
+    private function requireLaunchedFor(array $user): void
     {
-        $closed = self::isStaff($user) ? null : self::closedReason();
+        $closed = self::isStaff($user) ? null : $this->closedReason();
         if ($closed) throw new ApiError(409, $closed[0], $closed[1]);
     }
 
     public function register(array $input): array
     {
-        $closed = self::closedReason();
+        $closed = $this->closedReason();
         if ($closed) throw new ApiError(409, $closed[0], $closed[1]);
         $email = Validate::normalizeEmail(Validate::email($input['email'] ?? null));
         $memberId = Validate::memberId($input['memberId'] ?? null);
@@ -293,7 +294,7 @@ final class Accounts
     {
         return Db::transaction(function () use ($input) {
             [$row, $user] = $this->findAuthToken($input['token'] ?? null, ['verify_email']);
-            self::requireLaunchedFor($user);
+            $this->requireLaunchedFor($user);
             $this->useAuthToken($row);
             $this->markVerified($user);
             $this->audit($user['id'], 'account_verified', 'user', $user['id']);
@@ -307,7 +308,7 @@ final class Accounts
         $user = $email ? $this->userByEmail($email) : null;
         $ok = Security::verifyPassword(Js::s($input['password'] ?? null), $user['password_hash'] ?? Security::dummyHash());
         if (!$user || !$user['password_hash'] || !$ok) throw new ApiError(401, 'invalid_credentials', 'Nesprávný e-mail nebo heslo.');
-        self::requireLaunchedFor($user);
+        $this->requireLaunchedFor($user);
         if (!$user['email_verified_at']) {
             Db::transaction(fn() => $this->sendVerification($user));
             throw new ApiError(403, 'email_not_verified', 'E-mail ještě není ověřený. Poslali jsme vám nový ověřovací odkaz.');
@@ -323,7 +324,7 @@ final class Accounts
     {
         Validate::email($input['email'] ?? null);
         $user = $this->userByEmail($input['email']);
-        if ($user && (self::isStaff($user) || !self::closedReason())) Db::transaction(fn() => $this->queueEmail($user['email'], 'magic_link', Emails::magicLink($this->app->config, $this->link('login', $this->issueAuthToken($user, 'magic_link')), self::TOKEN_MINUTES['magic_link'])));
+        if ($user && (self::isStaff($user) || !$this->closedReason())) Db::transaction(fn() => $this->queueEmail($user['email'], 'magic_link', Emails::magicLink($this->app->config, $this->link('login', $this->issueAuthToken($user, 'magic_link')), self::TOKEN_MINUTES['magic_link'])));
         return ['sent' => true];
     }
 
@@ -331,7 +332,7 @@ final class Accounts
     {
         return Db::transaction(function () use ($input) {
             [$row, $user] = $this->findAuthToken($input['token'] ?? null, ['magic_link']);
-            self::requireLaunchedFor($user);
+            $this->requireLaunchedFor($user);
             $this->checkOtp($user, $input['otp'] ?? null); // při chybě kódu odkaz zůstává platný
             $this->useAuthToken($row);
             $this->markVerified($user); // odkaz z e-mailu prokazuje vlastnictví adresy
@@ -343,7 +344,7 @@ final class Accounts
     {
         Validate::email($input['email'] ?? null);
         $user = $this->userByEmail($input['email']);
-        if ($user && (self::isStaff($user) || !self::closedReason())) Db::transaction(fn() => $this->queueEmail($user['email'], 'password_reset', Emails::passwordReset($this->app->config, $this->link('reset', $this->issueAuthToken($user, 'password_reset')), self::TOKEN_MINUTES['password_reset'])));
+        if ($user && (self::isStaff($user) || !$this->closedReason())) Db::transaction(fn() => $this->queueEmail($user['email'], 'password_reset', Emails::passwordReset($this->app->config, $this->link('reset', $this->issueAuthToken($user, 'password_reset')), self::TOKEN_MINUTES['password_reset'])));
         return ['sent' => true];
     }
 
@@ -352,7 +353,7 @@ final class Accounts
         $newPassword = self::validPassword($input['password'] ?? null);
         return Db::transaction(function () use ($input, $newPassword) {
             [$row, $user] = $this->findAuthToken($input['token'] ?? null, ['password_reset', 'invite']);
-            self::requireLaunchedFor($user);
+            $this->requireLaunchedFor($user);
             $this->checkOtp($user, $input['otp'] ?? null);
             $this->useAuthToken($row);
             Db::exec('UPDATE {p}users SET password_hash = ?, updated_at = ? WHERE id = ?', Security::hashPassword($newPassword), Time::nowIso(), $user['id']);

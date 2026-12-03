@@ -257,7 +257,7 @@ async function handleApi(req, res, url, ip) {
   const user = ctx?.user || null;
 
   if (pathname === "/api/config" && method === "GET") {
-    return send(res, 200, publicConfig(config, { today: time.pragueToday(), now: time.now().toISOString(), devMode: DEV, service: { launched: serviceLaunched(db), seasonOpen: seasonOpen(db, time.pragueToday()) } }));
+    return send(res, 200, publicConfig(config, { today: time.pragueToday(), now: time.now().toISOString(), devMode: DEV, service: { launched: serviceLaunched(db), seasonOpen: seasonOpen(db, time.pragueToday(), config.salesPolicy?.bookingDaysAhead || 0) } }));
   }
   // Mapa revíru (veřejná): zakreslené plochy a body.
   if ((m = pathname.match(/^\/api\/maps\/([a-z0-9-]+)$/)) && method === "GET") {

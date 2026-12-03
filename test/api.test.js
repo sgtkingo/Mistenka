@@ -1049,6 +1049,15 @@ test("sezona: prodává se jen v otevřené sezoně; revír bez sezony je zavře
   const season = await call("POST", "/manage/seasons", { body: { name: "Sezona 2026", revirId: "revir-a", opensOn: "2026-06-12", closesOn: "2026-12-31" }, session });
   assert.equal(season.status, 201, JSON.stringify(season.data));
   assert.equal(season.data.season.state, "upcoming");
+  // Sezona začne za 2 dny, prodej dopředu 3 dny: rybář se registruje a přihlásí už teď (kupuje dopředu).
+  assert.equal((await call("POST", "/auth/login", { body: { email: fisher.email, password: fisher.password } })).status, 200, "přihlášení v okně prodeje dopředu");
+  assert.equal((await call("GET", "/config")).data.service.seasonOpen, true);
+  // Sezona až za 4 dny (mimo okno prodeje dopředu): zavřeno.
+  const seasonBody = { name: "Sezona 2026", revirId: "revir-a", closesOn: "2026-12-31" };
+  await call("PUT", `/manage/seasons/${season.data.season.id}`, { body: { ...seasonBody, opensOn: "2026-06-14" }, session });
+  assert.equal((await call("POST", "/auth/login", { body: { email: fisher.email, password: fisher.password } })).data.code, "season_closed");
+  assert.equal((await call("GET", "/config")).data.service.seasonOpen, false);
+  await call("PUT", `/manage/seasons/${season.data.season.id}`, { body: { ...seasonBody, opensOn: "2026-06-12" }, session });
   const days = (await call("GET", "/reviry/revir-a/availability")).data.days;
   assert.equal(days[0].closed, true);
   assert.equal(days[0].available, 0);

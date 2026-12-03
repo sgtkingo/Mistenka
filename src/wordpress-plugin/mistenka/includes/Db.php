@@ -211,10 +211,11 @@ final class Db
         return (string) self::metaGet('service_launched_at') !== '';
     }
 
-    // Je dnes otevřená některá sezona? Při uzavřené sezoně se přihlásí jen správci a admini.
-    public static function seasonOpen(string $today): bool
+    // Je otevřená některá sezona v období today … today + daysAhead (okno prodeje dopředu)? Rybáři se pak smí
+    // registrovat a přihlásit – i když sezona začíná až za pár dní a dnes se kupuje dopředu.
+    public static function seasonOpen(string $today, int $daysAhead = 0): bool
     {
-        return (bool) self::val('SELECT 1 FROM {p}seasons WHERE deleted_at IS NULL AND opens_on <= ? AND (closes_on IS NULL OR closes_on >= ?) LIMIT 1', $today, $today);
+        return (bool) self::val('SELECT 1 FROM {p}seasons WHERE deleted_at IS NULL AND opens_on <= ? AND (closes_on IS NULL OR closes_on >= ?) LIMIT 1', Time::addDays($today, $daysAhead), $today);
     }
 
     public static function markLaunched(string $at): void
