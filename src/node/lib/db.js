@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 
-const SCHEMA_VERSION = 19;
+const SCHEMA_VERSION = 20;
 
 // Sloupce tabulky users (sdílí vytvoření i migrace).
 const USERS_COLUMNS = `
@@ -19,6 +19,7 @@ const USERS_COLUMNS = `
       totp_secret TEXT,                        -- base32, 2FA (TOTP)
       totp_enabled_at TEXT,
       totp_last_step INTEGER,                  -- ochrana proti opakovanému použití kódu
+      totp_recovery TEXT,                      -- JSON pole SHA-256 nepoužitých záložních kódů 2FA
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL`;
 const USERS_COPY = "id, email, email_verified_at, password_hash, first_name, last_name, birth_date, member_id, roles, totp_secret, totp_enabled_at, totp_last_step, created_at, updated_at";
@@ -116,6 +117,8 @@ function openDatabase(dataDir, { autoRecover = true } = {}) {
   // Migrace 18 -> 19: hlídání nereálných měr a vah (podezřelá místenka, důvod u úlovku).
   addColumns("tickets", [["suspicious", "INTEGER NOT NULL DEFAULT 0"], ["suspicion_cleared_at", "TEXT"], ["suspicion_cleared_by", "INTEGER"], ["suspicion_note", "TEXT"]]);
   addColumns("catches", [["suspect", "TEXT"]]);
+  // Migrace 19 -> 20: záložní kódy 2FA.
+  addColumns("users", [["totp_recovery", "TEXT"]]);
   // Migrace 4 -> 5: zadržení místenky porybným.
   for (const [column, definition] of [["seized_at", "TEXT"], ["seized_by", "INTEGER"], ["seized_reason", "TEXT"], ["seized_place", "TEXT"]]) {
     if (ticketColumns.length && !ticketColumns.includes(column)) db.exec(`ALTER TABLE tickets ADD COLUMN ${column} ${definition}`);

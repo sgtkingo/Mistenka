@@ -188,7 +188,9 @@ final class App
     {
         $s = $result['session'];
         header('Set-Cookie: ' . self::SESSION_COOKIE . '=' . $s['token'] . '; Max-Age=' . $s['maxAgeSeconds'] . '; ' . $this->cookieAttrs(), false);
-        return self::json(200, ['user' => $result['user'], 'csrf' => $s['csrf']]);
+        // Další pole výsledku (záložní kódy z průvodce) jdou do odpovědi, token relace jen do cookie.
+        $extra = array_diff_key($result, ['user' => 1, 'session' => 1]);
+        return self::json(200, ['user' => $result['user'], 'csrf' => $s['csrf']] + $extra);
     }
 
     private function clearCookie(): void
@@ -363,6 +365,7 @@ final class App
         if ($path === '/me/2fa/setup' && $method === 'POST') return self::json(200, $acc->twoFactorSetup($ctx));
         if ($path === '/me/2fa/enable' && $method === 'POST') return self::json(200, $acc->twoFactorEnable($ctx, self::body($request)));
         if ($path === '/me/2fa/disable' && $method === 'POST') return self::json(200, $acc->twoFactorDisable($ctx, self::body($request)));
+        if ($path === '/me/2fa/recovery-codes' && $method === 'POST') return self::json(200, $acc->twoFactorRecoveryCodes($ctx, self::body($request)));
 
         // ---------- porybný ----------
         if ($match('#^/warden/tickets/([^/]+)$#') && $method === 'GET') return self::json(200, $svc->wardenCheck($m[1], $acc->requireWarden($ctx)));

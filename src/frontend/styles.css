@@ -640,3 +640,17 @@ th .info-tip::after{bottom:auto;top:calc(100% + 8px);left:auto;right:-6px;transf
 .github-fields .field-help{margin:4px 0 0}
 @media (max-width:640px){.github-fields{grid-template-columns:1fr}.github-facts>div{grid-template-columns:1fr;gap:2px}}
 .fio-card-test{border-color:#f0c48a;background:#fffaf2}
+.recovery-toggle{display:block;margin:6px 0 0;font-size:12.5px}
+.otp-input[data-mode=recovery]{letter-spacing:.06em;max-width:230px}
+.secret-row{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:12px}.secret-row .secret{margin-bottom:0}
+.no-phone{margin:0 0 14px;border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:#fafcfb}
+.no-phone summary{cursor:pointer;font-weight:600;color:var(--blue)}
+.no-phone ul{margin:8px 0;padding-left:18px;line-height:1.5}.no-phone li+li{margin-top:6px}.no-phone p{margin:8px 0}
+.recovery-state{display:flex;align-items:center;gap:10px;font-size:13px;margin:-4px 0 14px;flex-wrap:wrap}
+.recovery-codes{border:1px solid #f0c48a;background:#fffaf2;border-radius:10px;padding:14px 16px;font-size:13.5px}
+.recovery-title{margin:0 0 4px}
+.recovery-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 24px;margin:12px 0;padding-left:26px;font-size:15px}
+.recovery-list code{font-family:"JetBrains Mono",ui-monospace,Consolas,monospace;letter-spacing:.04em}
+.recovery-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.recovery-saved{display:flex;align-items:center;gap:8px;margin:4px 0 10px;font-weight:600}
+@media (max-width:480px){.recovery-list{grid-template-columns:1fr}}

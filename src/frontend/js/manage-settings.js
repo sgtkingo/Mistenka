@@ -193,7 +193,7 @@
           <p class="fio-help">Token vygenerujte v internetovém bankovnictví Fio (Nastavení → API) <b>jen pro čtení</b>. Uloží se zašifrovaný a už se nezobrazí; uložení i smazání potvrdíte kódem 2FA a admini dostanou e-mail.${test ? " Token testu musí být <b>jiný než provozní</b> (ke stejnému nebo jinému účtu) – zarážka stahování patří tokenu, se stejným by si provoz a test platby rozebraly. Nové založení testovací databáze ho smaže." : ""}</p>
         </div>`;
       const withOtp = async (button, token, message) => {
-        const otp = window.prompt("Kód z ověřovací aplikace (2FA):");
+        const otp = window.prompt("Kód z ověřovací aplikace (2FA), nebo záložní kód:");
         if (otp === null) return;
         button.disabled = true;
         try { await api("/manage/settings/fio-token", { method: "PUT", body: { token, otp: otp.trim() } }); showToast(message, "success"); loadFio(); }

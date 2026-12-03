@@ -213,6 +213,7 @@ Sada oprávnění (`roles: ["member", …]`), ne žebříček. `member` má kaž
 | `admin` | `admin` | jako `manager` + přidělování rolí `manager`/`admin` |
 
 - Admin **musí** mít zapnutou 2FA; bez ní vrací všechny `/manage/*` `403 mfa_required` a `user.mfaRequired = true`. Pro ostatní je 2FA volitelná, ale když ji mají zapnutou, kód je povinný při každém přihlášení (heslem, odkazem, obnovou hesla).
+- **Záložní kódy 2FA**: při zapnutí 2FA (i v průvodci založením admina) vrátí server jednou 10 jednorázových kódů `abcde-fghjk` (ukládá se jen SHA-256, sloupec `users.totp_recovery`). Záložní kód jde zadat všude místo kódu z aplikace (`otp` – přihlášení, potvrzení citlivých akcí, vypnutí 2FA, nové kódy); pozná se podle délky 10 znaků (velikost písmen, mezery a pomlčky nehrají roli). Po použití se smaže, audit `recovery_code_used` a e-mail uživateli `recovery_code_used`. Nová sada (`POST /me/2fa/recovery-codes`) zneplatní starou (audit `recovery_codes_generated`). Ověřovací aplikace nemusí být v telefonu (klíč jde zadat ručně, např. YubiKey + Yubico Authenticator, KeePassXC, rozšíření prohlížeče).
 - Posledního admina nelze odebrat ani smazat (`409 last_admin`). Role kromě `member` lze dát jen účtu s ověřeným e-mailem (`409 user_not_verified`).
 - Prvního admina zakládá **průvodce prvním spuštěním** (viz níže); ve WordPressu odkaz na průvodce vygeneruje administrátor webu v Nastavení → Místenka.
 - **Účet jen pro správu:** `memberId` a `birthDate` jsou u účtu s rolí `manager`/`admin` volitelné (`staffOnly: true`, když číslo legitimace chybí). Běžný uživatel je mít musí. Správce si je může doplnit a pak z účtu kupovat místenky.
@@ -243,7 +244,7 @@ Dokud neexistuje žádný admin, server při startu vypíše do konzole jednorá
 | --- | --- | --- |
 | `GET /setup` | – | `{ needed }` |
 | `POST /setup/2fa` | `{ token }` | `{ secret, otpauthUrl }`; `400 invalid_setup_token`, `404 setup_closed` |
-| `POST /setup` | `{ token, email, firstName, lastName, password, otp }` | `{ user, csrf }` + cookie; `400 invalid_otp`, `weak_password`, …; `409 two_factor_not_setup`, `email_taken`; `404 setup_closed` |
+| `POST /setup` | `{ token, email, firstName, lastName, password, otp }` | `{ user, csrf, recoveryCodes }` + cookie; `400 invalid_otp`, `weak_password`, …; `409 two_factor_not_setup`, `email_taken`; `404 setup_closed` |
 
 ### Endpointy účtu
 
@@ -268,8 +269,9 @@ Dokud neexistuje žádný admin, server při startu vypíše do konzole jednorá
 | `GET /me/stats` 👤 | – | `{ visits, returned, catches, totalWeight, avgLength, successRate, biggest, heaviest, bestTrip, species: [{ species, count, maxLength }], years: [{ year, visits, catches }] }` – osobní statistika z vystavených místenek účtu, jejichž den lovu nastal. `biggest`/`heaviest`: `{ species, length, weight, date, revir, subdistrict }`; `bestTrip` (nejvíc úlovků): `{ date, revir, subdistrict, catches, weight, avgLength }`; `avgLength` = průměrná délka úlovků v cm; `successRate` = % odevzdaných místenek s úlovkem (null bez odevzdání) |
 | `GET /me/community` 👤 | – | `{ lastDay, biggest, bestTrip }` – „Jak se posledně dařilo ostatním?“, bez osobních údajů, za všechny revíry. `lastDay` = poslední den lovu před dneškem s odevzdanými místenkami: `{ date, anglers, catches, totalWeight, avgPerAngler, avgLength, successRate, maxLength, maxPerTicket, recordDayCatches }` (null bez dat). `biggest`: `{ species, length, weight, date, revir, subdistrict }`; `bestTrip` (nejvíc úlovků, při shodě vyšší hmotnost): `{ date, revir, subdistrict, catches, weight, avgLength }` |
 | `POST /me/2fa/setup` 👤 | – | `{ secret, otpauthUrl }` (TOTP, SHA-1, 6 číslic, 30 s); `409 two_factor_enabled` |
-| `POST /me/2fa/enable` 👤 | `{ otp }` | `{ user }`; `400 invalid_otp`, `409 two_factor_not_setup` |
-| `POST /me/2fa/disable` 👤 | `{ otp }` | `{ user }`; admin → `409 two_factor_required` |
+| `POST /me/2fa/enable` 👤 | `{ otp }` | `{ user, recoveryCodes }` (10 záložních kódů, zobrazí se jen teď); `400 invalid_otp`, `409 two_factor_not_setup` |
+| `POST /me/2fa/disable` 👤 | `{ otp }` (kód z aplikace nebo záložní) | `{ user }`; `400 invalid_otp`; admin → `409 two_factor_required` |
+| `POST /me/2fa/recovery-codes` 👤 | `{ otp }` (kód z aplikace nebo záložní) | `{ user, recoveryCodes }` – nová sada, stará přestane platit; `400 invalid_otp`, `409 two_factor_disabled` |
 | `GET /manage/users?q=&role=` 🛠 | – | `{ users: [<StaffUser>], counts: { admin, manager, warden, member } }` (max. 100, hledá v e-mailu, jménu a čísle legitimace; `role` = `admin` \| `manager` \| `warden` – účty s touto rolí, `member` – rybáři bez další role; jinak `400 invalid_roles`) |
 | `POST /manage/users` 🛠 (jen admin) | `{ email, firstName, lastName, roles: ["manager"] \| ["admin"] }` | `201 { user: <StaffUser> }` – účet jen pro správu s ověřeným e-mailem; pozvaný dostane e-mail `staff_invite` s odkazem `account.html#invite=<token>` (72 h), heslo nastaví přes `POST /auth/password-reset/confirm`; `400 invalid_roles`, `403 forbidden_role`, `409 email_taken` |
 | `GET /manage/violations` 🛠 | – | `{ violations: [{ id, code, date, memberId, holder, label, period, from, to, count, maxCount, createdAt, blocked }] }` (posledních 200) |
@@ -283,9 +285,9 @@ Dokud neexistuje žádný admin, server při startu vypíše do konzole jednorá
 ```jsonc
 // User
 { "id": 7, "email": "eva@example.cz", "firstName": "Eva", "lastName": "Nováková", "birthDate": "1988-02-03", "memberId": "12345678",
-  "staffOnly": false, "roles": ["member", "warden"], "emailVerified": true, "hasPassword": true, "twoFactor": false, "mfaRequired": false,
+  "staffOnly": false, "roles": ["member", "warden"], "emailVerified": true, "hasPassword": true, "twoFactor": false, "recoveryCodesLeft": null, "mfaRequired": false,
   "wardenRequest": null /* poslední žádost „Jsem porybný“: { id, status: "pending" | "approved" | "rejected", createdAt, decidedAt, decisionNote } */, "createdAt": "…" }
-// StaffUser = User bez birthDate, hasPassword, mfaRequired a wardenRequest
+// StaffUser = User bez birthDate, hasPassword, mfaRequired, wardenRequest a recoveryCodesLeft
 ```
 
 ## Notifikace
@@ -324,7 +326,7 @@ Portál → **Admin → Emailoví klienti**. Organizace může mít víc poštov
 | Skupina | E-maily |
 | --- | --- |
 | `tickets` – Místenky | `payment_instructions`, `ticket_issued`, `return_reminder`, `ticket_closed`, `ticket_seized`, `ticket_cancelled`, `catches_corrected`, `closure_notice`, `member_blocked` |
-| `accounts` – Účty | `account_verify`, `account_exists`, `magic_link`, `password_reset`, `email_change`, `staff_invite`, `account_deleted`, `warden_request_approved`, `warden_request_rejected` |
+| `accounts` – Účty | `account_verify`, `account_exists`, `magic_link`, `password_reset`, `email_change`, `staff_invite`, `account_deleted`, `recovery_code_used`, `warden_request_approved`, `warden_request_rejected` |
 | `notices` – Upozornění správců | `warden_request`, `seizure_notice`, `limit_exceeded`, `season_report`, `payment_settings_changed`, `database_auto_restored` |
 | `bugs` – Hlášení chyb | `bug_report` (všem adminům) |
 
@@ -664,6 +666,7 @@ V tomto pořadí; Node je spouští v intervalu, WordPress cron hostingu přes `
 | `warden_request` | žádost „Jsem porybný“, příjemcům upozornění správcům | `request.html#t=<token>&a=approve\|reject`, `manage.html#notifications` |
 | `warden_request_approved` / `_rejected` | správce žádost vyřídil (žadateli) | – |
 | `account_deleted` | smazání účtu | – |
+| `recovery_code_used` | použit záložní kód 2FA (kolik zbývá) | `account.html` |
 
 Odesílají se přes frontu (tabulka `email_outbox`, sloupec `sender` = přes který účet odešel; detail místenky ho ukazuje). Odcházejí výhradně přes SMTP účet skupiny (viz E-mailoví klienti); skupina bez odesílatele počká. E-maily vzniklé během požadavku odejdou hned po odeslání odpovědi (WordPress), ostatní plánovanou úlohou. Neúspěšné odeslání se zkusí znovu (WordPress nejvýš jednou za hodinu, e-maily starší 7 dní se už neposílají).
 

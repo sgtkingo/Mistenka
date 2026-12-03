@@ -28,19 +28,20 @@
       </form>
 
       <form id="twoFactorForm" class="auth-form hidden" novalidate>
-        <p class="panel-intro">Admin musí mít dvoufázové ověření. Při každém přihlášení zadáte kromě hesla i kód z mobilní aplikace.</p>
+        <p class="panel-intro">Admin musí mít dvoufázové ověření. Při každém přihlášení zadáte kromě hesla i kód z ověřovací aplikace – v telefonu, v počítači nebo s klíčenkou.</p>
         <div class="two-factor-setup">
           <div class="qr-holder" id="qrHolder"></div>
           <div>
-            <p>1. Naskenujte QR kód aplikací (Google Authenticator, Microsoft Authenticator, Aegis…), nebo zadejte klíč ručně:</p>
-            <code class="secret" id="secret"></code>
+            <div id="twoFactorKey"></div>
             <p>2. Opište šestimístný kód z aplikace:</p>
             <input id="otp" class="otp-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456">
           </div>
         </div>
+        <p class="field-help">Po založení dostanete záložní kódy pro případ, že ověřovací aplikaci nebudete mít po ruce.</p>
         <button class="primary-button full-width" type="submit">Založit admina</button>
         <button class="text-button" type="button" id="backToDetails">← Zpět k údajům</button>
       </form>
+      <div id="recoveryBox" class="hidden"></div>
     </section>
   </main>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>

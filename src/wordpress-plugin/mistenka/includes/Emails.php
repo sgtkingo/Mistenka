@@ -509,6 +509,14 @@ final class Emails
         return self::accountMail($config, "Místenka – pozvánka do správy ({$roleLabel})", 'Pozvánka do správy Místenky', "Byli jste pozváni jako {$roleLabel} organizace {$config['organization']['shortName']}. Kliknutím na tlačítko si nastavíte heslo a přihlásíte se.", $link, 'Nastavit heslo', $minutes, 'Pokud pozvánku nečekáte, zprávu ignorujte – bez nastavení hesla se účet nepoužije.');
     }
 
+    // Upozornění na použitý záložní kód 2FA (kdyby ho použil někdo jiný, uživatel to hned ví).
+    public static function recoveryCodeUsed(array $config, int $left, string $link): array
+    {
+        return self::accountMail($config, 'Místenka – použit záložní kód', 'Byl použit záložní kód',
+            'Ve vašem účtu byl právě použit jeden ze záložních kódů dvoufázového ověření. ' . ($left ? "Nepoužitých kódů zbývá: {$left}." : 'Už vám nezbývá žádný – v účtu si vygenerujte nové.'),
+            $link, 'Otevřít účet', null, 'Pokud jste kód nepoužili vy, ihned si změňte heslo, v účtu vygenerujte nové záložní kódy a dejte vědět adminovi organizace.');
+    }
+
     public static function accountDeleted(array $config): array
     {
         return self::accountMail($config, 'Místenka – účet byl smazán', 'Váš účet byl smazán', 'Účet a jeho přihlašovací údaje jsme smazali. Vystavené místenky uchováváme po dobu stanovenou pro evidenci, už ale nejsou spojené s účtem.', null, '', null, 'Pokud jste účet nemazali vy, kontaktujte prosím organizaci.');

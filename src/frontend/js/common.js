@@ -462,15 +462,100 @@
     } catch { /* není odkaz */ }
     return /^[A-Z0-9]{6}$/i.test(value) ? value.toUpperCase() : "";
   }
+  // ---------- 2FA: klíč, záložní kódy ----------
+  const formatRecoveryCode = (raw) => { const c = raw.slice(0, 10); return c.length > 5 ? `${c.slice(0, 5)}-${c.slice(5)}` : c; };
+  // Pole kódu 2FA: šestimístný kód z aplikace, nebo záložní kód „abcde-fghjk“ (přepínač pod polem).
+  function setRecoveryMode(input, on) {
+    input.dataset.mode = on ? "recovery" : "";
+    input.inputMode = on ? "text" : "numeric";
+    input.maxLength = on ? 11 : 6;
+    input.placeholder = on ? "abcde-fghjk" : "123456";
+    input.autocomplete = on ? "off" : "one-time-code";
+    const toggle = document.querySelector(`[data-recovery-for="${input.id}"]`);
+    if (toggle) toggle.textContent = on ? "Použít kód z aplikace" : RECOVERY_TOGGLE;
+  }
+  const RECOVERY_TOGGLE = "Nemáte aplikaci u sebe? Použít záložní kód";
+  const recoveryToggle = (inputId) => `<button class="text-button recovery-toggle" type="button" data-recovery-for="${inputId}">${RECOVERY_TOGGLE}</button>`;
+  document.addEventListener("click", (event) => {
+    const toggle = event.target.closest?.("[data-recovery-for]");
+    const input = toggle && document.getElementById(toggle.dataset.recoveryFor);
+    if (!input) return;
+    setRecoveryMode(input, input.dataset.mode !== "recovery");
+    input.value = "";
+    input.focus();
+  });
+  document.addEventListener("click", async (event) => {
+    const button = event.target.closest?.("[data-copy]");
+    if (!button) return;
+    try { await navigator.clipboard.writeText(button.dataset.copy); showToast("Zkopírováno.", "success"); }
+    catch { showToast("Kopírování se nepovedlo – označte text a zkopírujte ho ručně.", "warning"); }
+  });
+
+  // Klíč pro ruční zadání do ověřovací aplikace a nápověda pro ty, kdo nemají chytrý telefon.
+  const twoFactorKeyHtml = (secret) => `<p>1. Přidejte účet do ověřovací aplikace – v telefonu naskenujte QR kód (Google Authenticator, Microsoft Authenticator, Aegis…), jinde zadejte klíč ručně:</p>
+    <div class="secret-row"><code class="secret">${esc(secret.replace(/(.{4})/g, "$1 ").trim())}</code><button class="text-button" type="button" data-copy="${esc(secret)}">Kopírovat klíč</button></div>
+    <details class="no-phone"><summary>Nemáte chytrý telefon?</summary>
+      <p>Ověřovací aplikace nemusí být v telefonu. Stačí jedna z těchto možností – v každé zvolte ruční přidání účtu a vložte klíč výše:</p>
+      <ul>
+        <li><b>Klíčenka YubiKey 5 + aplikace <a href="https://www.yubico.com/products/yubico-authenticator/" target="_blank" rel="noopener">Yubico Authenticator</a></b> (Windows, macOS, Linux; klíčenka cca 1 500 Kč) – nejbezpečnější: klíč zůstane v klíčence a kód se ukáže, jen když je zasunutá.</li>
+        <li><b><a href="https://keepassxc.org/" target="_blank" rel="noopener">KeePassXC</a></b> (zdarma) – správce hesel v počítači; u záznamu zvolte <i>TOTP → Nastavit TOTP</i>.</li>
+        <li><b>Rozšíření prohlížeče <a href="https://authenticator.cc/" target="_blank" rel="noopener">Authenticator</a></b> (zdarma; Chrome, Edge, Firefox) – kód se ukáže po kliknutí na ikonu rozšíření.</li>
+      </ul>
+      <p class="field-help">Klíč nikomu neposílejte – kdo ho zná, vytvoří si stejné kódy. Po zapnutí dostanete i záložní kódy pro případ ztráty zařízení.</p>
+    </details>`;
+
+  // Záložní kódy se ukážou jen jednou (server ukládá jen jejich otisk) – stáhnout, vytisknout, zkopírovat.
+  function recoveryCodesHtml(codes, { doneLabel = "", replaced = false } = {}) {
+    return `<div class="recovery-codes">
+      <p class="recovery-title"><b>Záložní kódy</b> – uložte si je hned, znovu se nezobrazí.</p>
+      <p class="field-help">Každý kód platí jednou. Zadáte ho místo kódu z aplikace, když nemáte po ruce telefon, počítač ani klíčenku s ověřovací aplikací. Vytiskněte si je, nebo je uložte jinam než do zařízení s aplikací.${replaced ? " <b>Dřívější záložní kódy tímto přestaly platit.</b>" : ""}</p>
+      <ol class="recovery-list">${codes.map((code) => `<li><code>${esc(code)}</code></li>`).join("")}</ol>
+      <div class="recovery-actions"><button class="secondary-button" type="button" data-recovery-action="download">Stáhnout (.txt)</button><button class="secondary-button" type="button" data-recovery-action="print">Vytisknout</button><button class="secondary-button" type="button" data-copy="${esc(codes.join("\n"))}">Kopírovat</button></div>
+      ${doneLabel ? `<label class="recovery-saved"><input type="checkbox" data-recovery-saved> Kódy mám bezpečně uložené</label><button class="primary-button" type="button" data-recovery-done disabled>${esc(doneLabel)}</button>` : ""}
+    </div>`;
+  }
+  function bindRecoveryCodes(root, codes, { account = "", onDone = null } = {}) {
+    const org = document.title.split("·").pop().trim();
+    const lines = [`Místenka – záložní kódy dvoufázového ověření${account ? ` (${account})` : ""}`, `Vytvořeno: ${new Date().toLocaleString("cs-CZ")}`,
+      "Každý kód lze použít jen jednou, místo kódu z ověřovací aplikace.", "", ...codes.map((code, i) => `${String(i + 1).padStart(2, " ")}. ${code}`)];
+    root.querySelector('[data-recovery-action="download"]')?.addEventListener("click", () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([`${lines.join("\r\n")}\r\n`], { type: "text/plain;charset=utf-8" }));
+      a.download = "mistenka-zalozni-kody.txt";
+      document.body.append(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    });
+    root.querySelector('[data-recovery-action="print"]')?.addEventListener("click", () => {
+      const w = window.open("", "_blank", "width=520,height=700");
+      if (!w) return showToast("Prohlížeč zablokoval okno pro tisk – povolte vyskakovací okna.", "warning");
+      w.document.write(`<!doctype html><meta charset="utf-8"><title>Záložní kódy</title><style>body{font:14px/1.5 sans-serif;margin:24px}h1{font-size:18px;margin:0 0 4px}ol{font:16px/2 monospace}p{margin:0 0 6px;color:#444}</style><h1>Místenka – záložní kódy</h1><p>${esc(account || org)}</p><p>${esc(lines[1])}</p><p>${esc(lines[2])}</p><ol>${codes.map((code) => `<li>${esc(code)}</li>`).join("")}</ol>`);
+      w.document.close();
+      w.focus();
+      w.print();
+    });
+    const saved = root.querySelector("[data-recovery-saved]");
+    const done = root.querySelector("[data-recovery-done]");
+    saved?.addEventListener("change", () => { done.disabled = !saved.checked; });
+    done?.addEventListener("click", () => onDone?.());
+  }
+
   // Nápověda ⓘ po najetí / fokusu (doplňující vysvětlení k poli, sloupci nebo nadpisu).
   const infoTip = (text) => `<span class="info-tip" tabindex="0" role="img" aria-label="${esc(text)}" data-tip="${esc(text)}">i</span>`;
   // Vložení do pole kódu místenky / jednorázového kódu: z PDF se kód kopíruje s mezerami („C C R 3 D 8“),
   // které by se započítaly do maxlength a kód uřízly. Vezmou se jen písmena a číslice (u odkazu kód z ?code=).
+  // Do pole kódu 2FA lze vložit i záložní kód (10 znaků, písmena) – pole se samo přepne.
   document.addEventListener("paste", (event) => {
     const input = event.target.closest?.(".code-input, .otp-input");
     if (!input) return;
     const text = event.clipboardData?.getData("text") || "";
-    const cleaned = input.classList.contains("otp-input") ? text.replace(/\D/g, "").slice(0, 6) : (codeFromQr(text) || text.replace(/[^A-Za-z0-9]/g, "").slice(0, 6).toUpperCase());
+    let cleaned;
+    if (input.classList.contains("otp-input")) {
+      const raw = text.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const recovery = input.dataset.mode === "recovery" || /[a-z]/.test(raw) || raw.length === 10;
+      if (recovery) setRecoveryMode(input, true);
+      cleaned = recovery ? formatRecoveryCode(raw) : raw.slice(0, 6);
+    } else cleaned = codeFromQr(text) || text.replace(/[^A-Za-z0-9]/g, "").slice(0, 6).toUpperCase();
     if (!cleaned) return;
     event.preventDefault();
     input.value = cleaned;
@@ -899,7 +984,7 @@
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", addBugButton); else addBugButton();
 
-  window.Mistenka = { downloadFile, infoTip, icon, rodIcon, hasGps, gpsText, mapyUrl, gpsLink, fishingPlace, gpsPlaces, gpsListHtml, openBugReport, logEvent, qs, qsa, esc, api, ApiError, loadConfig, selectedRevir, revirUrl, czDate, dayInfo, czk, czDateTime, fishingHours, subdistrictLabel, subdistrictTitle, plural, findSpecies, catchProblem, catchOutlier, catchLimits, seasonText, normalizeMemberId, isMemberId, credentialsFor, saveToken, rememberMemberId, qrMatrix, qrSvg, ticketCheckUrl, printTicketSlip, printIssuedTicket, slipData, issuedSlipOptions, showToast, applyBranding, loadSession, setSession, setSessionUser, hasRole, isStaff, renderUserMenu, initUserMenu, ticketState, ROLE_LABELS, parseCzDate, formatCzDate, passwordProblem, limitsHtml, attachSpeciesSuggest, attachQrScanner, attachMemberIdScanner, codeFromQr, memberIdFromBarcode, roleBadge, roleBadges };
+  window.Mistenka = { downloadFile, twoFactorKeyHtml, recoveryCodesHtml, bindRecoveryCodes, recoveryToggle, infoTip, icon, rodIcon, hasGps, gpsText, mapyUrl, gpsLink, fishingPlace, gpsPlaces, gpsListHtml, openBugReport, logEvent, qs, qsa, esc, api, ApiError, loadConfig, selectedRevir, revirUrl, czDate, dayInfo, czk, czDateTime, fishingHours, subdistrictLabel, subdistrictTitle, plural, findSpecies, catchProblem, catchOutlier, catchLimits, seasonText, normalizeMemberId, isMemberId, credentialsFor, saveToken, rememberMemberId, qrMatrix, qrSvg, ticketCheckUrl, printTicketSlip, printIssuedTicket, slipData, issuedSlipOptions, showToast, applyBranding, loadSession, setSession, setSessionUser, hasRole, isStaff, renderUserMenu, initUserMenu, ticketState, ROLE_LABELS, parseCzDate, formatCzDate, passwordProblem, limitsHtml, attachSpeciesSuggest, attachQrScanner, attachMemberIdScanner, codeFromQr, memberIdFromBarcode, roleBadge, roleBadges };
 })();
 
 // Pole s číslem členské legitimace (max. 8 znaků): ponechá jen číslice, aby vložené „1234 5678“ nepřišlo o číslici.

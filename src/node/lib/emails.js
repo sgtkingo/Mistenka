@@ -298,6 +298,10 @@ const passwordReset = (config, { link, minutes }) => accountMail(config, { subje
 const emailChange = (config, { link, minutes }) => accountMail(config, { subject: "Místenka – potvrďte nový e-mail", title: "Potvrďte změnu e-mailu", intro: "Tuto adresu jste zadali jako nový e-mail svého účtu. Změna se projeví po potvrzení.", link, label: "Potvrdit nový e-mail", minutes });
 const staffInvite = (config, { link, minutes, roleLabel }) => accountMail(config, { subject: `Místenka – pozvánka do správy (${roleLabel})`, title: "Pozvánka do správy Místenky", intro: `Byli jste pozváni jako ${roleLabel} organizace ${config.organization.shortName}. Kliknutím na tlačítko si nastavíte heslo a přihlásíte se.`, link, label: "Nastavit heslo", minutes, outro: "Pokud pozvánku nečekáte, zprávu ignorujte – bez nastavení hesla se účet nepoužije." });
 const accountDeleted = (config) => accountMail(config, { subject: "Místenka – účet byl smazán", title: "Váš účet byl smazán", intro: "Účet a jeho přihlašovací údaje jsme smazali. Vystavené místenky uchováváme po dobu stanovenou pro evidenci, už ale nejsou spojené s účtem.", outro: "Pokud jste účet nemazali vy, kontaktujte prosím organizaci." });
+// Upozornění na použitý záložní kód 2FA (kdyby ho použil někdo jiný, uživatel to hned ví).
+const recoveryCodeUsed = (config, { left, link }) => accountMail(config, { subject: "Místenka – použit záložní kód", title: "Byl použit záložní kód",
+  intro: `Ve vašem účtu byl právě použit jeden ze záložních kódů dvoufázového ověření. ${left ? `Nepoužitých kódů zbývá: ${left}.` : "Už vám nezbývá žádný – v účtu si vygenerujte nové."}`,
+  link, label: "Otevřít účet", outro: "Pokud jste kód nepoužili vy, ihned si změňte heslo, v účtu vygenerujte nové záložní kódy a dejte vědět adminovi organizace." });
 
 // Vývojové doručení: e-maily se ukládají jako soubory do data/outbox/ (i ty, které by šly přes SMTP účet).
 function createFileMailer(dir) {
@@ -315,7 +319,7 @@ function createFileMailer(dir) {
   };
 }
 
-const TEMPLATES = { bugReport, paymentInstructions, ticketIssued, returnReminder, ticketClosed, ticketSeized, seizureNotice, limitExceeded, memberBlocked, closureNotice, ticketCancelled, catchesCorrected, paymentSettingsChanged, seasonReport, databaseAutoRestored, testModeChanged, accountVerify, accountExists, magicLink, passwordReset, emailChange, staffInvite, accountDeleted, wardenRequest, wardenRequestDecided };
+const TEMPLATES = { bugReport, paymentInstructions, ticketIssued, returnReminder, ticketClosed, ticketSeized, seizureNotice, limitExceeded, memberBlocked, closureNotice, ticketCancelled, catchesCorrected, paymentSettingsChanged, seasonReport, databaseAutoRestored, testModeChanged, accountVerify, accountExists, magicLink, passwordReset, emailChange, staffInvite, accountDeleted, recoveryCodeUsed, wardenRequest, wardenRequestDecided };
 // V testovacím režimu doplní „[TEST]“ do předmětu a varování do textové verze (HTML ho má z layoutu).
 const withTestNote = (fn) => (config, ...args) => {
   const mail = fn(config, ...args);

@@ -76,4 +76,21 @@ function verifyTotp(secret, code, atMs, lastStep = null) {
 const otpauthUrl = ({ secret, account, issuer }) =>
   `otpauth://totp/${encodeURIComponent(`${issuer}:${account}`)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
 
-module.exports = { sha256, randomToken, hashPassword, verifyPassword, DUMMY_HASH, newTotpSecret, totp, verifyTotp, otpauthUrl, base32Encode, base32Decode };
+// ---------- záložní kódy 2FA ----------
+// Jednorázové kódy pro případ ztráty zařízení s ověřovací aplikací: 10 znaků bez zaměnitelných (0/o, 1/l/i),
+// zobrazené jako „abcde-fghjk“. Ukládá se jen SHA-256. Od šestimístného kódu z aplikace se pozná podle délky.
+const RECOVERY_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+const RECOVERY_COUNT = 10;
+function newRecoveryCodes() {
+  return Array.from({ length: RECOVERY_COUNT }, () => {
+    let code = "";
+    for (let i = 0; i < 10; i++) code += RECOVERY_ALPHABET[crypto.randomInt(RECOVERY_ALPHABET.length)];
+    return `${code.slice(0, 5)}-${code.slice(5)}`;
+  });
+}
+const normalizeRecoveryCode = (code) => String(code ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+const isRecoveryCode = (code) => normalizeRecoveryCode(code).length === 10;
+const hashRecoveryCode = (code) => sha256(`recovery:${normalizeRecoveryCode(code)}`);
+
+module.exports = { sha256, randomToken, hashPassword, verifyPassword, DUMMY_HASH, newTotpSecret, totp, verifyTotp, otpauthUrl, base32Encode, base32Decode,
+  RECOVERY_COUNT, newRecoveryCodes, isRecoveryCode, hashRecoveryCode };

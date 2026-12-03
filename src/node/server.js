@@ -221,7 +221,8 @@ const cookieAttrs = `Path=/; HttpOnly; SameSite=Lax${SECURE_COOKIE ? "; Secure" 
 const sessionCookie = (session) => ({ "Set-Cookie": `${SESSION_COOKIE}=${session.token}; Max-Age=${session.maxAgeSeconds}; ${cookieAttrs}` });
 const clearCookie = { "Set-Cookie": `${SESSION_COOKIE}=; Max-Age=0; ${cookieAttrs}` };
 // Odpověď s novou relací: { user, csrf } + cookie.
-const sendLogin = (res, { user, session }) => send(res, 200, { user, csrf: session.csrf }, sessionCookie(session));
+// Další pole výsledku (záložní kódy z průvodce) jdou do odpovědi, token relace jen do cookie.
+const sendLogin = (res, { user, session, ...extra }) => send(res, 200, { user, csrf: session.csrf, ...extra }, sessionCookie(session));
 // Endpointy, které relaci vytvářejí nebo ji nepotřebují (bez kontroly CSRF).
 const CSRF_EXEMPT = new Set(["/api/auth/login", "/api/auth/register", "/api/auth/verify", "/api/auth/magic-link", "/api/auth/magic", "/api/auth/password-reset", "/api/auth/password-reset/confirm", "/api/auth/email/confirm", "/api/jobs/run", "/api/setup", "/api/setup/2fa", "/api/requests/view", "/api/requests/decide"]);
 
@@ -361,6 +362,7 @@ async function handleApi(req, res, url, ip) {
   if (pathname === "/api/me/2fa/setup" && method === "POST") return send(res, 200, accounts.twoFactorSetup(ctx));
   if (pathname === "/api/me/2fa/enable" && method === "POST") return send(res, 200, accounts.twoFactorEnable(ctx, await readBody(req)));
   if (pathname === "/api/me/2fa/disable" && method === "POST") return send(res, 200, accounts.twoFactorDisable(ctx, await readBody(req)));
+  if (pathname === "/api/me/2fa/recovery-codes" && method === "POST") return send(res, 200, accounts.twoFactorRecoveryCodes(ctx, await readBody(req)));
 
   // ---------- porybný ----------
   if ((m = pathname.match(/^\/api\/warden\/tickets\/([^/]+)$/)) && method === "GET") return send(res, 200, service.wardenCheck(m[1], accounts.requireWarden(ctx)));

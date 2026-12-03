@@ -176,6 +176,8 @@ test("průvodce prvním spuštěním: admin vznikne jen s jednorázovým odkazem
   assert.equal(done.data.user.mfaRequired, false);
   assert.equal(done.data.user.staffOnly, true, "admin nemusí mít rybářské údaje");
   assert.equal(done.data.user.memberId, null);
+  assert.equal(done.data.recoveryCodes.length, 10, "admin dostane rovnou záložní kódy");
+  assert.equal(done.data.user.recoveryCodesLeft, 10);
   assert.equal((await call("GET", "/manage/users", { session })).status, 200, "admin může hned spravovat");
   assert.deepEqual((await call("GET", "/setup")).data, { needed: false });
   assert.equal((await call("POST", "/setup", { body: { ...body, otp: totp(setup.data.secret, T0 + 30_000) } })).data.code, "setup_closed");
@@ -600,6 +602,43 @@ test("2FA: zapnutí, povinný kód při přihlášení, ochrana proti opakován�
   assert.equal((await call("POST", "/auth/magic", { body: { token: magicToken } })).data.code, "otp_required", "2FA platí i pro přihlášení odkazem");
   await setClock(new Date(T0 + 180_000).toISOString());
   assert.equal((await call("POST", "/auth/magic", { body: { token: magicToken, otp: totp(secret, T0 + 180_000) } })).status, 200, "odkaz zůstal platný po chybějícím kódu");
+  await setClock("2026-06-10T08:00:00Z");
+});
+
+test("2FA: záložní kódy – jednorázové, nahradí kód z aplikace, upozornění e-mailem, nová sada zneplatní starou", async () => {
+  await setClock("2026-06-10T08:00:00Z");
+  const account = await verifiedAccount();
+  const setup = await call("POST", "/me/2fa/setup", { session: account.session });
+  await setClock(new Date(T0 + 60_000).toISOString());
+  const enabled = await call("POST", "/me/2fa/enable", { body: { otp: totp(setup.data.secret, T0 + 60_000) }, session: account.session });
+  assert.equal(enabled.status, 200, JSON.stringify(enabled.data));
+  const codes = enabled.data.recoveryCodes;
+  assert.equal(codes.length, 10);
+  assert.ok(codes.every((c) => /^[a-z2-9]{5}-[a-z2-9]{5}$/.test(c)), codes.join(" "));
+  assert.equal(new Set(codes).size, 10);
+  assert.equal(enabled.data.user.recoveryCodesLeft, 10);
+  const loginBody = { email: account.email, password: account.password };
+  assert.equal((await call("POST", "/auth/login", { body: { ...loginBody, otp: "abcde-fghjk" } })).data.code, "invalid_otp");
+  const session = {};
+  const used = await call("POST", "/auth/login", { body: { ...loginBody, otp: ` ${codes[0].toUpperCase().replace("-", " ")} ` }, session });
+  assert.equal(used.status, 200, `záložní kód i s mezerou a velkými písmeny: ${JSON.stringify(used.data)}`);
+  assert.equal(used.data.user.recoveryCodesLeft, 9);
+  assert.equal((await call("POST", "/auth/login", { body: { ...loginBody, otp: codes[0] } })).data.code, "invalid_otp", "záložní kód platí jen jednou");
+  const mail = await lastEmail(account.email, "recovery_code_used");
+  assert.ok(mail && mail.text.includes("zbývá: 9"), mail?.text);
+  // Nová sada (potvrzená i záložním kódem) zneplatní starou.
+  assert.equal((await call("POST", "/me/2fa/recovery-codes", { body: {}, session })).data.code, "invalid_otp");
+  const fresh = await call("POST", "/me/2fa/recovery-codes", { body: { otp: codes[1] }, session });
+  assert.equal(fresh.status, 200, JSON.stringify(fresh.data));
+  assert.equal(fresh.data.recoveryCodes.length, 10);
+  assert.equal(fresh.data.user.recoveryCodesLeft, 10);
+  assert.equal((await call("POST", "/auth/login", { body: { ...loginBody, otp: codes[2] } })).data.code, "invalid_otp", "stará sada neplatí");
+  // Ztracené zařízení: 2FA jde vypnout záložním kódem.
+  const off = await call("POST", "/me/2fa/disable", { body: { otp: fresh.data.recoveryCodes[0] }, session });
+  assert.equal(off.status, 200, JSON.stringify(off.data));
+  assert.equal(off.data.user.twoFactor, false);
+  assert.equal(off.data.user.recoveryCodesLeft, null);
+  assert.equal((await call("POST", "/auth/login", { body: loginBody })).status, 200, "bez 2FA stačí heslo");
   await setClock("2026-06-10T08:00:00Z");
 });
 

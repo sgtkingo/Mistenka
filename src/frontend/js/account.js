@@ -1,5 +1,5 @@
 // Uživatelský portál: přihlášení, registrace a klientská zóna (B1).
-const { qs, qsa, esc, api, loadConfig, czDate, normalizeMemberId, isMemberId, showToast, applyBranding, loadSession, setSession, setSessionUser, isStaff, ticketState, ROLE_LABELS, qrSvg, parseCzDate, formatCzDate, passwordProblem, limitsHtml, plural, icon } = window.Mistenka;
+const { qs, qsa, esc, api, loadConfig, czDate, normalizeMemberId, isMemberId, showToast, applyBranding, loadSession, setSession, setSessionUser, isStaff, ticketState, ROLE_LABELS, qrSvg, parseCzDate, formatCzDate, passwordProblem, limitsHtml, plural, icon, twoFactorKeyHtml, recoveryCodesHtml, bindRecoveryCodes, recoveryToggle } = window.Mistenka;
 
 let user = null;
 let pendingMagicToken = "";
@@ -388,26 +388,53 @@ qs("#passwordForm").addEventListener("submit", (event) => {
   });
 });
 
+// Záložní kódy (ukážou se jen jednou), po potvrzení „uloženo“ se vrátí do přehledu.
+function showRecoveryCodes(codes, onDone, replaced = false) {
+  const box = qs("#twoFactor");
+  box.innerHTML = recoveryCodesHtml(codes, { doneLabel: "Hotovo", replaced });
+  bindRecoveryCodes(box, codes, { account: user.email, onDone });
+  box.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
 function renderTwoFactor(setup = null) {
   const box = qs("#twoFactor");
   if (user.twoFactor) {
     const required = user.roles.includes("admin");
-    box.innerHTML = `<div class="two-factor-state"><span class="badge badge-ok">Zapnuto</span><span>Dvoufázové ověření chrání váš účet kódem z aplikace.</span></div>${required ? '<p class="field-help">Admin musí mít dvoufázové ověření zapnuté.</p>' : `<div class="code-row"><input id="disableOtp" class="otp-input" inputmode="numeric" maxlength="6" placeholder="Kód z aplikace"><button class="secondary-button" type="button" id="disable2fa">Vypnout</button></div>`}`;
+    const left = user.recoveryCodesLeft ?? 0;
+    const [tone, note] = left === 0 ? ["bad", "Nemáte žádné – při ztrátě zařízení s aplikací byste se do účtu nedostali. Vygenerujte si je."]
+      : left <= 3 ? ["warn", "Docházejí – vygenerujte si nové."] : ["ok", "Pro případ, že nebudete mít ověřovací aplikaci po ruce."];
+    box.innerHTML = `<div class="two-factor-state"><span class="badge badge-ok">Zapnuto</span><span>Dvoufázové ověření chrání váš účet kódem z ověřovací aplikace.</span></div>
+      <div class="recovery-state"><span class="badge badge-${tone}">Záložní kódy: ${left}</span><span>${note}</span></div>
+      <p class="field-help">Pro nové záložní kódy${required ? "" : " nebo vypnutí"} zadejte kód z aplikace:</p>
+      <div class="code-row"><input id="twoFactorOtp" class="otp-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"><button class="secondary-button" type="button" id="newRecovery">Nové záložní kódy</button>${required ? "" : '<button class="secondary-button" type="button" id="disable2fa">Vypnout</button>'}</div>
+      ${recoveryToggle("twoFactorOtp")}${required ? '<p class="field-help">Admin musí mít dvoufázové ověření zapnuté.</p>' : ""}`;
+    const otp = () => qs("#twoFactorOtp").value.trim();
+    qs("#newRecovery").addEventListener("click", (event) => busy(event.currentTarget, async () => {
+      try {
+        const result = await api("/me/2fa/recovery-codes", { method: "POST", body: { otp: otp() } });
+        user = result.user;
+        showRecoveryCodes(result.recoveryCodes, () => renderTwoFactor(), true);
+      } catch (error) { showToast(error.message, "error"); }
+    }));
     qs("#disable2fa")?.addEventListener("click", (event) => busy(event.currentTarget, async () => {
-      try { user = (await api("/me/2fa/disable", { method: "POST", body: { otp: qs("#disableOtp").value.trim() } })).user; renderTwoFactor(); showToast("Dvoufázové ověření vypnuto.", "success"); }
+      try { user = (await api("/me/2fa/disable", { method: "POST", body: { otp: otp() } })).user; renderTwoFactor(); showToast("Dvoufázové ověření vypnuto.", "success"); }
       catch (error) { showToast(error.message, "error"); }
     }));
     return;
   }
   if (setup) {
-    box.innerHTML = `<div class="two-factor-setup"><div class="qr-holder">${qrSvg(setup.otpauthUrl, "QR kód pro ověřovací aplikaci")}</div><div><p>1. Naskenujte QR kód aplikací (Google Authenticator, Microsoft Authenticator, Aegis…), nebo zadejte klíč ručně:</p><code class="secret">${esc(setup.secret.replace(/(.{4})/g, "$1 ").trim())}</code><p>2. Opište šestimístný kód z aplikace:</p><div class="code-row"><input id="enableOtp" class="otp-input" inputmode="numeric" maxlength="6" placeholder="123456"><button class="primary-button" type="button" id="enable2fa">Zapnout</button></div></div></div>`;
+    box.innerHTML = `<div class="two-factor-setup"><div class="qr-holder">${qrSvg(setup.otpauthUrl, "QR kód pro ověřovací aplikaci")}</div><div>${twoFactorKeyHtml(setup.secret)}<p>2. Opište šestimístný kód z aplikace:</p><div class="code-row"><input id="enableOtp" class="otp-input" inputmode="numeric" maxlength="6" placeholder="123456"><button class="primary-button" type="button" id="enable2fa">Zapnout</button></div></div></div>`;
     qs("#enable2fa").addEventListener("click", (event) => busy(event.currentTarget, async () => {
-      try { user = (await api("/me/2fa/enable", { method: "POST", body: { otp: qs("#enableOtp").value.trim() } })).user; renderAccount(); showToast("Dvoufázové ověření je zapnuté.", "success"); }
-      catch (error) { showToast(error.message, "error"); }
+      try {
+        const result = await api("/me/2fa/enable", { method: "POST", body: { otp: qs("#enableOtp").value.trim() } });
+        user = result.user;
+        showToast("Dvoufázové ověření je zapnuté. Uložte si záložní kódy.", "success");
+        showRecoveryCodes(result.recoveryCodes, () => renderAccount());
+      } catch (error) { showToast(error.message, "error"); }
     }));
     return;
   }
-  box.innerHTML = `<div class="two-factor-state"><span class="badge badge-${user.roles.includes("admin") ? "bad" : "off"}">Vypnuto</span><span>${user.roles.includes("admin") ? "Pro admina je dvoufázové ověření povinné." : isStaff(user) ? "Doporučujeme zapnout – spravujete údaje ostatních." : "Volitelné zabezpečení přihlášení kódem z mobilní aplikace."}</span></div><button class="secondary-button" type="button" id="setup2fa">Nastavit dvoufázové ověření</button>`;
+  box.innerHTML = `<div class="two-factor-state"><span class="badge badge-${user.roles.includes("admin") ? "bad" : "off"}">Vypnuto</span><span>${user.roles.includes("admin") ? "Pro admina je dvoufázové ověření povinné." : isStaff(user) ? "Doporučujeme zapnout – spravujete údaje ostatních." : "Volitelné zabezpečení přihlášení kódem z ověřovací aplikace."}</span></div><button class="secondary-button" type="button" id="setup2fa">Nastavit dvoufázové ověření</button>`;
   qs("#setup2fa").addEventListener("click", (event) => busy(event.currentTarget, async () => {
     try { renderTwoFactor(await api("/me/2fa/setup", { method: "POST" })); }
     catch (error) { showToast(error.message, "error"); }

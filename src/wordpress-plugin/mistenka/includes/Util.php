@@ -366,6 +366,38 @@ final class Security
         return 'otpauth://totp/' . rawurlencode($issuer . ':' . $account) . '?secret=' . $secret . '&issuer=' . rawurlencode($issuer) . '&algorithm=SHA1&digits=6&period=30';
     }
 
+    // ---------- záložní kódy 2FA ----------
+    // Jednorázové kódy pro případ ztráty zařízení s ověřovací aplikací: 10 znaků bez zaměnitelných (0/o, 1/l/i),
+    // zobrazené jako „abcde-fghjk“. Ukládá se jen SHA-256. Od šestimístného kódu z aplikace se pozná podle délky.
+    private const RECOVERY_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+    public const RECOVERY_COUNT = 10;
+
+    public static function newRecoveryCodes(): array
+    {
+        $codes = [];
+        for ($n = 0; $n < self::RECOVERY_COUNT; $n++) {
+            $code = '';
+            for ($i = 0; $i < 10; $i++) $code .= self::RECOVERY_ALPHABET[random_int(0, strlen(self::RECOVERY_ALPHABET) - 1)];
+            $codes[] = substr($code, 0, 5) . '-' . substr($code, 5);
+        }
+        return $codes;
+    }
+
+    private static function normalizeRecoveryCode($code): string
+    {
+        return preg_replace('/[^a-z0-9]/', '', strtolower(Js::s($code)));
+    }
+
+    public static function isRecoveryCode($code): bool
+    {
+        return strlen(self::normalizeRecoveryCode($code)) === 10;
+    }
+
+    public static function hashRecoveryCode($code): string
+    {
+        return self::sha256('recovery:' . self::normalizeRecoveryCode($code));
+    }
+
     // ---------- šifrování hesel SMTP účtů (AES-256-GCM) ----------
     public static function encrypt(string $text): string
     {

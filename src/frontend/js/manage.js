@@ -659,7 +659,7 @@ async function loadGithub({ editing = false } = {}) {
         </form>` : ""}
       </div>`;
     const withOtp = async (button, body, message) => {
-      const otp = window.prompt("Kód z ověřovací aplikace (2FA):");
+      const otp = window.prompt("Kód z ověřovací aplikace (2FA), nebo záložní kód:");
       if (otp === null) return;
       button.disabled = true;
       try { await api("/manage/settings/github", { method: "PUT", body: { ...body, otp: otp.trim() } }); showToast(message, "success"); loadGithub(); loadBugs(); refreshHealth(); }
@@ -988,7 +988,7 @@ Všechna data (místenky, platby, účty, nastavení) se vrátí do stavu záloh
 
 Pro potvrzení napište OBNOVIT:`);
       if (confirmText === null) return;
-      const otp = window.prompt("Kód z ověřovací aplikace (2FA):");
+      const otp = window.prompt("Kód z ověřovací aplikace (2FA), nebo záložní kód:");
       if (otp === null) return;
       b.disabled = true;
       try {
@@ -1033,7 +1033,7 @@ async function loadTesting() {
         ${s.seededAt ? '<button class="secondary-button" type="button" id="testReset">Založit znovu z provozu</button>' : ""}
       </fieldset>
       ${off ? '<p class="field-help test-off-hint">Nastavení testu jde měnit po zapnutí testovacího režimu.</p>' : ""}`;
-    const askOtp = () => { const otp = window.prompt("Kód z ověřovací aplikace (2FA):"); return otp === null ? null : otp.trim(); };
+    const askOtp = () => { const otp = window.prompt("Kód z ověřovací aplikace (2FA), nebo záložní kód:"); return otp === null ? null : otp.trim(); };
     // Akce s kódem 2FA; po úspěchu se portál načte znovu (běží teď nad druhou databází), jinak se ovládání vrátí.
     const run = async (path, method, body, message, revert) => {
       const otp = askOtp();
@@ -1071,7 +1071,7 @@ const ACTION_LABELS = { test_mode_enabled: "zapnutí testovacího režimu", test
   payment_resolved: "vyřešení platby", member_blocked: "blokace člena", member_blocked_auto: "automatická blokace", member_unblocked: "zrušení blokace", backup_created: "záloha", backup_deleted: "smazání zálohy", season_created: "sezona", season_updated: "úprava sezony", season_deleted: "smazání sezony",
   closure_created: "uzavření revíru", closure_deleted: "zrušení uzavření", announcement_created: "nová zpráva", announcement_updated: "úprava zprávy", announcement_deleted: "smazání zprávy", vouchers_created: "nové poukazy", voucher_voided: "zneplatnění poukazu",
   stocking_created: "zarybnění", stocking_updated: "úprava zarybnění", stocking_deleted: "smazání zarybnění", stocking_budget_set: "rozpočet zarybnění", report_created: "uzávěrka", season_report_created: "uzávěrka sezony",
-  account_verified: "ověření účtu", account_deleted: "smazání účtu", password_reset: "obnova hesla", password_changed: "změna hesla", email_changed: "změna e-mailu", two_factor_enabled: "zapnutí 2FA", two_factor_disabled: "vypnutí 2FA",
+  account_verified: "ověření účtu", account_deleted: "smazání účtu", password_reset: "obnova hesla", password_changed: "změna hesla", email_changed: "změna e-mailu", two_factor_enabled: "zapnutí 2FA", two_factor_disabled: "vypnutí 2FA", recovery_code_used: "použití záložního kódu 2FA", recovery_codes_generated: "nové záložní kódy 2FA",
   email_account_created: "nový e-mailový účet", email_account_updated: "úprava e-mailového účtu", email_account_deleted: "smazání e-mailového účtu", email_account_verified: "ověření e-mailového účtu",
   email_account_verify_failed: "neúspěšný test e-mailového účtu", email_senders_changed: "odesílatelé e-mailů",
   warden_requested: "žádost o porybného", warden_request_approved: "schválení porybného", warden_request_rejected: "zamítnutí porybného" };

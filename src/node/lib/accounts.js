@@ -53,6 +53,7 @@ function createAccounts({ db, config, appUrl }) {
       emailVerified: Boolean(user.email_verified_at),
       hasPassword: Boolean(user.password_hash),
       twoFactor: Boolean(user.totp_enabled_at),
+      recoveryCodesLeft: user.totp_enabled_at ? recoveryHashes(user).length : null,
       mfaRequired: mfaRequired(user),
       wardenRequest: latestWardenRequest(user.id),
       createdAt: user.created_at
@@ -64,7 +65,7 @@ function createAccounts({ db, config, appUrl }) {
     return r ? { id: r.id, status: r.status, createdAt: r.created_at, decidedAt: r.decided_at, decisionNote: r.decision_note || "" } : null;
   }
   const staffUser = (user) => {
-    const { hasPassword, mfaRequired: _m, birthDate, wardenRequest: _w, ...rest } = publicUser(user);
+    const { hasPassword, mfaRequired: _m, birthDate, wardenRequest: _w, recoveryCodesLeft: _r, ...rest } = publicUser(user);
     return rest;
   };
 
@@ -109,13 +110,36 @@ function createAccounts({ db, config, appUrl }) {
     if (user.member_id) db.prepare("UPDATE tickets SET user_id = ? WHERE user_id IS NULL AND member_id = ? AND lower(email) = ?").run(user.id, user.member_id, user.email);
     for (const request of db.prepare("SELECT * FROM warden_requests WHERE user_id = ? AND status = 'unverified'").all(user.id)) submitWardenRequest(request, userById(user.id));
   }
-  // 2FA: pokud je zapnutá, je kód povinný při každém přihlášení.
-  function checkOtp(user, otp) {
+  // 2FA: pokud je zapnutá, je kód povinný při každém přihlášení. Místo kódu z aplikace lze zadat záložní kód
+  // (jednorázový – po použití se smaže, uživateli přijde e-mail).
+  function checkOtp(user, otp, status = 401) {
     if (!user.totp_enabled_at) return;
     if (!String(otp || "").trim()) throw new ApiError(401, "otp_required", "Zadejte šestimístný kód z ověřovací aplikace.");
+    if (sec.isRecoveryCode(otp)) return useRecoveryCode(user, otp, status);
     const step = sec.verifyTotp(user.totp_secret, otp, time.now().getTime(), user.totp_last_step);
-    if (step === null) throw new ApiError(401, "invalid_otp", "Kód z ověřovací aplikace nesouhlasí.");
+    if (step === null) throw new ApiError(status, "invalid_otp", "Kód z ověřovací aplikace nesouhlasí.");
     db.prepare("UPDATE users SET totp_last_step = ? WHERE id = ?").run(step, user.id);
+  }
+  function recoveryHashes(user) {
+    try {
+      const list = JSON.parse(user.totp_recovery || "[]");
+      return Array.isArray(list) ? list : [];
+    } catch { return []; }
+  }
+  function useRecoveryCode(user, code, status) {
+    const hashes = recoveryHashes(user);
+    const index = hashes.indexOf(sec.hashRecoveryCode(code));
+    if (index < 0) throw new ApiError(status, "invalid_otp", "Záložní kód nesouhlasí, nebo už byl použitý.");
+    hashes.splice(index, 1);
+    db.prepare("UPDATE users SET totp_recovery = ? WHERE id = ?").run(JSON.stringify(hashes), user.id);
+    audit(user.id, "recovery_code_used", "user", user.id, { left: hashes.length });
+    queueEmail(user.email, "recovery_code_used", emails.recoveryCodeUsed(config, { left: hashes.length, link: `${appUrl}/account.html` }));
+  }
+  // Nová sada záložních kódů (staré tím přestanou platit). Kódy se vrátí jen jednou – uloží se jen jejich hash.
+  function issueRecoveryCodes(userId) {
+    const codes = sec.newRecoveryCodes();
+    db.prepare("UPDATE users SET totp_recovery = ? WHERE id = ?").run(JSON.stringify(codes.map(sec.hashRecoveryCode)), userId);
+    return codes;
   }
   function ensureMemberIdFree(memberId, exceptUserId = 0) {
     if (db.prepare("SELECT 1 FROM users WHERE member_id = ? AND id != ?").get(memberId, exceptUserId)) {
@@ -217,7 +241,7 @@ function createAccounts({ db, config, appUrl }) {
     }
     return transaction(db, () => {
       checkOtp(user, otp);
-      return loggedIn(user);
+      return loggedIn(userById(user.id)); // čerstvě načtený (počet záložních kódů)
     });
   }
 
@@ -355,18 +379,35 @@ function createAccounts({ db, config, appUrl }) {
     if (step === null) throw new ApiError(400, "invalid_otp", "Kód z ověřovací aplikace nesouhlasí.");
     const now = iso(time.now());
     db.prepare("UPDATE users SET totp_enabled_at = ?, totp_last_step = ?, updated_at = ? WHERE id = ?").run(now, step, now, user.id);
+    const recoveryCodes = issueRecoveryCodes(user.id);
     audit(user.id, "two_factor_enabled", "user", user.id);
-    return { user: publicUser(userById(user.id)) };
+    return { user: publicUser(userById(user.id)), recoveryCodes };
   }
   function twoFactorDisable(ctx, { otp } = {}) {
     const user = requireUser(ctx);
     if (!user.totp_enabled_at) throw new ApiError(409, "two_factor_disabled", "Dvoufázové ověření nemáte zapnuté.");
     if (hasRole(user, "admin")) throw new ApiError(409, "two_factor_required", "Admin musí mít dvoufázové ověření zapnuté.");
-    const step = sec.verifyTotp(user.totp_secret, otp, time.now().getTime(), user.totp_last_step);
-    if (step === null) throw new ApiError(400, "invalid_otp", "Kód z ověřovací aplikace nesouhlasí.");
-    db.prepare("UPDATE users SET totp_secret = NULL, totp_enabled_at = NULL, totp_last_step = NULL, updated_at = ? WHERE id = ?").run(iso(time.now()), user.id);
-    audit(user.id, "two_factor_disabled", "user", user.id);
-    return { user: publicUser(userById(user.id)) };
+    return transaction(db, () => {
+      confirmSecondFactor(user, otp);
+      db.prepare("UPDATE users SET totp_secret = NULL, totp_enabled_at = NULL, totp_last_step = NULL, totp_recovery = NULL, updated_at = ? WHERE id = ?").run(iso(time.now()), user.id);
+      audit(user.id, "two_factor_disabled", "user", user.id);
+      return { user: publicUser(userById(user.id)) };
+    });
+  }
+  // Kód z aplikace nebo záložní kód u akce v účtu (400, ne 401 – uživatel je přihlášený).
+  function confirmSecondFactor(user, otp) {
+    if (!String(otp || "").trim()) throw new ApiError(400, "invalid_otp", "Zadejte kód z ověřovací aplikace, nebo záložní kód.");
+    checkOtp(userById(user.id), otp, 400);
+  }
+  function twoFactorRecoveryCodes(ctx, { otp } = {}) {
+    const user = requireUser(ctx);
+    if (!user.totp_enabled_at) throw new ApiError(409, "two_factor_disabled", "Dvoufázové ověření nemáte zapnuté.");
+    return transaction(db, () => {
+      confirmSecondFactor(user, otp);
+      const recoveryCodes = issueRecoveryCodes(user.id);
+      audit(user.id, "recovery_codes_generated", "user", user.id, { count: recoveryCodes.length });
+      return { user: publicUser(userById(user.id)), recoveryCodes };
+    });
   }
 
   // ---------- správa uživatelů (manažerský portál) ----------
@@ -602,9 +643,10 @@ function createAccounts({ db, config, appUrl }) {
       const result = db.prepare(`INSERT INTO users (email, email_verified_at, password_hash, first_name, last_name, roles, totp_secret, totp_enabled_at, totp_last_step, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, 'member,admin', ?, ?, ?, ?, ?)`).run(cleanEmail, now, sec.hashPassword(pass), names.firstName, names.lastName, state.totpSecret, now, step, now, now);
       db.prepare("DELETE FROM meta WHERE key = 'setup_token'").run();
+      const recoveryCodes = issueRecoveryCodes(Number(result.lastInsertRowid));
       const user = userById(Number(result.lastInsertRowid));
       audit(user.id, "admin_setup", "user", user.id);
-      return loggedIn(user);
+      return { ...loggedIn(user), recoveryCodes };
     });
   }
 
@@ -631,7 +673,7 @@ function createAccounts({ db, config, appUrl }) {
 
   return {
     resolveSession, register, verifyEmail, login, requestMagicLink, magicLogin, requestPasswordReset, resetPassword, logout,
-    me, updateProfile, confirmEmailChange, changePassword, deleteAccount, twoFactorSetup, twoFactorEnable, twoFactorDisable,
+    me, updateProfile, confirmEmailChange, changePassword, deleteAccount, twoFactorSetup, twoFactorEnable, twoFactorDisable, twoFactorRecoveryCodes,
     listUsers, setRoles, inviteStaff, requireWarden, requireManager, requireAdmin, listAudit, confirmOtp, notifyAutoRestore, notifyTestMode, forceRoles, cleanup, requireUser,
     setupStatus, createSetupToken, setupTwoFactor, completeSetup,
     requestWarden, listNotifications, decideNotification, viewRequestByToken, decideRequestByToken

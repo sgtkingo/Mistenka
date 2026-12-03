@@ -75,7 +75,7 @@ final class Accounts
             'id' => $user['id'], 'email' => $user['email'], 'firstName' => $user['first_name'], 'lastName' => $user['last_name'],
             'birthDate' => $user['birth_date'] ?: null, 'memberId' => $user['member_id'] ?: null, 'staffOnly' => !$user['member_id'],
             'roles' => self::rolesOf($user), 'emailVerified' => (bool) $user['email_verified_at'], 'hasPassword' => (bool) $user['password_hash'],
-            'twoFactor' => (bool) $user['totp_enabled_at'], 'mfaRequired' => self::mfaRequired($user), 'wardenRequest' => $this->latestWardenRequest($user['id']), 'createdAt' => $user['created_at'],
+            'twoFactor' => (bool) $user['totp_enabled_at'], 'recoveryCodesLeft' => $user['totp_enabled_at'] ? count(self::recoveryHashes($user)) : null, 'mfaRequired' => self::mfaRequired($user), 'wardenRequest' => $this->latestWardenRequest($user['id']), 'createdAt' => $user['created_at'],
         ];
     }
 
@@ -89,7 +89,7 @@ final class Accounts
     private function staffUser(array $user): array
     {
         $out = $this->publicUser($user);
-        unset($out['hasPassword'], $out['mfaRequired'], $out['birthDate'], $out['wardenRequest']);
+        unset($out['hasPassword'], $out['mfaRequired'], $out['birthDate'], $out['wardenRequest'], $out['recoveryCodesLeft']);
         return $out;
     }
 
@@ -155,14 +155,44 @@ final class Accounts
         foreach (Db::all("SELECT * FROM {p}warden_requests WHERE user_id = ? AND status = 'unverified'", $user['id']) as $request) $this->submitWardenRequest($request, $this->userById($user['id']));
     }
 
-    // 2FA: pokud je zapnutá, je kód povinný při každém přihlášení.
-    private function checkOtp(array $user, $otp): void
+    // 2FA: pokud je zapnutá, je kód povinný při každém přihlášení. Místo kódu z aplikace lze zadat záložní kód
+    // (jednorázový – po použití se smaže, uživateli přijde e-mail).
+    private function checkOtp(array $user, $otp, int $status = 401): void
     {
         if (!$user['totp_enabled_at']) return;
         if (trim(Js::s($otp)) === '') throw new ApiError(401, 'otp_required', 'Zadejte šestimístný kód z ověřovací aplikace.');
+        if (Security::isRecoveryCode($otp)) {
+            $this->useRecoveryCode($user, $otp, $status);
+            return;
+        }
         $step = Security::verifyTotp($user['totp_secret'], $otp, Time::ms(Time::now()), $user['totp_last_step']);
-        if ($step === null) throw new ApiError(401, 'invalid_otp', 'Kód z ověřovací aplikace nesouhlasí.');
+        if ($step === null) throw new ApiError($status, 'invalid_otp', 'Kód z ověřovací aplikace nesouhlasí.');
         Db::exec('UPDATE {p}users SET totp_last_step = ? WHERE id = ?', $step, $user['id']);
+    }
+
+    private static function recoveryHashes(array $user): array
+    {
+        $list = json_decode((string) ($user['totp_recovery'] ?? ''), true);
+        return is_array($list) ? array_values($list) : [];
+    }
+
+    private function useRecoveryCode(array $user, $code, int $status): void
+    {
+        $hashes = self::recoveryHashes($user);
+        $index = array_search(Security::hashRecoveryCode($code), $hashes, true);
+        if ($index === false) throw new ApiError($status, 'invalid_otp', 'Záložní kód nesouhlasí, nebo už byl použitý.');
+        array_splice($hashes, $index, 1);
+        Db::exec('UPDATE {p}users SET totp_recovery = ? WHERE id = ?', wp_json_encode($hashes), $user['id']);
+        $this->audit($user['id'], 'recovery_code_used', 'user', $user['id'], ['left' => count($hashes)]);
+        $this->queueEmail($user['email'], 'recovery_code_used', Emails::recoveryCodeUsed($this->app->config, count($hashes), $this->app->appUrl . '/account.html'));
+    }
+
+    // Nová sada záložních kódů (staré tím přestanou platit). Kódy se vrátí jen jednou – uloží se jen jejich hash.
+    private function issueRecoveryCodes(int $userId): array
+    {
+        $codes = Security::newRecoveryCodes();
+        Db::exec('UPDATE {p}users SET totp_recovery = ? WHERE id = ?', wp_json_encode(array_map([Security::class, 'hashRecoveryCode'], $codes)), $userId);
+        return $codes;
     }
 
     private function ensureMemberIdFree(string $memberId, int $exceptUserId = 0): void
@@ -284,7 +314,7 @@ final class Accounts
         }
         return Db::transaction(function () use ($user, $input) {
             $this->checkOtp($user, $input['otp'] ?? null);
-            return $this->loggedIn($user);
+            return $this->loggedIn($this->userById($user['id'])); // čerstvě načtený (počet záložních kódů)
         });
     }
 
@@ -440,8 +470,9 @@ final class Accounts
         if ($step === null) throw new ApiError(400, 'invalid_otp', 'Kód z ověřovací aplikace nesouhlasí.');
         $now = Time::nowIso();
         Db::exec('UPDATE {p}users SET totp_enabled_at = ?, totp_last_step = ?, updated_at = ? WHERE id = ?', $now, $step, $now, $user['id']);
+        $codes = $this->issueRecoveryCodes((int) $user['id']);
         $this->audit($user['id'], 'two_factor_enabled', 'user', $user['id']);
-        return ['user' => $this->publicUser($this->userById($user['id']))];
+        return ['user' => $this->publicUser($this->userById($user['id'])), 'recoveryCodes' => $codes];
     }
 
     public function twoFactorDisable(?array $ctx, array $input): array
@@ -449,11 +480,31 @@ final class Accounts
         $user = $this->requireUser($ctx);
         if (!$user['totp_enabled_at']) throw new ApiError(409, 'two_factor_disabled', 'Dvoufázové ověření nemáte zapnuté.');
         if (self::hasRole($user, 'admin')) throw new ApiError(409, 'two_factor_required', 'Admin musí mít dvoufázové ověření zapnuté.');
-        $step = Security::verifyTotp($user['totp_secret'], $input['otp'] ?? null, Time::ms(Time::now()), $user['totp_last_step']);
-        if ($step === null) throw new ApiError(400, 'invalid_otp', 'Kód z ověřovací aplikace nesouhlasí.');
-        Db::exec('UPDATE {p}users SET totp_secret = NULL, totp_enabled_at = NULL, totp_last_step = NULL, updated_at = ? WHERE id = ?', Time::nowIso(), $user['id']);
-        $this->audit($user['id'], 'two_factor_disabled', 'user', $user['id']);
-        return ['user' => $this->publicUser($this->userById($user['id']))];
+        return Db::transaction(function () use ($user, $input) {
+            $this->confirmSecondFactor($user, $input['otp'] ?? null);
+            Db::exec('UPDATE {p}users SET totp_secret = NULL, totp_enabled_at = NULL, totp_last_step = NULL, totp_recovery = NULL, updated_at = ? WHERE id = ?', Time::nowIso(), $user['id']);
+            $this->audit($user['id'], 'two_factor_disabled', 'user', $user['id']);
+            return ['user' => $this->publicUser($this->userById($user['id']))];
+        });
+    }
+
+    // Kód z aplikace nebo záložní kód u akce v účtu (400, ne 401 – uživatel je přihlášený).
+    private function confirmSecondFactor(array $user, $otp): void
+    {
+        if (trim(Js::s($otp)) === '') throw new ApiError(400, 'invalid_otp', 'Zadejte kód z ověřovací aplikace, nebo záložní kód.');
+        $this->checkOtp($this->userById($user['id']), $otp, 400);
+    }
+
+    public function twoFactorRecoveryCodes(?array $ctx, array $input): array
+    {
+        $user = $this->requireUser($ctx);
+        if (!$user['totp_enabled_at']) throw new ApiError(409, 'two_factor_disabled', 'Dvoufázové ověření nemáte zapnuté.');
+        return Db::transaction(function () use ($user, $input) {
+            $this->confirmSecondFactor($user, $input['otp'] ?? null);
+            $codes = $this->issueRecoveryCodes((int) $user['id']);
+            $this->audit($user['id'], 'recovery_codes_generated', 'user', $user['id'], ['count' => count($codes)]);
+            return ['user' => $this->publicUser($this->userById($user['id'])), 'recoveryCodes' => $codes];
+        });
     }
 
     // ---------- oprávnění ----------
@@ -736,9 +787,10 @@ final class Accounts
             $id = Db::insert("INSERT INTO {p}users (email, email_verified_at, password_hash, first_name, last_name, roles, totp_secret, totp_enabled_at, totp_last_step, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'member,admin', ?, ?, ?, ?, ?)",
                 $email, $now, Security::hashPassword($password), $firstName, $lastName, $state['totpSecret'], $now, $step, $now, $now);
             Db::metaDelete('setup_token');
+            $codes = $this->issueRecoveryCodes((int) $id);
             $user = $this->userById($id);
             $this->audit($user['id'], 'admin_setup', 'user', $user['id']);
-            return $this->loggedIn($user);
+            return $this->loggedIn($user) + ['recoveryCodes' => $codes];
         });
     }
 

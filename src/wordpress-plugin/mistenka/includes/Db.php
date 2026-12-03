@@ -7,7 +7,7 @@ defined('ABSPATH') || exit;
 
 final class Db
 {
-    public const SCHEMA_VERSION = 20; // v20: bug_reports v seznamu tabulek (testovací databáze, zálohy, odinstalace)
+    public const SCHEMA_VERSION = 21; // v21: záložní kódy 2FA (users.totp_recovery)
 
     // Sloupce, které se z $wpdb (vrací řetězce) převádějí na čísla – výstup API musí mít čísla jako Node.
     private const INT = ['id', 'ticket_id', 'user_id', 'price_halere', 'amount_due_halere', 'return_late', 'no_catch', 'seized_by', 'cancelled_by',
@@ -263,6 +263,7 @@ final class Db
   totp_secret VARCHAR(64) NULL,
   totp_enabled_at $ts NULL,
   totp_last_step BIGINT NULL,
+  totp_recovery TEXT NULL,
   created_at $ts NOT NULL,
   updated_at $ts NOT NULL,
   PRIMARY KEY  (id),
