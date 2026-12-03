@@ -7,7 +7,8 @@
 //             "none" – nešifrované spojení (port 25, jen pro vnitřní sítě)
 //   přihlášení AUTH PLAIN, jinak AUTH LOGIN (podle nabídky serveru); bez jména se nepřihlašuje.
 //
-// Zpráva: multipart/alternative (text + HTML), UTF-8, base64, hlavičky podle RFC 2047.
+// Zpráva: multipart/alternative (text + HTML), UTF-8, base64, hlavičky podle RFC 2047; s přílohami (PDF místenky)
+// obalená do multipart/mixed.
 namespace Mistenka;
 
 defined('ABSPATH') || exit;
@@ -48,9 +49,11 @@ final class Smtp
     }
 
     // Sestaví celou zprávu (hlavičky + tělo) s CRLF konci řádků.
-    public static function buildMessage(array $from, string $to, string $subject, string $text, string $html): string
+    // $attachments = [[filename, contentType, content]]
+    public static function buildMessage(array $from, string $to, string $subject, string $text, string $html, array $attachments = []): string
     {
         $boundary = '=_mistenka_' . bin2hex(random_bytes(12));
+        $mixed = '=_mistenka_' . bin2hex(random_bytes(12));
         $headers = [
             'Date: ' . gmdate('D, d M Y H:i:s') . ' +0000',
             'From: ' . self::address($from['email'], (string) ($from['name'] ?? '')),
@@ -58,19 +61,27 @@ final class Smtp
             'Subject: ' . self::encodeHeader($subject),
             'Message-ID: <' . bin2hex(random_bytes(16)) . '@' . self::domainOf($from['email']) . '>',
             'MIME-Version: 1.0',
-            "Content-Type: multipart/alternative; boundary=\"{$boundary}\"",
         ];
         $part = fn(string $type, string $body) => implode("\r\n", ["--{$boundary}", "Content-Type: {$type}; charset=UTF-8", 'Content-Transfer-Encoding: base64', '', rtrim(chunk_split(base64_encode($body), 76, "\r\n"))]);
-        return implode("\r\n", $headers) . "\r\n\r\n" . $part('text/plain', $text) . "\r\n" . $part('text/html', $html) . "\r\n--{$boundary}--\r\n";
+        $alternative = $part('text/plain', $text) . "\r\n" . $part('text/html', $html) . "\r\n--{$boundary}--\r\n";
+        if (!$attachments) return implode("\r\n", $headers) . "\r\nContent-Type: multipart/alternative; boundary=\"{$boundary}\"\r\n\r\n" . $alternative;
+        $files = [];
+        foreach ($attachments as $file) {
+            $name = preg_replace('/[^\w.-]/', '_', (string) $file['filename']);
+            $files[] = implode("\r\n", ["--{$mixed}", 'Content-Type: ' . ($file['contentType'] ?? 'application/octet-stream') . "; name=\"{$name}\"", 'Content-Transfer-Encoding: base64',
+                "Content-Disposition: attachment; filename=\"{$name}\"", '', rtrim(chunk_split(base64_encode((string) $file['content']), 76, "\r\n"))]);
+        }
+        return implode("\r\n", $headers) . "\r\nContent-Type: multipart/mixed; boundary=\"{$mixed}\"\r\n\r\n--{$mixed}\r\nContent-Type: multipart/alternative; boundary=\"{$boundary}\"\r\n\r\n"
+            . $alternative . implode("\r\n", $files) . "\r\n--{$mixed}--\r\n";
     }
 
     // Odešle jeden e-mail. $account = [host, port, encryption, username, password], $from = [email, name].
-    public static function send(array $account, array $from, string $to, string $subject, string $text, string $html): void
+    public static function send(array $account, array $from, string $to, string $subject, string $text, string $html, array $attachments = []): void
     {
         $client = new self();
         $client->connect($account);
         try {
-            $client->deliver($account, $from, $to, $subject, $text, $html);
+            $client->deliver($account, $from, $to, $subject, $text, $html, $attachments);
         } finally {
             if (is_resource($client->socket)) fclose($client->socket);
         }
@@ -133,7 +144,7 @@ final class Smtp
         return $this->expect($codes, $step ?? explode(' ', $line)[0]);
     }
 
-    private function deliver(array $account, array $from, string $to, string $subject, string $text, string $html): void
+    private function deliver(array $account, array $from, string $to, string $subject, string $text, string $html, array $attachments = []): void
     {
         $helo = self::domainOf($from['email']);
         $this->expect([220], 'Pozdrav serveru');
@@ -166,7 +177,7 @@ final class Smtp
         $this->command("RCPT TO:<{$to}>", [250, 251], 'RCPT TO');
         $this->command('DATA', [354]);
         // Tečka na začátku řádku se zdvojí (jinak by ukončila zprávu).
-        $body = preg_replace('/^\./m', '..', self::buildMessage($from, $to, $subject, $text, $html));
+        $body = preg_replace('/^\./m', '..', self::buildMessage($from, $to, $subject, $text, $html, $attachments));
         $this->write($body . ".\r\n");
         $this->expect([250], 'Odeslání zprávy');
         try { $this->write("QUIT\r\n"); } catch (\Throwable $e) { /* zpráva už je přijatá */ }

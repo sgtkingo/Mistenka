@@ -7,7 +7,8 @@
 //             "none" – nešifrované spojení (port 25, jen pro vnitřní sítě)
 //   přihlášení AUTH PLAIN, jinak AUTH LOGIN (podle nabídky serveru); bez jména se nepřihlašuje.
 //
-// Zpráva: multipart/alternative (text + HTML), UTF-8, base64, hlavičky podle RFC 2047.
+// Zpráva: multipart/alternative (text + HTML), UTF-8, base64, hlavičky podle RFC 2047; s přílohami (PDF místenky)
+// obalená do multipart/mixed.
 const net = require("node:net");
 const tls = require("node:tls");
 const crypto = require("node:crypto");
@@ -38,19 +39,25 @@ function address(email, name) {
 const domainOf = (email) => String(email).split("@")[1] || "localhost";
 
 // Sestaví celou zprávu (hlavičky + tělo) s CRLF konci řádků.
-function buildMessage({ from, to, subject, text, html, date = new Date() }) {
+// attachments = [{ filename, contentType, content: Buffer }]
+function buildMessage({ from, to, subject, text, html, attachments = [], date = new Date() }) {
   const boundary = `=_mistenka_${crypto.randomBytes(12).toString("hex")}`;
+  const mixed = `=_mistenka_${crypto.randomBytes(12).toString("hex")}`;
   const headers = [
     `Date: ${date.toUTCString().replace("GMT", "+0000")}`,
     `From: ${address(from.email, from.name)}`,
     `To: <${to}>`,
     `Subject: ${encodeHeader(subject)}`,
     `Message-ID: <${crypto.randomBytes(16).toString("hex")}@${domainOf(from.email)}>`,
-    "MIME-Version: 1.0",
-    `Content-Type: multipart/alternative; boundary="${boundary}"`
+    "MIME-Version: 1.0"
   ];
   const part = (type, body) => [`--${boundary}`, `Content-Type: ${type}; charset=UTF-8`, "Content-Transfer-Encoding: base64", "", wrap76(b64(body || "")).trimEnd()].join("\r\n");
-  return `${headers.join("\r\n")}\r\n\r\n${part("text/plain", text)}\r\n${part("text/html", html)}\r\n--${boundary}--\r\n`;
+  const alternative = `${part("text/plain", text)}\r\n${part("text/html", html)}\r\n--${boundary}--\r\n`;
+  if (!attachments.length) return `${headers.join("\r\n")}\r\nContent-Type: multipart/alternative; boundary="${boundary}"\r\n\r\n${alternative}`;
+  const name = (file) => String(file.filename).replace(/[^\w.-]/g, "_");
+  const files = attachments.map((file) => [`--${mixed}`, `Content-Type: ${file.contentType || "application/octet-stream"}; name="${name(file)}"`, "Content-Transfer-Encoding: base64",
+    `Content-Disposition: attachment; filename="${name(file)}"`, "", wrap76(Buffer.from(file.content).toString("base64")).trimEnd()].join("\r\n")).join("\r\n");
+  return `${headers.join("\r\n")}\r\nContent-Type: multipart/mixed; boundary="${mixed}"\r\n\r\n--${mixed}\r\nContent-Type: multipart/alternative; boundary="${boundary}"\r\n\r\n${alternative}${files}\r\n--${mixed}--\r\n`;
 }
 
 // Spojení s řádkovým čtením odpovědí serveru („250-…“ pokračuje, „250 …“ končí).
@@ -102,7 +109,7 @@ function connect({ host, port, encryption }) {
 }
 
 // Odešle jeden e-mail. account = { host, port, encryption, username, password }, from = { email, name }.
-async function sendMail({ account, from, to, subject, text, html, heloName }) {
+async function sendMail({ account, from, to, subject, text, html, attachments = [], heloName }) {
   const conn = connection(await connect(account));
   const expect = async (codes, step) => {
     const reply = await conn.read();
@@ -138,7 +145,7 @@ async function sendMail({ account, from, to, subject, text, html, heloName }) {
     await command(`RCPT TO:<${to}>`, [250, 251], "RCPT TO");
     await command("DATA", [354]);
     // Tečka na začátku řádku se zdvojí (jinak by ukončila zprávu).
-    const body = buildMessage({ from, to, subject, text, html }).replace(/^\./gm, "..");
+    const body = buildMessage({ from, to, subject, text, html, attachments }).replace(/^\./gm, "..");
     conn.write(`${body}.\r\n`);
     await expect([250], "Odeslání zprávy");
     conn.write("QUIT\r\n");
@@ -151,9 +158,9 @@ async function sendMail({ account, from, to, subject, text, html, heloName }) {
 function createSmtpMailer() {
   return {
     delivery: "smtp",
-    async send({ to, subject, html, text, from, account }) {
+    async send({ to, subject, html, text, from, account, attachments = [] }) {
       if (!account) throw new Error("Chybí poštovní účet odesílatele (Admin → Emailoví klienti).");
-      await sendMail({ account, from, to, subject, text, html });
+      await sendMail({ account, from, to, subject, text, html, attachments });
     }
   };
 }

@@ -304,11 +304,12 @@ function createFileMailer(dir) {
   fs.mkdirSync(dir, { recursive: true });
   return {
     delivery: "file",
-    async send({ id, to, subject, html, text, from, account }) {
+    async send({ id, to, subject, html, text, from, account, attachments = [] }) {
       const base = path.join(dir, `${String(id).padStart(5, "0")}`);
       const sender = from?.email ? `${from.name ? `${from.name} ` : ""}<${from.email}>` : "(výchozí)";
       fs.writeFileSync(`${base}.html`, html);
-      fs.writeFileSync(`${base}.txt`, `From: ${sender}${account ? ` · přes ${account.label} (${account.host}:${account.port})` : ""}\nTo: ${to}\nSubject: ${subject}\n\n${text}\n`);
+      for (const file of attachments) fs.writeFileSync(`${base}-${file.filename}`, file.content); // přílohy vedle e-mailu
+      fs.writeFileSync(`${base}.txt`, `From: ${sender}${account ? ` · přes ${account.label} (${account.host}:${account.port})` : ""}\nTo: ${to}\nSubject: ${subject}${attachments.length ? `\nPřílohy: ${attachments.map((f) => f.filename).join(", ")}` : ""}\n\n${text}\n`);
       console.log(`[e-mail] ${to} · ${subject} → ${base}.html`);
     }
   };

@@ -283,13 +283,19 @@ async function handleApi(req, res, url, ip) {
   }
 
   // Operace držitele místenky (token nebo číslo členské legitimace).
-  const owner = pathname.match(/^\/api\/orders\/([^/]+)(\/cancel)?$/) || pathname.match(/^\/api\/tickets\/([^/]+)(\/return)$/);
+  const owner = pathname.match(/^\/api\/orders\/([^/]+)(\/cancel|\/pdf)?$/) || pathname.match(/^\/api\/tickets\/([^/]+)(\/return)$/);
   if (owner) {
     if (rateLimited(ip, "auth_fail", 10, 10 * 60_000, false)) throw new ApiError(429, "rate_limited", "Příliš mnoho neúspěšných pokusů, zkuste to později.");
     const credentials = credentialsOf(req);
     try {
       if (!owner[2] && method === "GET") return send(res, 200, service.getOwnerTicket(owner[1], credentials, user));
       if (owner[2] === "/cancel" && method === "POST") return send(res, 200, service.cancelOrder(owner[1], credentials, user));
+      if (owner[2] === "/pdf" && method === "GET") {
+        // PDF lístku (stejné jako příloha e-mailu) – stažení držitelem.
+        const file = service.getOwnerPdf(owner[1], credentials, user);
+        res.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": file.content.length, "Content-Disposition": `attachment; filename="${file.filename}"`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+        return res.end(file.content);
+      }
       if (owner[2] === "/return" && method === "POST") return send(res, 200, service.submitReturn(owner[1], credentials, await readBody(req), user));
     } catch (error) {
       if (error.code === "forbidden" || error.code === "not_found") rateLimited(ip, "auth_fail", 10, 10 * 60_000);
@@ -531,8 +537,8 @@ async function handleApi(req, res, url, ip) {
   }
   if (pathname === "/api/dev/outbox" && method === "GET" && DEV) {
     const to = String(url.searchParams.get("to") || "").toLowerCase();
-    const rows = db.prepare("SELECT kind, to_email, subject, body_text, body_html, created_at FROM email_outbox WHERE lower(to_email) = ? ORDER BY id DESC LIMIT 20").all(to);
-    return send(res, 200, { emails: rows.map((r) => ({ kind: r.kind, to: r.to_email, subject: r.subject, text: r.body_text, html: r.body_html, createdAt: r.created_at })) });
+    const rows = db.prepare("SELECT kind, ticket_id, to_email, subject, body_text, body_html, created_at FROM email_outbox WHERE lower(to_email) = ? ORDER BY id DESC LIMIT 20").all(to);
+    return send(res, 200, { emails: rows.map((r) => ({ kind: r.kind, to: r.to_email, subject: r.subject, text: r.body_text, html: r.body_html, createdAt: r.created_at, attachments: service.attachmentsOf(r).map((f) => f.filename) })) });
   }
   if (pathname === "/api/dev/jobs" && method === "POST" && DEV) {
     return send(res, 200, await runAllJobs({ force: true }));

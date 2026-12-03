@@ -275,7 +275,7 @@ final class Mailer
             $this->sendToFile($id, $to, $mail, $from, $account);
             return;
         }
-        Smtp::send($account, $from, $to, $mail['subject'], $mail['text'], $mail['html']);
+        Smtp::send($account, $from, $to, $mail['subject'], $mail['text'], $mail['html'], $mail['attachments'] ?? []);
     }
 
     // Vývoj a testy (MISTENKA_MAIL_TRANSPORT = file): e-mail jen do datové složky, jako Node data/outbox.
@@ -287,7 +287,10 @@ final class Mailer
         $sender = (($from['name'] ?? '') !== '' ? $from['name'] . ' ' : '') . '<' . $from['email'] . '>';
         $via = " · přes {$account['label']} ({$account['host']}:{$account['port']})";
         if (@file_put_contents($base . '.html', $mail['html']) === false) throw new \RuntimeException('Nelze zapsat e-mail do ' . $dir);
-        file_put_contents($base . '.txt', "From: {$sender}{$via}\nTo: {$to}\nSubject: {$mail['subject']}\n\n{$mail['text']}\n");
+        $files = $mail['attachments'] ?? [];
+        foreach ($files as $file) file_put_contents($base . '-' . $file['filename'], $file['content']); // přílohy vedle e-mailu
+        $list = $files ? "\nPřílohy: " . implode(', ', array_map(fn($f) => $f['filename'], $files)) : '';
+        file_put_contents($base . '.txt', "From: {$sender}{$via}\nTo: {$to}\nSubject: {$mail['subject']}{$list}\n\n{$mail['text']}\n");
     }
 
     // Fronta e-mailů: odešle nejvýš 20 čekajících (plánovaná úloha nebo hned po požadavku).
@@ -319,7 +322,9 @@ final class Mailer
             foreach ($pending as $mail) {
                 $sender = $senderOf($mail['kind']);
                 try {
-                    $this->send((string) $mail['id'], $mail['to_email'], ['subject' => $mail['subject'], 'html' => $mail['body_html'], 'text' => $mail['body_text']], $sender['from'], $sender['account']);
+                    $attachments = [];
+                    try { $attachments = $this->app->service->attachmentsOf($mail); } catch (\Throwable $e) { error_log("[Místenka e-mail {$mail['id']}] PDF přílohy se nepodařilo vytvořit: " . $e->getMessage()); } // e-mail odejde i bez přílohy
+                    $this->send((string) $mail['id'], $mail['to_email'], ['subject' => $mail['subject'], 'html' => $mail['body_html'], 'text' => $mail['body_text'], 'attachments' => $attachments], $sender['from'], $sender['account']);
                     Db::exec('UPDATE {p}email_outbox SET sent_at = ?, error = NULL, sender = ? WHERE id = ?', Time::nowIso(), $sender['label'], $mail['id']);
                 } catch (\Throwable $error) {
                     Db::exec('UPDATE {p}email_outbox SET error = ?, sender = ? WHERE id = ?', Js::slice($error->getMessage(), 0, 500), $sender['label'], $mail['id']);

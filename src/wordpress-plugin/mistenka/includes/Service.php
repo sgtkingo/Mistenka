@@ -355,7 +355,9 @@ final class Service
             'firstName' => $ticket['first_name'], 'lastName' => $ticket['last_name'], 'birthDate' => $ticket['birth_date'], 'email' => $ticket['email'], 'memberId' => $ticket['member_id'],
             'priceHalere' => $ticket['price_halere'], 'amountDueHalere' => $ticket['amount_due_halere'], 'voucherUsed' => (bool) $ticket['voucher_code'],
             'createdAt' => $ticket['created_at'], 'issuedAt' => $ticket['issued_at'], 'returnedAt' => $ticket['returned_at'], 'noCatch' => (bool) $ticket['no_catch'], 'suspicious' => (bool) ($ticket['suspicious'] ?? 0),
-            'returnable' => $this->isReturnable($ticket), 'returnDeadline' => Time::iso(Time::fromMs($w['deadline'])), 'closedAt' => $ticket['closed_at'],
+            'returnable' => $this->isReturnable($ticket), 'returnDeadline' => Time::iso(Time::fromMs($w['deadline'])),
+            'receipt' => TicketPdf::receiptOf($ticket), // poznámka o dokladu na lístku (tisk, PDF)
+            'closedAt' => $ticket['closed_at'],
             'seizure' => $ticket['seized_at'] ? ['at' => $ticket['seized_at'], 'reason' => $ticket['seized_reason'], 'place' => $ticket['seized_place'] ?? ''] : null,
             'catches' => $this->catchesOf($ticket),
             'payment' => $base['status'] === 'pending_payment' ? $this->paymentInfo($ticket) : null,
@@ -493,6 +495,32 @@ final class Service
         $ticket = $this->findTicket($code);
         $this->authorize($ticket, $credentials, $user);
         return $this->ownerTicket($ticket);
+    }
+
+    // PDF lístku (TicketPdf) – stažení držitelem a příloha e-mailu s vystavenou místenkou.
+    private function pdfOf(array $ticket): array
+    {
+        $config = $this->config();
+        $org = $config['organization'] ?? [];
+        $slip = TicketPdf::slipOf($this->ownerTicket($ticket, false), (string) (($org['name'] ?? '') ?: ($org['shortName'] ?? '')), $this->app->appUrl,
+            !empty($config['payment']['testMode']) || ($config['payment']['provider'] ?? '') === 'fake');
+        return ['filename' => 'mistenka-' . $ticket['code'] . '.pdf', 'contentType' => 'application/pdf', 'content' => TicketPdf::render($slip)];
+    }
+
+    public function getOwnerPdf($code, array $credentials, ?array $user): array
+    {
+        $ticket = $this->findTicket($code);
+        $this->authorize($ticket, $credentials, $user);
+        if ($ticket['status'] !== 'issued') throw new ApiError(409, 'not_issued', 'PDF jde stáhnout až u vystavené místenky.');
+        return $this->pdfOf($ticket);
+    }
+
+    // Přílohy e-mailu z fronty: vystavená místenka dostane PDF lístku (vytvoří se až při odeslání).
+    public function attachmentsOf(array $mail): array
+    {
+        if (($mail['kind'] ?? '') !== 'ticket_issued' || empty($mail['ticket_id'])) return [];
+        $ticket = Db::row('SELECT * FROM {p}tickets WHERE id = ?', (int) $mail['ticket_id']);
+        return $ticket && $ticket['status'] === 'issued' ? [$this->pdfOf($ticket)] : [];
     }
 
     public function ticketsForUser(array $user): array

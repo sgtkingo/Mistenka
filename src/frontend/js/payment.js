@@ -137,8 +137,14 @@ qs("#cancelPayment").addEventListener("click", async () => {
     render();
   } catch (error) { showToast(error.message, "error"); }
 });
-// PDF = stejný lístek jako tisk (ticket-pdf.js); interaktivní informace (GPS, mapa) jsou jen v e-mailu a na této stránce.
-qs("#downloadTicket").addEventListener("click", () => window.MistenkaPdf.download({ ticket, organization: config.organization, testMode: config.testMode || config.payment.mode === "fake" }));
+// PDF = stejný lístek jako tisk a jako příloha e-mailu (vytváří ho server); interaktivní informace (GPS, mapa) jsou
+// jen v e-mailu a na této stránce.
+qs("#downloadTicket").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try { await window.Mistenka.downloadFile(`/orders/${encodeURIComponent(ticket.code)}/pdf`, { ...credentials, filename: `mistenka-${ticket.code}.pdf` }); }
+  catch (error) { window.Mistenka.showToast(error.message, "error"); } finally { button.disabled = false; }
+});
 // Tisk ve stejném černobílém vzhledu jako ve správě (common.js); celá stránka jde dál vytisknout přes Ctrl+P.
 qs("#printTicket").addEventListener("click", () => window.Mistenka.printIssuedTicket(ticket, config.organization?.name || "", config.testMode || config.payment.mode === "fake"));
 

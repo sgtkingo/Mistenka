@@ -137,7 +137,7 @@ GPS: revír bez podrevírů má společnou `gps: { lat, lon, label? }`; revír s
 Revír má v `GET /config` navíc `map: { features } | null` – počet zakreslených prvků mapy; konfigurace má `mapTiles: { provider: "mapy", apiKey } | { provider: "osm" }` (podklad interaktivní mapy, klíč Mapy.com z `MISTENKA_MAPY_API_KEY`).
 
 ### `GET /maps/{revirId}`
-Mapa revíru pro interaktivní mapu: `{ revirId, map }`. `map` je GeoJSON `FeatureCollection` (souřadnice `[lon, lat]`), nebo `null` (mapa není zakreslena); `view: { center: [lat, lon], zoom, base }` je volitelný výchozí pohled. Neznámý revír `404 unknown_revir`. Stav podrevírů se do mapy neukládá: frontend podrevír, který není v `ticketSubdistricts` revíru (místenka na něj neplatí), kreslí šrafovaně s upozorněním; název podrevíru bez `name` bere ze `subdistrictList`. E-mail `ticket_issued` u revíru se zakreslenou mapou obsahuje odkaz na `map.html?revir=<id>` (bez obrázku). PDF a tisk místenky jsou černobílý lístek bez odkazů (interaktivní informace jen v e-mailu).
+Mapa revíru pro interaktivní mapu: `{ revirId, map }`. `map` je GeoJSON `FeatureCollection` (souřadnice `[lon, lat]`), nebo `null` (mapa není zakreslena); `view: { center: [lat, lon], zoom, base }` je volitelný výchozí pohled. Neznámý revír `404 unknown_revir`. Stav podrevírů se do mapy neukládá: frontend podrevír, který není v `ticketSubdistricts` revíru (místenka na něj neplatí), kreslí šrafovaně s upozorněním; název podrevíru bez `name` bere ze `subdistrictList`. E-mail `ticket_issued` u revíru se zakreslenou mapou obsahuje odkaz na `map.html?revir=<id>` (bez obrázku). PDF (`GET /orders/{code}/pdf`, příloha e-mailu `ticket_issued`) a tisk místenky jsou černobílý lístek A5 bez odkazů (interaktivní informace jen v e-mailu).
 
 | Druh (`properties.kind`) | Geometrie | Význam |
 | --- | --- | --- |
@@ -167,7 +167,10 @@ Odpověď `201`: `{ token, ticket: <OwnerTicket> }`. U nezaplacené objednávky 
 Kapacita, poukaz i vytvoření se provádějí v jedné transakci; poukaz se odepíše jen při úspěšném vytvoření.
 
 ### `GET /orders/{code}` 🔒
-`<OwnerTicket>` – úplné údaje pro držitele.
+`<OwnerTicket>` – úplné údaje pro držitele. `receipt` = poznámka o dokladu na lístku (tisk, PDF), např. „Doklad o zaplacení místenky ABC123 · 200 Kč převodem · vystaveno 10. 6. 2026 10:01“ (`hotově` u ruční místenky, „Doklad o vystavení … uhrazeno poukazem / zdarma“); `null`, dokud místenka není vystavená. Není to daňový doklad.
+
+### `GET /orders/{code}/pdf` 🔒
+PDF lístku místenky (`application/pdf`, příloha `mistenka-<kód>.pdf`): A5 na výšku, vektorové (standardní písma PDF s českým kódováním, text jde kopírovat), stejný obsah jako tisk – kód, údaje, QR na kontrolu platnosti (`status.html?code=`), odevzdání, poznámka o dokladu, pruh u místenky, která neplatí k lovu (nebo z testovacího webu). Jen vystavená místenka, jinak `409 not_issued`; přístup jako `GET /orders/{code}`. Stejné PDF dostane rybář jako **přílohu e-mailu `ticket_issued`** (vytvoří se až při odeslání z fronty; nepodaří-li se, e-mail odejde bez přílohy).
 
 ### `POST /orders/{code}/cancel` 🔒
 Zruší nezaplacenou objednávku (`pending_payment` nebo `payment_expired`) a uvolní místo. Jinak `409 not_cancellable`.
@@ -676,4 +679,4 @@ Jen pro vývoj a testy. Na produkci musí být nedostupné (`404`).
 | `POST /dev/jobs` | vývojový režim | okamžité spuštění plánovaných úloh |
 | `POST /dev/users/roles` `{ email, roles }` | vývojový režim | nastavení rolí bez kontroly oprávnění (testy) |
 | `POST /dev/setup-token` | vývojový režim, žádný admin | nový token průvodce `{ token }` (testy) |
-| `GET /dev/outbox?to=<email>` | vývojový režim | posledních 20 e-mailů pro adresu `{ emails: [{ kind, to, subject, text, createdAt }] }` (testy čtou odkazy s tokeny) |
+| `GET /dev/outbox?to=<email>` | vývojový režim | posledních 20 e-mailů pro adresu `{ emails: [{ kind, to, subject, text, createdAt, attachments }] }` (testy čtou odkazy s tokeny; `attachments` = názvy příloh, např. PDF místenky u `ticket_issued`) |

@@ -60,6 +60,8 @@ function catchOutlier(species, length, weight, weightEstimated, plausibility) {
 }
 
 // vsRange: rozsah variabilních symbolů [od, do) – provoz a testovací režim se nepřekrývají (test-mode.js).
+const { ticketPdf, slipOf, receiptOf } = require("./ticket-pdf");
+
 function createService({ db, config, provider, mailer, appUrl, operations, settings, mailAccounts, vsRange = [1_000_000_000, 9_000_000_000] }) {
   // ---------- pomocné ----------
   function makeCode() {
@@ -237,6 +239,7 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
       suspicious: Boolean(ticket.suspicious),
       returnable: isReturnable(ticket),
       returnDeadline: iso(w.deadline),
+      receipt: receiptOf(ticket), // poznámka o dokladu na lístku (tisk, PDF)
       closedAt: ticket.closed_at,
       seizure: ticket.seized_at ? { at: ticket.seized_at, reason: ticket.seized_reason, place: ticket.seized_place || "" } : null,
       catches,
@@ -364,6 +367,26 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
     const ticket = findTicket(code);
     authorize(ticket, credentials, user);
     return ownerTicket(ticket);
+  }
+  // PDF lístku (ticket-pdf.js) – stažení držitelem a příloha e-mailu s vystavenou místenkou.
+  function pdfOf(ticket) {
+    const slip = slipOf(ownerTicket(ticket, { withLimits: false }), {
+      organization: config.organization?.name || config.organization?.shortName || "", appUrl,
+      testMode: Boolean(config.payment.testMode) || config.payment.provider === "fake"
+    });
+    return { filename: `mistenka-${ticket.code}.pdf`, contentType: "application/pdf", content: ticketPdf(slip) };
+  }
+  function getOwnerPdf(code, credentials, user) {
+    const ticket = findTicket(code);
+    authorize(ticket, credentials, user);
+    if (ticket.status !== "issued") throw new ApiError(409, "not_issued", "PDF jde stáhnout až u vystavené místenky.");
+    return pdfOf(ticket);
+  }
+  // Přílohy e-mailu z fronty: vystavená místenka dostane PDF lístku (vytvoří se až při odeslání).
+  function attachmentsOf(mail) {
+    if (mail.kind !== "ticket_issued" || !mail.ticket_id) return [];
+    const ticket = db.prepare("SELECT * FROM tickets WHERE id = ?").get(mail.ticket_id);
+    return ticket && ticket.status === "issued" ? [pdfOf(ticket)] : [];
   }
   // Místenky přihlášeného uživatele, nejnovější den lovu první.
   function ticketsForUser(user) {
@@ -1107,7 +1130,9 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
     for (const mail of pending) {
       try {
         const sender = senderOf(mail.kind);
-        await mailer.send({ id: mail.id, to: mail.to_email, subject: mail.subject, html: mail.body_html, text: mail.body_text, from: sender.from, account: sender.account });
+        let attachments = [];
+        try { attachments = attachmentsOf(mail); } catch (error) { console.error(`[e-mail ${mail.id}] PDF přílohy se nepodařilo vytvořit: ${error.message}`); } // e-mail odejde i bez přílohy
+        await mailer.send({ id: mail.id, to: mail.to_email, subject: mail.subject, html: mail.body_html, text: mail.body_text, from: sender.from, account: sender.account, attachments });
         db.prepare("UPDATE email_outbox SET sent_at = ?, error = NULL, sender = ? WHERE id = ?").run(iso(time.now()), sender.label, mail.id);
       } catch (error) {
         db.prepare("UPDATE email_outbox SET error = ? WHERE id = ?").run(String(error.message).slice(0, 500), mail.id);
@@ -1149,7 +1174,7 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
     return { result: report.payments?.results?.[0] || null };
   }
 
-  return { availability, createOrder, createManual, getPublicTicket, getOwnerTicket, ticketsForUser, wardenCheck, seizeTicket, listTickets, ticketsCsv, ticketDetail, clearSuspicion, correctCatches, cancelByManager, listPayments, resolvePayment, listVouchers, generateVouchers, voidVoucher, listViolations, listBlocks, createBlock, liftBlock, limitsForMember, statsForUser, communityStats, cancelOrder, submitReturn, checkVoucher, createVoucher, runJobs, addJob, simulatePayment, processTransaction, stateOf };
+  return { availability, createOrder, createManual, getPublicTicket, getOwnerTicket, getOwnerPdf, attachmentsOf, ticketsForUser, wardenCheck, seizeTicket, listTickets, ticketsCsv, ticketDetail, clearSuspicion, correctCatches, cancelByManager, listPayments, resolvePayment, listVouchers, generateVouchers, voidVoucher, listViolations, listBlocks, createBlock, liftBlock, limitsForMember, statsForUser, communityStats, cancelOrder, submitReturn, checkVoucher, createVoucher, runJobs, addJob, simulatePayment, processTransaction, stateOf };
 }
 
 module.exports = { createService, ApiError };

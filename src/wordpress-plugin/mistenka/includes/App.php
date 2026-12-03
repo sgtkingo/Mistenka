@@ -290,13 +290,14 @@ final class App
         }
 
         // Operace držitele místenky (token nebo číslo členské legitimace).
-        if (preg_match('#^/orders/([^/]+)(/cancel)?$#', $path, $owner) || preg_match('#^/tickets/([^/]+)(/return)$#', $path, $owner)) {
+        if (preg_match('#^/orders/([^/]+)(/cancel|/pdf)?$#', $path, $owner) || preg_match('#^/tickets/([^/]+)(/return)$#', $path, $owner)) {
             if ($this->rateLimited($ip, 'auth_fail', 10, 600000, false)) throw new ApiError(429, 'rate_limited', 'Příliš mnoho neúspěšných pokusů, zkuste to později.');
             $credentials = ['token' => $header('X-Mistenka-Token'), 'memberId' => $header('X-Mistenka-Member-Id')];
             $sub = $owner[2] ?? '';
             try {
                 if ($sub === '' && $method === 'GET') return self::json(200, $svc->getOwnerTicket($owner[1], $credentials, $user));
                 if ($sub === '/cancel' && $method === 'POST') return self::json(200, $svc->cancelOrder($owner[1], $credentials, $user));
+                if ($sub === '/pdf' && $method === 'GET') { $file = $svc->getOwnerPdf($owner[1], $credentials, $user); self::raw('application/pdf', $file['filename'], $file['content']); } // PDF lístku (jako příloha e-mailu)
                 if ($sub === '/return' && $method === 'POST') return self::json(200, $svc->submitReturn($owner[1], $credentials, self::body($request), $user));
             } catch (ApiError $e) {
                 if ($e->apiCode === 'forbidden' || $e->apiCode === 'not_found') $this->rateLimited($ip, 'auth_fail', 10, 600000);
@@ -539,8 +540,9 @@ final class App
                 return self::json(200, ['token' => $setup['token']]);
             }
             if ($path === '/dev/outbox' && $method === 'GET') {
-                $rows = Db::all('SELECT kind, to_email, subject, body_text, body_html, created_at FROM {p}email_outbox WHERE LOWER(to_email) = ? ORDER BY id DESC LIMIT 20', Js::lower($q('to')));
-                return self::json(200, ['emails' => array_map(fn($r) => ['kind' => $r['kind'], 'to' => $r['to_email'], 'subject' => $r['subject'], 'text' => $r['body_text'], 'html' => $r['body_html'], 'createdAt' => $r['created_at']], $rows)]);
+                $rows = Db::all('SELECT kind, ticket_id, to_email, subject, body_text, body_html, created_at FROM {p}email_outbox WHERE LOWER(to_email) = ? ORDER BY id DESC LIMIT 20', Js::lower($q('to')));
+                return self::json(200, ['emails' => array_map(fn($r) => ['kind' => $r['kind'], 'to' => $r['to_email'], 'subject' => $r['subject'], 'text' => $r['body_text'], 'html' => $r['body_html'], 'createdAt' => $r['created_at'],
+                    'attachments' => array_map(fn($f) => $f['filename'], $svc->attachmentsOf($r))], $rows)]);
             }
             if ($path === '/dev/jobs' && $method === 'POST') return self::json(200, self::runAllJobs(true));
         }

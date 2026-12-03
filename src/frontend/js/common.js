@@ -78,6 +78,27 @@
     if (!response.ok) throw new ApiError(data?.error || "Požadavek se nepodařilo dokončit.", response.status, data?.code || "error");
     return data;
   }
+  // Stažení souboru z API (PDF místenky) se stejnými přihlašovacími údaji jako api(); uloží ho pod filename.
+  async function downloadFile(path, { token, memberId, filename } = {}) {
+    const headers = {};
+    if (token) headers["X-Mistenka-Token"] = token;
+    if (memberId) headers["X-Mistenka-Member-Id"] = memberId;
+    let response;
+    try { response = await fetch(API_BASE + path, { headers, credentials: "same-origin" }); } catch { throw new ApiError("Server je nedostupný. Zkontrolujte připojení a zkuste to znovu.", 0, "network"); }
+    logEvent("api", `GET ${maskPath(path)} → ${response.status}`);
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      throw new ApiError(data?.error || "Soubor se nepodařilo stáhnout.", response.status, data?.code || "error");
+    }
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename || "soubor";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
 
   let configPromise = null;
   function loadConfig() {
@@ -315,7 +336,8 @@
     return `<svg class="qr-svg" viewBox="0 0 ${total} ${total}" role="img" aria-label="${esc(label || "QR kód")}" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#fff"/><path d="${path}" fill="#000"/></svg>`;
   }
   // ---------- tisk a PDF místenky (lístek, černobílý) ----------
-  // Jeden vzhled pro tisk (printTicketSlip) i PDF (ticket-pdf.js) – místenka z webu i ručně vystavená bez e-mailu:
+  // Jeden vzhled pro tisk (printTicketSlip) i PDF (server: src/node/lib/ticket-pdf.js, includes/TicketPdf.php –
+  // stažení i příloha e-mailu) – místenka z webu i ručně vystavená bez e-mailu:
   // kód, údaje, QR s krátkým vysvětlením a jen adresa webu (žádné dlouhé odkazy), termín a postup odevzdání.
   // Interaktivní informace (GPS, mapa, odkazy) jsou jen v e-mailu. qr = { url, title, text }; returnText = jak odevzdat.
   // Pruh pod kódem pro místenku, která neplatí k lovu (stav), nebo z testovacího webu.
@@ -328,7 +350,8 @@
       site: new URL(".", location.href).href.replace(/^https?:\/\//, "").replace(/\/$/, ""),
       rows: [["Rybář", `${ticket.firstName} ${ticket.lastName}`], ["Č. legitimace", ticket.memberId], ["Revír", revirName], ...(ticket.subdistrict ? [["Podrevír", ticket.subdistrict.label]] : []), ["Den lovu", czDate(ticket.date, { weekday: true })]],
       returnTitle: `Odevzdání úlovků${deadline ? ` do ${deadline}` : ""}`,
-      band: SLIP_STATES[ticket.status] ? `${SLIP_STATES[ticket.status]} · NEPLATÍ K LOVU` : testMode ? "TESTOVACÍ VERZE · NEPLATÍ K LOVU" : ""
+      band: SLIP_STATES[ticket.status] ? `${SLIP_STATES[ticket.status]} · NEPLATÍ K LOVU` : testMode ? "TESTOVACÍ VERZE · NEPLATÍ K LOVU" : "",
+      receipt: ticket.receipt || "" // poznámka o dokladu (server, receiptOf)
     };
   }
   // Místenka z webu: QR na kontrolu platnosti (porybný ji ověří, rybář vidí stav) – bez přístupového odkazu, aby
@@ -347,7 +370,7 @@
     const w = window.open("", "_blank", "width=480,height=760");
     if (!w) { showToast("Prohlížeč zablokoval okno pro tisk – povolte vyskakovací okna.", "error"); return false; }
     w.document.write(`<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Místenka ${esc(d.code)}</title><style>
-      @page{margin:12mm}
+      @page{size:A5 portrait;margin:8mm}
       *{box-sizing:border-box}
       body{font-family:system-ui,"Segoe UI",Arial,sans-serif;color:#000;margin:16px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
       .card{border:1.5px solid #000;border-radius:8px;max-width:340px;overflow:hidden}
@@ -368,15 +391,22 @@
       .site{font-weight:600;word-break:break-all;margin-top:4px!important}
       .return{padding:10px 16px 12px;border-top:1.5px solid #000;font-size:12px;line-height:1.45}
       .return b{font-size:13px}
+      .receipt{padding:7px 16px 9px;border-top:1px dotted #000;font-size:10px;line-height:1.35}
+      @media print{body{margin:0}.card{margin:0 auto;zoom:var(--fit,1)}}
     </style></head><body><div class="card">
       <div class="head"><div class="org">${esc(d.organization)}</div><h1>Místenka k lovu</h1></div>
       <div class="code-box"><div class="label">Kód místenky</div><div class="code">${esc(d.code)}</div></div>${d.band ? `<div class="band">${esc(d.band)}</div>` : ""}
       <table>${d.rows.map(([label, value]) => `<tr><th>${esc(label)}</th><td>${esc(value)}</td></tr>`).join("")}</table>
       <div class="qr-box">${qrSvg(d.qr.url, "QR kód místenky")}
         <div><b>${esc(d.qr.title)}</b><p>${esc(d.qr.text)}</p><p class="site">${esc(d.site)}</p></div></div>
-      <div class="return"><b>${esc(d.returnTitle)}</b><br>${esc(d.returnText)}</div>
+      <div class="return"><b>${esc(d.returnTitle)}</b><br>${esc(d.returnText)}</div>${d.receipt ? `<div class="receipt">${esc(d.receipt)}</div>` : ""}
     </div></body></html>`);
     w.document.close();
+    // Tisk na A5: lístek (340 px) zvětšit, aby vyplnil stránku – na šířku i na výšku (tisknutelná plocha 132 × 194 mm).
+    const card = w.document.querySelector(".card");
+    const mm = 96 / 25.4;
+    const fit = Math.min((132 * mm) / card.offsetWidth, (194 * mm) / card.offsetHeight) * 0.97;
+    w.document.documentElement.style.setProperty("--fit", fit.toFixed(3));
     w.focus();
     setTimeout(() => w.print(), 300);
     return true;
@@ -869,7 +899,7 @@
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", addBugButton); else addBugButton();
 
-  window.Mistenka = { infoTip, icon, rodIcon, hasGps, gpsText, mapyUrl, gpsLink, fishingPlace, gpsPlaces, gpsListHtml, openBugReport, logEvent, qs, qsa, esc, api, ApiError, loadConfig, selectedRevir, revirUrl, czDate, dayInfo, czk, czDateTime, fishingHours, subdistrictLabel, subdistrictTitle, plural, findSpecies, catchProblem, catchOutlier, catchLimits, seasonText, normalizeMemberId, isMemberId, credentialsFor, saveToken, rememberMemberId, qrMatrix, qrSvg, ticketCheckUrl, printTicketSlip, printIssuedTicket, slipData, issuedSlipOptions, showToast, applyBranding, loadSession, setSession, setSessionUser, hasRole, isStaff, renderUserMenu, initUserMenu, ticketState, ROLE_LABELS, parseCzDate, formatCzDate, passwordProblem, limitsHtml, attachSpeciesSuggest, attachQrScanner, attachMemberIdScanner, codeFromQr, memberIdFromBarcode, roleBadge, roleBadges };
+  window.Mistenka = { downloadFile, infoTip, icon, rodIcon, hasGps, gpsText, mapyUrl, gpsLink, fishingPlace, gpsPlaces, gpsListHtml, openBugReport, logEvent, qs, qsa, esc, api, ApiError, loadConfig, selectedRevir, revirUrl, czDate, dayInfo, czk, czDateTime, fishingHours, subdistrictLabel, subdistrictTitle, plural, findSpecies, catchProblem, catchOutlier, catchLimits, seasonText, normalizeMemberId, isMemberId, credentialsFor, saveToken, rememberMemberId, qrMatrix, qrSvg, ticketCheckUrl, printTicketSlip, printIssuedTicket, slipData, issuedSlipOptions, showToast, applyBranding, loadSession, setSession, setSessionUser, hasRole, isStaff, renderUserMenu, initUserMenu, ticketState, ROLE_LABELS, parseCzDate, formatCzDate, passwordProblem, limitsHtml, attachSpeciesSuggest, attachQrScanner, attachMemberIdScanner, codeFromQr, memberIdFromBarcode, roleBadge, roleBadges };
 })();
 
 // Pole s číslem členské legitimace (max. 8 znaků): ponechá jen číslice, aby vložené „1234 5678“ nepřišlo o číslici.

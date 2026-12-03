@@ -11,6 +11,7 @@ const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
+const zlib = require("node:zlib");
 const os = require("node:os");
 const path = require("node:path");
 
@@ -2175,6 +2176,34 @@ test("napojení na GitHub v portálu: jen admin s 2FA, token se nevrací, změna
   await setClock("2026-06-10T08:00:00Z");
 });
 
+test("PDF místenky: A5 s kódem a poznámkou o dokladu, jen vystavená a jen držitel; příloha e-mailu s vystavenou místenkou", async () => {
+  await setClock("2026-06-10T08:00:00Z");
+  const { token, ticket } = await order({ date: "2026-06-12" });
+  const pdf = async (code, headers = {}) => {
+    const response = await fetch(url(`/orders/${code}/pdf`), { headers });
+    return { status: response.status, type: response.headers.get("content-type") || "", buf: Buffer.from(await response.arrayBuffer()) };
+  };
+  assert.equal((await pdf(ticket.code, { "X-Mistenka-Token": token })).status, 409, "nezaplacená místenka PDF nemá");
+  assert.equal((await call("GET", `/orders/${ticket.code}`, { token })).data.receipt, null, "poznámka o dokladu až po vystavení");
+  assert.equal((await pay({ code: ticket.code })).data.result, "matched");
+  assert.equal((await pdf(ticket.code)).status, 403, "PDF jen pro držitele");
+  const file = await pdf(ticket.code, { "X-Mistenka-Token": token });
+  assert.equal(file.status, 200, file.buf.toString().slice(0, 200));
+  assert.match(file.type, /application\/pdf/);
+  const raw = file.buf.toString("latin1");
+  assert.ok(raw.startsWith("%PDF-1."), "soubor PDF");
+  assert.match(raw, /\/MediaBox \[0 0 420 595\]/, "stránka A5");
+  const streams = [...raw.matchAll(/\/Length (\d+) >>\r?\nstream\r?\n/g)].map((m) => zlib.inflateSync(file.buf.subarray(m.index + m[0].length, m.index + m[0].length + Number(m[1]))).toString("latin1"));
+  const page = streams.find((stream) => stream.includes(" Tj")) || "";
+  assert.ok(page.includes(`(${ticket.code}) Tj`), "kód místenky na lístku");
+  assert.ok(page.includes("(Doklad o zaplacen"), "poznámka o dokladu na lístku");
+  const owner = (await call("GET", `/orders/${ticket.code}`, { token })).data;
+  assert.match(owner.receipt, new RegExp(`^Doklad o zaplacení místenky ${ticket.code} · .+ převodem · vystaveno \\d`), owner.receipt);
+  const issued = await lastEmail(owner.email, "ticket_issued");
+  assert.deepEqual(issued.attachments, [`mistenka-${ticket.code}.pdf`], "e-mail s vystavenou místenkou má PDF v příloze");
+  assert.deepEqual((await lastEmail(owner.email, "payment_instructions")).attachments, [], "pokyny k platbě bez přílohy");
+});
+
 test("ruční vystavení místenky správcem: hotově hned vystavená, převodem čeká na platbu, kapacita jen vědomě, připojení k účtu", async () => {
   await setClock("2026-06-21T08:00:00Z");
   const date = "2026-06-23";
@@ -2194,7 +2223,8 @@ test("ruční vystavení místenky správcem: hotově hned vystavená, převodem
   assert.equal(cash.data.ticket.account, true);
   assert.equal(cash.data.manualSale.payment, "cash");
   assert.ok(cash.data.manualSale.by);
-  assert.ok(await lastEmail(fisher.email, "ticket_issued"));
+  assert.deepEqual((await lastEmail(fisher.email, "ticket_issued")).attachments, [`mistenka-${cash.data.ticket.code}.pdf`], "PDF v příloze i u ruční místenky");
+  assert.match(cash.data.ticket.receipt, / hotově · vystaveno /, "poznámka o dokladu: zaplaceno hotově");
   const row = (await call("GET", "/manage/tickets?q=" + cash.data.ticket.code, { session })).data.tickets.find((t) => t.code === cash.data.ticket.code);
   assert.ok(row.paidAt, "počítá se jako zaplacená");
   assert.ok((await call("GET", "/me/tickets", { session: fisher.session })).data.tickets.some((t) => t.code === cash.data.ticket.code), "rybář ji vidí v účtu");
