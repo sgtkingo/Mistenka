@@ -85,7 +85,9 @@ final class FioToken
 
     // Ověření bez posunu zarážky „last“: pohyby za dnešek (endpoint periods). Fio povoluje 1 dotaz za 30 s na token.
     // Účet tokenu se porovná s Bankovním spojením téže databáze ($config – provoz, nebo testovací režim).
-    public static function verify(array $config, bool $test = false): array
+    // $form = { accountNumber, bankCode } z formuláře Bankovní spojení: porovná se s tím, co admin právě vyplnil
+    // (i když to ještě neuložil), jinak s uloženým účtem.
+    public static function verify(array $config, bool $test = false, array $form = []): array
     {
         $token = self::token($test);
         if ($token === '') throw new ApiError(400, 'fio_token_missing', 'Token Fio není nastavený.');
@@ -98,10 +100,17 @@ final class FioToken
         $info = json_decode(wp_remote_retrieve_body($response), true)['accountStatement']['info'] ?? [];
         $account = !empty($info['accountId']) ? $info['accountId'] . '/' . ($info['bankId'] ?? '') : '';
         if ($account === '') return ['ok' => true, 'account' => '', 'matchesAccount' => null, 'message' => 'Token funguje.'];
-        $matches = self::core($info['accountId']) === self::core($config['payment']['accountNumber'] ?? '') && (string) ($info['bankId'] ?? '') === (string) ($config['payment']['bankCode'] ?? '');
-        if ($matches) return ['ok' => true, 'account' => $account, 'matchesAccount' => true, 'message' => "Token funguje – účet {$account}."];
+        $saved = ['accountNumber' => (string) ($config['payment']['accountNumber'] ?? ''), 'bankCode' => (string) ($config['payment']['bankCode'] ?? '')];
+        $fromForm = array_key_exists('accountNumber', $form) || array_key_exists('bankCode', $form);
+        $target = $fromForm ? ['accountNumber' => trim(Js::s($form['accountNumber'] ?? '')), 'bankCode' => trim(Js::s($form['bankCode'] ?? ''))] : $saved;
+        $same = fn(array $a, array $b) => self::core($a['accountNumber']) === self::core($b['accountNumber']) && (string) $a['bankCode'] === (string) $b['bankCode'];
+        $unsaved = !$same($target, $saved);
+        if ($same(['accountNumber' => (string) $info['accountId'], 'bankCode' => (string) ($info['bankId'] ?? '')], $target)) {
+            return ['ok' => true, 'account' => $account, 'matchesAccount' => true, 'unsaved' => $unsaved, 'warning' => $unsaved, 'message' => "Token funguje – účet {$account}." . ($unsaved ? ' Změnu účtu ve formuláři ještě uložte tlačítkem Uložit.' : '')];
+        }
         $where = $test ? 'testovací Bankovní spojení' : 'Bankovní spojení';
-        $detail = self::accountUnset($config['payment']) ? "{$where} zatím nemá vyplněný účet" : 'v ' . ($test ? 'testovacím Bankovním spojení' : 'Bankovním spojení') . " je {$config['payment']['accountNumber']}/{$config['payment']['bankCode']}";
-        return ['ok' => true, 'account' => $account, 'matchesAccount' => false, 'message' => "Token funguje, ale patří účtu {$account} – {$detail}."];
+        $detail = $unsaved ? (self::accountUnset($target) ? 've formuláři není vyplněný účet' : "ve formuláři je {$target['accountNumber']}/{$target['bankCode']} (zatím neuloženo)")
+            : (self::accountUnset($target) ? "{$where} zatím nemá vyplněný účet" : 'v ' . ($test ? 'testovacím Bankovním spojení' : 'Bankovním spojení') . " je {$target['accountNumber']}/{$target['bankCode']}");
+        return ['ok' => true, 'account' => $account, 'matchesAccount' => false, 'unsaved' => $unsaved, 'message' => "Token funguje, ale patří účtu {$account} – {$detail}."];
     }
 }

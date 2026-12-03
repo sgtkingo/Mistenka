@@ -400,7 +400,7 @@ final class App
             };
             if ($path === '/manage/settings/fio-token' && $method === 'GET') { $acc->requireAdmin($ctx); return self::json(200, $fioView()); }
             if ($path === '/manage/settings/fio-token' && $method === 'PUT') { $body = self::body($request); FioToken::set($acc->confirmOtp($ctx, $body['otp'] ?? null), $body, $test); return self::json(200, $fioView()); }
-            if ($path === '/manage/settings/fio-token/verify' && $method === 'POST') { $acc->requireAdmin($ctx); return self::json(200, FioToken::verify($this->config, $test)); }
+            if ($path === '/manage/settings/fio-token/verify' && $method === 'POST') { $acc->requireAdmin($ctx); return self::json(200, FioToken::verify($this->config, $test, self::body($request))); }
         }
         // Napojení na GitHub (jen admin; vždy provozní databáze): stav, uložení/smazání s kódem 2FA, ověření.
         if ($path === '/manage/settings/github' && $method === 'GET') { $acc->requireAdmin($ctx); return self::json(200, GithubToken::status()); }

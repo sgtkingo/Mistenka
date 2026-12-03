@@ -228,12 +228,15 @@ const CSRF_EXEMPT = new Set(["/api/auth/login", "/api/auth/register", "/api/auth
 
 const credentialsOf = (req) => ({ token: req.headers["x-mistenka-token"] || "", memberId: req.headers["x-mistenka-member-id"] || "" });
 
+// Bezpečnostní hlavičky stránek (stejné jako plugin): bez vložení do cizího webu, HSTS jen na HTTPS adrese.
+const SECURITY_HEADERS = { "X-Frame-Options": "DENY", "Content-Security-Policy": "frame-ancestors 'none'", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+  ...(APP_URL.startsWith("https://") ? { "Strict-Transport-Security": "max-age=31536000" } : {}) };
 const STATIC_TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json; charset=utf-8" };
 function serveStatic(res, pathname) {
   const file = pathname === "/" ? "index.html" : decodeURIComponent(pathname.slice(1));
   const safePath = path.normalize(path.join(FRONTEND, file));
   if (!safePath.startsWith(FRONTEND + path.sep) || !fs.existsSync(safePath) || fs.statSync(safePath).isDirectory()) return send(res, 404, { error: "Nenalezeno.", code: "not_found" });
-  res.writeHead(200, { "Content-Type": STATIC_TYPES[path.extname(safePath)] || "application/octet-stream", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" });
+  res.writeHead(200, { "Content-Type": STATIC_TYPES[path.extname(safePath)] || "application/octet-stream", ...SECURITY_HEADERS });
   fs.createReadStream(safePath).pipe(res);
 }
 
@@ -393,7 +396,7 @@ async function handleApi(req, res, url, ip) {
     const fioView = () => ({ ...c.fioToken.status(), provider: c.test ? (c.payments === "fio" ? prod.provider.name : "fake") : prod.provider.name, test: c.test ? { payments: c.payments, sameAsProduction: Boolean(c.fioToken.token() && !c.fioToken.ownToken()) } : null });
     if (pathname === "/api/manage/settings/fio-token" && method === "GET") { accounts.requireAdmin(ctx); return send(res, 200, fioView()); }
     if (pathname === "/api/manage/settings/fio-token" && method === "PUT") { const body = await readBody(req); c.fioToken.set(accounts.confirmOtp(ctx, body.otp), body); return send(res, 200, fioView()); }
-    if (pathname === "/api/manage/settings/fio-token/verify" && method === "POST") { accounts.requireAdmin(ctx); return send(res, 200, await c.fioToken.verify()); }
+    if (pathname === "/api/manage/settings/fio-token/verify" && method === "POST") { accounts.requireAdmin(ctx); return send(res, 200, await c.fioToken.verify(await readBody(req))); }
   }
   // Napojení na GitHub (jen admin; vždy provozní databáze): stav, uložení/smazání s kódem 2FA, ověření.
   if (pathname === "/api/manage/settings/github" && method === "GET") { accounts.requireAdmin(ctx); return send(res, 200, prod.githubToken.status()); }

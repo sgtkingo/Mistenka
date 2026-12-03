@@ -214,7 +214,8 @@
         button.disabled = true;
         result.textContent = "Ověřuji u Fio…";
         try {
-          const r = await api("/manage/settings/fio-token/verify", { method: "POST" });
+          // Porovnat s tím, co je právě ve formuláři (účet mohl admin změnit a ještě neuložit).
+          const r = await api("/manage/settings/fio-token/verify", { method: "POST", body: { accountNumber: val("pAccount"), bankCode: val("pBank") } });
           result.innerHTML = `<b class="${!r.ok || r.matchesAccount === false ? "fio-bad" : r.warning ? "fio-warn" : "fio-ok"}">${esc(r.message)}</b>`;
         } catch (error) { result.innerHTML = `<b class="fio-bad">${esc(error.message)}</b>`; } finally { button.disabled = false; }
       });

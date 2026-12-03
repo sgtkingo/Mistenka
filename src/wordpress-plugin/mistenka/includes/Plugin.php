@@ -14,6 +14,16 @@ final class Plugin
     private const ACTIVATION_REDIRECT = 'mistenka_activation_redirect';
     private const VERIFY_PARAM = 'mistenka_verify';
     private const HTACCESS_MARKER = 'Mistenka';
+    private const HTACCESS_VERSION_OPTION = 'mistenka_htaccess_version';
+    // Bezpečnostní hlavičky aplikace: stránky nejde vložit do cizího webu (clickjacking), prohlížeč si zapamatuje
+    // jen HTTPS (HSTS – přes HTTP ho prohlížeče ignorují), MIME typy se neodhadují, odkazy neposílají adresu.
+    public const SECURITY_HEADERS = [
+        'X-Frame-Options' => 'DENY',
+        'Content-Security-Policy' => "frame-ancestors 'none'",
+        'Strict-Transport-Security' => 'max-age=31536000',
+        'X-Content-Type-Options' => 'nosniff',
+        'Referrer-Policy' => 'no-referrer',
+    ];
     private const STATIC_TYPES = ['html' => 'text/html; charset=utf-8', 'js' => 'text/javascript; charset=utf-8', 'css' => 'text/css; charset=utf-8', 'svg' => 'image/svg+xml', 'png' => 'image/png', 'ico' => 'image/x-icon', 'json' => 'application/json; charset=utf-8', 'txt' => 'text/plain; charset=utf-8'];
 
     public static function boot(): void
@@ -69,6 +79,11 @@ final class Plugin
         if ((int) get_option(self::DB_OPTION, 0) !== Db::SCHEMA_VERSION) {
             TestMode::withMode(false, fn() => Db::install());
             update_option(self::DB_OPTION, Db::SCHEMA_VERSION, false);
+        }
+        // Nová verze pluginu (nahraná přes ZIP, bez aktivace): zastaralý blok .htaccess se přepíše sám.
+        if (get_option(self::HTACCESS_VERSION_OPTION) !== MISTENKA_VERSION) {
+            if (self::htaccessStatus() === 'outdated') self::writeHtaccess();
+            update_option(self::HTACCESS_VERSION_OPTION, MISTENKA_VERSION, false);
         }
         // Testovací databáze (pokud existuje) dostane stejné schéma.
         if ((int) get_option(TestMode::DB_OPTION, Db::SCHEMA_VERSION) !== Db::SCHEMA_VERSION && TestMode::testDatabaseExists()) {
@@ -272,8 +287,7 @@ final class Plugin
         status_header(200);
         header('Content-Type: ' . self::STATIC_TYPES[$ext]);
         header('Cache-Control: no-cache');
-        header('X-Content-Type-Options: nosniff');
-        header('Referrer-Policy: no-referrer');
+        foreach (self::SECURITY_HEADERS as $name => $value) header("{$name}: {$value}");
         echo $content;
         exit;
     }
@@ -307,6 +321,10 @@ final class Plugin
             'RewriteRule ^js/env\.js$ index.php [L]',
             "RewriteCond %{HTTP_HOST} {$hostRe} [NC]",
             "RewriteRule ^((js|vendor)/[A-Za-z0-9._-]+\.js|[a-z0-9-]+\.(html|css))$ {$rel}/$1 [L]",
+            '</IfModule>',
+            // Statické soubory servíruje Apache přímo – hlavičky jen pro host aplikace (hlavní web se nemění).
+            '<IfModule mod_headers.c>',
+            ...array_map(fn($name, $value) => 'Header set ' . $name . ' "' . str_replace('"', '\\"', $value) . "\" \"expr=%{HTTP_HOST} =~ m#{$hostRe}#i\"", array_keys(self::SECURITY_HEADERS), self::SECURITY_HEADERS),
             '</IfModule>',
         ];
     }

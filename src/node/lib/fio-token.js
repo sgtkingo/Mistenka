@@ -66,7 +66,9 @@ function createFioToken({ db, config, dataDir, env = process.env, test = false, 
 
   // Ověření bez posunu zarážky „last“: pohyby za dnešek (endpoint periods). Fio povoluje 1 dotaz za 30 s na token.
   // Účet tokenu se porovná s Bankovním spojením téže databáze (provoz, nebo testovací režim).
-  async function verify() {
+  // form = { accountNumber, bankCode } z formuláře Bankovní spojení: porovná se s tím, co admin právě vyplnil
+  // (i když to ještě neuložil), jinak s uloženým účtem.
+  async function verify(form = {}) {
     const value = token();
     if (!value) throw new ApiError(400, "fio_token_missing", "Token Fio není nastavený.");
     const day = time.pragueToday();
@@ -81,10 +83,17 @@ function createFioToken({ db, config, dataDir, env = process.env, test = false, 
     const info = (await response.json().catch(() => null))?.accountStatement?.info || {};
     const account = info.accountId ? `${info.accountId}/${info.bankId || ""}` : "";
     if (!account) return { ok: true, account, matchesAccount: null, message: "Token funguje." };
-    const matches = accountCore(info.accountId) === accountCore(config.payment.accountNumber) && String(info.bankId || "") === String(config.payment.bankCode);
-    if (matches) return { ok: true, account, matchesAccount: true, message: `Token funguje – účet ${account}.` };
+    const saved = config.payment;
+    const fromForm = form && (form.accountNumber !== undefined || form.bankCode !== undefined);
+    const target = fromForm ? { accountNumber: String(form.accountNumber ?? "").trim(), bankCode: String(form.bankCode ?? "").trim() } : saved;
+    const sameAccount = (a, b) => accountCore(a.accountNumber) === accountCore(b.accountNumber) && String(a.bankCode || "") === String(b.bankCode || "");
+    const unsaved = !sameAccount(target, saved);
+    const matches = sameAccount({ accountNumber: info.accountId, bankCode: info.bankId }, target);
+    if (matches) return { ok: true, account, matchesAccount: true, unsaved, warning: unsaved, message: `Token funguje – účet ${account}.${unsaved ? " Změnu účtu ve formuláři ještě uložte tlačítkem Uložit." : ""}` };
     const where = test ? "testovací Bankovní spojení" : "Bankovní spojení";
-    return { ok: true, account, matchesAccount: false, message: `Token funguje, ale patří účtu ${account} – ${accountUnset(config.payment) ? `${where} zatím nemá vyplněný účet` : `v ${test ? "testovacím Bankovním spojení" : "Bankovním spojení"} je ${config.payment.accountNumber}/${config.payment.bankCode}`}.` };
+    const detail = unsaved ? (accountUnset(target) ? "ve formuláři není vyplněný účet" : `ve formuláři je ${target.accountNumber}/${target.bankCode} (zatím neuloženo)`)
+      : accountUnset(target) ? `${where} zatím nemá vyplněný účet` : `v ${test ? "testovacím Bankovním spojení" : "Bankovním spojení"} je ${target.accountNumber}/${target.bankCode}`;
+    return { ok: true, account, matchesAccount: false, unsaved, message: `Token funguje, ale patří účtu ${account} – ${detail}.` };
   }
 
   return { token, ownToken, status, set, verify };
