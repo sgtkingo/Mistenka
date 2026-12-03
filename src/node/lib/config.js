@@ -335,8 +335,8 @@ function publicConfig(config, extra = {}) {
       const { fishRules, speciesRules, speciesOverrides, ...rest } = revir;
       return { ...rest, fishRules, map: mapSummary(config.maps?.[revir.id]) };
     }),
-    // Podklad interaktivní mapy: Mapy.com s API klíčem (MISTENKA_MAPY_API_KEY), jinak OpenStreetMap.
-    // Klíč se používá v prohlížeči (dlaždice); omezte ho na doménu v účtu developer.mapy.com.
+    // Podklad interaktivní mapy: Mapy.com s API klíčem, jinak OpenStreetMap. Server ho doplní z nastavení
+    // (lib/map-tiles.js – portál nebo MISTENKA_MAPY_API_KEY); tady jen výchozí hodnota z proměnné prostředí.
     mapTiles: process.env.MISTENKA_MAPY_API_KEY ? { provider: "mapy", apiKey: process.env.MISTENKA_MAPY_API_KEY } : { provider: "osm" },
     ...extra
   };

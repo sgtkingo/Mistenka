@@ -440,8 +440,8 @@ final class Config
             'payment' => ['mode' => $config['payment']['provider'], 'reservationMinutes' => $config['payment']['reservationMinutes']],
             'testMode' => !empty($config['payment']['testMode']), // testovací režim: oddělená databáze, místenky neplatí
             'reviry' => $reviry,
-            // Podklad interaktivní mapy: Mapy.com s API klíčem (MISTENKA_MAPY_API_KEY ve wp-config.php), jinak OpenStreetMap.
-            'mapTiles' => Env::mapyApiKey() !== '' ? ['provider' => 'mapy', 'apiKey' => Env::mapyApiKey()] : ['provider' => 'osm'],
+            // Podklad interaktivní mapy: Mapy.com s API klíčem (portál nebo MISTENKA_MAPY_API_KEY), jinak OpenStreetMap.
+            'mapTiles' => MapTiles::tiles(),
         ], $extra);
     }
 

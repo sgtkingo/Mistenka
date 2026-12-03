@@ -2198,6 +2198,35 @@ test("token Fio v portálu: jen admin s 2FA, server ho nevrací, audit a e-mail 
   await setClock("2026-06-10T08:00:00Z");
 });
 
+test("podklad mapy: klíč Mapy.com v portálu (jen admin), veřejná konfigurace, smazání = OpenStreetMap, audit", async () => {
+  await setClock("2026-06-10T11:00:00Z");
+  const admin = await verifiedAccount();
+  await call("POST", "/dev/users/roles", { body: { email: admin.email, roles: ["admin"] } });
+  await enableTwoFactor(admin.session, Date.parse("2026-06-10T11:00:30Z"));
+  await setClock("2026-06-10T11:00:00Z");
+  const session = admin.session;
+  assert.equal((await call("GET", "/manage/settings/mapy")).status, 401);
+  const manager = await managerAccount();
+  assert.equal((await call("GET", "/manage/settings/mapy", { session: manager.session })).data.code, "forbidden_role");
+  assert.equal((await call("PUT", "/manage/settings/mapy", { body: { apiKey: "x".repeat(20) }, session: manager.session })).data.code, "forbidden_role");
+  const before = (await call("GET", "/manage/settings/mapy", { session })).data;
+  assert.deepEqual([before.provider, before.source], ["osm", null]);
+  assert.deepEqual((await call("GET", "/config")).data.mapTiles, { provider: "osm" });
+  assert.equal((await call("PUT", "/manage/settings/mapy", { body: { apiKey: "kratky" }, session })).data.code, "invalid_mapy_key");
+  assert.equal((await call("PUT", "/manage/settings/mapy", { body: { apiKey: "klic s mezerou 12345" }, session })).data.code, "invalid_mapy_key");
+  const KEY = "Ab3_dE-fGhIjKlMnOpQrStUvWxYz0123456789";
+  const saved = await call("PUT", "/manage/settings/mapy", { body: { apiKey: ` ${KEY} ` }, session });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.deepEqual([saved.data.provider, saved.data.source, saved.data.apiKey], ["mapy", "portal", KEY]);
+  assert.ok(saved.data.updatedBy);
+  assert.deepEqual((await call("GET", "/config")).data.mapTiles, { provider: "mapy", apiKey: KEY });
+  const removed = await call("PUT", "/manage/settings/mapy", { body: { apiKey: "" }, session });
+  assert.deepEqual([removed.data.provider, removed.data.source], ["osm", null]);
+  assert.deepEqual((await call("GET", "/config")).data.mapTiles, { provider: "osm" });
+  const audit = (await call("GET", "/manage/audit?limit=20", { session })).data.events.map((e) => e.action);
+  assert.ok(audit.includes("mapy_key_changed") && audit.includes("mapy_key_removed"), audit.join(","));
+});
+
 test("napojení na GitHub v portálu: jen admin s 2FA, token se nevrací, změna repozitáře, audit, smazání; výstrahy v menu", async () => {
   const t0 = Date.parse("2026-06-10T11:00:00Z");
   await setClock(new Date(t0).toISOString());

@@ -406,6 +406,9 @@ final class App
         if ($path === '/manage/settings/github' && $method === 'GET') { $acc->requireAdmin($ctx); return self::json(200, GithubToken::status()); }
         if ($path === '/manage/settings/github' && $method === 'PUT') { $body = self::body($request); return self::json(200, GithubToken::set($acc->confirmOtp($ctx, $body['otp'] ?? null), $body)); }
         if ($path === '/manage/settings/github/verify' && $method === 'POST') { $acc->requireAdmin($ctx); return self::json(200, GithubToken::verify()); }
+        // Podklad mapy (jen admin; vždy provozní databáze): klíč Mapy.com, prázdný = OpenStreetMap. Klíč není tajný (bez 2FA).
+        if ($path === '/manage/settings/mapy' && $method === 'GET') { $acc->requireAdmin($ctx); return self::json(200, MapTiles::status()); }
+        if ($path === '/manage/settings/mapy' && $method === 'PUT') { $actor = $acc->requireAdmin($ctx); return self::json(200, MapTiles::set($actor, self::body($request))); }
         if (str_starts_with($path, '/manage/settings')) {
             $actor = $acc->requireManager($ctx);
             $sub = substr($path, strlen('/manage/settings'));

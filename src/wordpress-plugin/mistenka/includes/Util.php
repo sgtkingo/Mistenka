@@ -5,16 +5,19 @@ namespace Mistenka;
 
 defined('ABSPATH') || exit;
 
-// Konfigurace serveru z wp-config.php (nikdy z databáze ani z repozitáře):
-//   MISTENKA_CRON_KEY      tajný klíč pro POST /jobs/run (cron hostingu)
-//   MISTENKA_FIO_TOKEN     token Fio API jen pro čtení (payment.provider = "fio"); volitelné – jinak token zadaný v portálu
-//   MISTENKA_SECRET_KEY    klíč pro šifrování hesel SMTP účtů (jinak se vygeneruje do datové složky)
+// Volitelné konstanty ve wp-config.php – žádná není potřeba, vše jde nastavit ve wp-admin nebo v portálu;
+// konstanta má přednost (pro hostingy, kde to správce chce mít zamčené):
+//   MISTENKA_CRON_KEY      klíč pro POST /jobs/run (jinak vygenerovaný ve wp-admin; PHP cron ho nepotřebuje)
+//   MISTENKA_FIO_TOKEN     token Fio API jen pro čtení (payment.provider = "fio"); jinak token zadaný v portálu
+//   MISTENKA_SECRET_KEY    klíč pro šifrování tajných údajů v databázi (jinak secret.key v datové složce)
+//   MISTENKA_MAPY_API_KEY  klíč Mapy.com (jinak zadaný v portálu, bez něj OpenStreetMap)
+//   MISTENKA_UNINSTALL_DELETE_DATA  true = smazání pluginu smaže i data (jinak volba ve wp-admin)
 //   MISTENKA_APP_URL       adresa aplikace – volitelné; jinak průvodce ve wp-admin, pak organization.appUrl
 //   MISTENKA_CONFIG        cesta ke konfiguraci MO (jinak config/organization.json pluginu)
 //   MISTENKA_DATA_DIR      složka pro zálohy a soubory (jinak wp-content/mistenka-data)
 //   MISTENKA_MAIL_TRANSPORT  smtp (výchozí) | file – e-maily jen do datové složky (vývoj, testy)
 //   MISTENKA_DEV           true = vývojové endpointy /dev/* (jen vývoj!)
-//   MISTENKA_TEST_MODE     false = testovací režim (Admin → Testování) nejde zapnout – ostrý web
+//   MISTENKA_TEST_MODE     false = testovací režim nejde zapnout (jinak volba ve wp-admin), true = zákaz z wp-admin neplatí
 //   MISTENKA_RATE_LIMIT    false = vypnout omezení počtu požadavků (jen testy)
 final class Env
 {
@@ -28,9 +31,37 @@ final class Env
         return (bool) self::constant('MISTENKA_DEV', false);
     }
 
+    // Volby ve wp-admin (náhrada konstant ve wp-config.php).
+    public const CRON_KEY_OPTION = 'mistenka_cron_key';
+    public const TEST_LOCK_OPTION = 'mistenka_test_mode_locked';
+    public const DELETE_DATA_OPTION = 'mistenka_uninstall_delete_data';
+    public const SECRET_FILE_OPTION = 'mistenka_secret_key_file';
+
     public static function cronKey(): string
     {
-        return (string) self::constant('MISTENKA_CRON_KEY', '');
+        $constant = (string) self::constant('MISTENKA_CRON_KEY', '');
+        return $constant !== '' ? $constant : (string) get_option(self::CRON_KEY_OPTION, '');
+    }
+
+    // constant | option | '' (žádný – stačí PHP cron)
+    public static function cronKeySource(): string
+    {
+        if ((string) self::constant('MISTENKA_CRON_KEY', '') !== '') return 'constant';
+        return (string) get_option(self::CRON_KEY_OPTION, '') !== '' ? 'option' : '';
+    }
+
+    // Nový klíč pro cron přes URL (vygenerovaný ve wp-admin; předchozí přestane platit).
+    public static function newCronKey(): string
+    {
+        $key = Security::randomToken(32);
+        update_option(self::CRON_KEY_OPTION, $key, false);
+        return $key;
+    }
+
+    // Smazat při odinstalaci i data? Konstanta má přednost před volbou ve wp-admin.
+    public static function deleteDataOnUninstall(): bool
+    {
+        return defined('MISTENKA_UNINSTALL_DELETE_DATA') ? (bool) MISTENKA_UNINSTALL_DELETE_DATA : (bool) get_option(self::DELETE_DATA_OPTION, false);
     }
 
     public static function fioToken(): string
@@ -81,10 +112,32 @@ final class Env
         return $dir;
     }
 
+    // Klíče pro šifrování tajných údajů v databázi (hesla SMTP, tokeny Fio a GitHub): první šifruje, dešifruje se
+    // kterýmkoli. Výchozí je soubor secret.key v datové složce. Konstanta MISTENKA_SECRET_KEY má přednost, dokud
+    // admin ve wp-admin údaje nepřešifruje na klíč ze souboru (pak už ji jde z wp-config.php smazat).
+    public static function secretKeys(): array
+    {
+        $file = self::fileSecretKey();
+        $constant = (string) self::constant('MISTENKA_SECRET_KEY', '');
+        if ($constant === '') return [$file];
+        $fromConstant = hash('sha256', $constant, true);
+        return get_option(self::SECRET_FILE_OPTION) ? [$file, $fromConstant] : [$fromConstant, $file];
+    }
+
     public static function secretKey(): string
     {
-        $fromConstant = (string) self::constant('MISTENKA_SECRET_KEY', '');
-        if ($fromConstant !== '') return hash('sha256', $fromConstant, true);
+        return self::secretKeys()[0];
+    }
+
+    // file | constant (šifruje konstanta) | file_with_constant (přešifrováno, konstantu jde smazat)
+    public static function secretKeySource(): string
+    {
+        if ((string) self::constant('MISTENKA_SECRET_KEY', '') === '') return 'file';
+        return get_option(self::SECRET_FILE_OPTION) ? 'file_with_constant' : 'constant';
+    }
+
+    private static function fileSecretKey(): string
+    {
         $file = self::dataDir() . '/secret.key';
         if (!file_exists($file)) {
             @file_put_contents($file, base64_encode(random_bytes(32)));
@@ -412,7 +465,42 @@ final class Security
         if (!$value) return '';
         $raw = base64_decode(substr($value, 3), true);
         if ($raw === false || strlen($raw) < 28) return '';
-        $out = openssl_decrypt(substr($raw, 28), 'aes-256-gcm', Env::secretKey(), OPENSSL_RAW_DATA, substr($raw, 0, 12), substr($raw, 12, 16));
-        return $out === false ? '' : $out;
+        foreach (Env::secretKeys() as $key) {
+            $out = openssl_decrypt(substr($raw, 28), 'aes-256-gcm', $key, OPENSSL_RAW_DATA, substr($raw, 0, 12), substr($raw, 12, 16));
+            if ($out !== false) return $out;
+        }
+        return '';
+    }
+
+    // Přešifrování všech tajných údajů (provozní i testovací databáze) na klíč ze souboru v datové složce – pak už
+    // konstanta MISTENKA_SECRET_KEY není potřeba. Vrací počty přešifrovaných a nečitelných (jiný, neznámý klíč) hodnot.
+    public static function moveToFileKey(): array
+    {
+        update_option(Env::SECRET_FILE_OPTION, 1, false); // od teď šifruje klíč ze souboru, dešifruje se oběma
+        $done = 0;
+        $unreadable = 0;
+        $again = function (?string $enc) use (&$done, &$unreadable): ?string {
+            if (!$enc) return $enc;
+            $plain = self::decrypt($enc);
+            if ($plain === '') { $unreadable++; return $enc; }
+            $done++;
+            return self::encrypt($plain);
+        };
+        $databases = [false];
+        if (TestMode::testDatabaseExists()) $databases[] = true;
+        foreach ($databases as $test) {
+            TestMode::withMode($test, function () use ($again) {
+                foreach (['fio_token', 'github'] as $meta) {
+                    $data = json_decode((string) Db::metaGet($meta), true);
+                    if (!is_array($data) || empty($data['enc'])) continue;
+                    $data['enc'] = $again($data['enc']);
+                    Db::metaSet($meta, wp_json_encode($data));
+                }
+                foreach (Db::all('SELECT id, password_enc FROM {p}email_accounts WHERE password_enc IS NOT NULL AND password_enc <> ?', '') as $row) {
+                    Db::exec('UPDATE {p}email_accounts SET password_enc = ? WHERE id = ?', $again($row['password_enc']), $row['id']);
+                }
+            });
+        }
+        return ['done' => $done, 'unreadable' => $unreadable];
     }
 }

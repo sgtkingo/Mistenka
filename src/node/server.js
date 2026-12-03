@@ -8,7 +8,7 @@
 //   DATA_DIR=data             databáze a odeslané e-maily (outbox)
 //   APP_URL=http://localhost:3000   základ odkazů v e-mailech
 //   MISTENKA_CONFIG=config/organization.json   konfigurace MO a revírů (bez souboru vzor config/example)
-//   MISTENKA_MAPY_API_KEY=...  podklad interaktivní mapy revíru z Mapy.com (jinak OpenStreetMap)
+//   MISTENKA_MAPY_API_KEY=...  podklad mapy z Mapy.com (jinak klíč z portálu, bez něj OpenStreetMap)
 //   MISTENKA_DEV=1            zapne vývojové endpointy (posun času pro testy)
 //   MISTENKA_CRON_KEY=...     povolí POST /api/jobs/run s hlavičkou X-Mistenka-Cron-Key
 //   MISTENKA_JOBS_INTERVAL_MS interval plánovaných úloh (0 = vypnuto)
@@ -45,6 +45,7 @@ const { createSmtpMailer } = require("./lib/smtp");
 const { createBugs } = require("./lib/bugs");
 const { createFioToken, accountUnset } = require("./lib/fio-token");
 const { createGithubToken } = require("./lib/github-token");
+const { createMapTiles } = require("./lib/map-tiles");
 const { mailMissing, GROUPS: MAIL_GROUPS } = require("./lib/mail-accounts");
 const time = require("./lib/time");
 
@@ -83,6 +84,7 @@ function buildContext({ dataDir, test = false, payments = "fake" }) {
   // Hlášení chyb → GitHub issues: token a repozitář z portálu (zašifrovaně v provozní databázi) nebo z proměnných
   // prostředí; testovací kontext používá provozní nastavení.
   const githubToken = test ? prod.githubToken : createGithubToken({ db, dataDir });
+  const mapTiles = test ? prod.mapTiles : createMapTiles({ db }); // podklad mapy – nastavení instalace (provoz)
   const bugs = createBugs({ db, config, appUrl: APP_URL, github: () => ({ token: githubToken.token(), repo: githubToken.repo() }) });
   const backups = createBackups({ db, dataDir, onRestored: () => settings.reload() });
   if (db.autoRestored) accounts.notifyAutoRestore(db.autoRestored);
@@ -92,7 +94,7 @@ function buildContext({ dataDir, test = false, payments = "fake" }) {
   const retention = createRetention({ db, config, backups });
   service.addJob("retention", () => retention.run()); // GDPR: anonymizace a mazání po uplynutí lhůt
   service.addJob("accounts", () => accounts.cleanup());
-  return { test, payments, config, db, provider, fioToken, githubToken, settings, operations, mailAccounts, service, accounts, reports, bugs, backups };
+  return { test, payments, config, db, provider, fioToken, githubToken, mapTiles, settings, operations, mailAccounts, service, accounts, reports, bugs, backups };
 }
 
 const testMode = createTestModeState(DATA_DIR);
@@ -257,7 +259,7 @@ async function handleApi(req, res, url, ip) {
   const user = ctx?.user || null;
 
   if (pathname === "/api/config" && method === "GET") {
-    return send(res, 200, publicConfig(config, { today: time.pragueToday(), now: time.now().toISOString(), devMode: DEV, service: { launched: serviceLaunched(db), seasonOpen: seasonOpen(db, time.pragueToday(), config.salesPolicy?.bookingDaysAhead || 0) } }));
+    return send(res, 200, publicConfig(config, { today: time.pragueToday(), now: time.now().toISOString(), devMode: DEV, mapTiles: prod.mapTiles.tiles(), service: { launched: serviceLaunched(db), seasonOpen: seasonOpen(db, time.pragueToday(), config.salesPolicy?.bookingDaysAhead || 0) } }));
   }
   // Mapa revíru (veřejná): zakreslené plochy a body.
   if ((m = pathname.match(/^\/api\/maps\/([a-z0-9-]+)$/)) && method === "GET") {
@@ -398,6 +400,9 @@ async function handleApi(req, res, url, ip) {
     if (pathname === "/api/manage/settings/fio-token" && method === "PUT") { const body = await readBody(req); c.fioToken.set(accounts.confirmOtp(ctx, body.otp), body); return send(res, 200, fioView()); }
     if (pathname === "/api/manage/settings/fio-token/verify" && method === "POST") { accounts.requireAdmin(ctx); return send(res, 200, await c.fioToken.verify(await readBody(req))); }
   }
+  // Podklad mapy (jen admin; vždy provozní databáze): klíč Mapy.com, prázdný = OpenStreetMap. Klíč není tajný (bez 2FA).
+  if (pathname === "/api/manage/settings/mapy" && method === "GET") { accounts.requireAdmin(ctx); return send(res, 200, prod.mapTiles.status()); }
+  if (pathname === "/api/manage/settings/mapy" && method === "PUT") { const actor = accounts.requireAdmin(ctx); return send(res, 200, prod.mapTiles.set(actor, await readBody(req))); }
   // Napojení na GitHub (jen admin; vždy provozní databáze): stav, uložení/smazání s kódem 2FA, ověření.
   if (pathname === "/api/manage/settings/github" && method === "GET") { accounts.requireAdmin(ctx); return send(res, 200, prod.githubToken.status()); }
   if (pathname === "/api/manage/settings/github" && method === "PUT") { const body = await readBody(req); return send(res, 200, prod.githubToken.set(accounts.confirmOtp(ctx, body.otp), body)); }

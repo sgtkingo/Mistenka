@@ -3,7 +3,7 @@
 //
 // Celý web dočasně běží nad oddělenou testovací databází – tabulky {prefix}mistenka_test_* místo {prefix}mistenka_*,
 // zálohy a e-maily v podsložce test/ datové složky. Provozní data test nikdy nevidí ani nezmění. Přepíná admin
-// v portálu (Admin → Testování); na ostrém webu ho zakáže define('MISTENKA_TEST_MODE', false) ve wp-config.php.
+// v portálu (Admin → Testování); na ostrém webu ho zakáže administrátor WordPressu (Místenka → Stav), případně define('MISTENKA_TEST_MODE', false).
 //
 // - Testovací databáze vzniká kopií provozní konfigurace (nastavení, revíry, mapy, sezony, zarybnění, vývěska,
 //   e-mailové účty, účty správců s relacemi) bez místenek, plateb, úlovků, rybářských účtů, hlášení a auditu.
@@ -26,9 +26,17 @@ final class TestMode
     private const CLEARED_META = ['setup_token', 'last_daily_backup', 'last_retention', 'fio_token']; // token Fio jen v provozu
     private const STAFF = "(CONCAT(',', roles, ',') LIKE '%,admin,%' OR CONCAT(',', roles, ',') LIKE '%,manager,%' OR CONCAT(',', roles, ',') LIKE '%,warden,%')";
 
+    // Zákaz testovacího režimu na ostrém webu: volba ve wp-admin (Místenka → Stav); konstanta MISTENKA_TEST_MODE má
+    // přednost (false = zakázáno, true = povoleno). Zákaz nezruší admin Místenky – jen administrátor WordPressu.
     public static function locked(): bool
     {
-        return defined('MISTENKA_TEST_MODE') && !MISTENKA_TEST_MODE;
+        if (defined('MISTENKA_TEST_MODE')) return !MISTENKA_TEST_MODE;
+        return (bool) get_option(Env::TEST_LOCK_OPTION, false);
+    }
+
+    public static function lockedByConstant(): bool
+    {
+        return defined('MISTENKA_TEST_MODE');
     }
 
     public static function state(): array
@@ -155,7 +163,7 @@ final class TestMode
         $payments = array_key_exists('payments', $body) ? Js::str($body['payments']) : $before['payments'];
         if (!in_array($payments, self::PAYMENTS, true)) throw new ApiError(400, 'invalid_payments', 'Platby v testu musí být „fake“ (simulované) nebo „fio“ (ostré).');
         if ($payments === 'fio' && !self::fioAvailable()) throw new ApiError(400, 'fio_unavailable', 'Ostré platby v testu potřebují token Fio testovacího režimu – zadejte ho v testovacím režimu v Bankovním spojení → Párování s bankou.');
-        if ($enabled && self::locked()) throw new ApiError(403, 'test_mode_locked', 'Testovací režim je na tomto webu zakázaný (MISTENKA_TEST_MODE ve wp-config.php).');
+        if ($enabled && self::locked()) throw new ApiError(403, 'test_mode_locked', 'Testovací režim je na tomto webu zakázaný (wp-admin → Místenka → Stav).');
         $name = $actor ? self::actorName($actor) : 'administrátor webu';
         $changes = ['enabled' => $enabled, 'payments' => $payments];
         if ($enabled && !$before['enabled']) $changes += ['since' => Time::nowIso(), 'by' => $name];

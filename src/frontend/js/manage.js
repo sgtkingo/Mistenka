@@ -42,6 +42,7 @@ qsa(".manage-nav-item").forEach((item) => item.addEventListener("click", () => {
   if (section === "seasons") loadSeasons();
   if (section === "pricing") loadPricing();
   if (section === "bugs") loadGithub();
+  if (section === "maps" && hasRole(me, "admin")) loadMapTiles();
   if (section === "bugs") loadBugs(location.hash.startsWith("#bugs/") ? location.hash.split("/")[1] : "");
   if (section === "email") loadEmail();
   if (section === "notifications") loadNotifications();
@@ -621,6 +622,48 @@ const bugBadge = (map, key) => `<span class="badge badge-${map[key]?.[1] || "off
 // Napojení na GitHub (jen admin): token a repozitář pro zakládání issues. Server token nikdy nevrací.
 // Přehled (repozitář, token, ověření spojení); formulář jen při nastavování nebo po „Změnit“.
 const GITHUB_TOKEN_URL = "https://github.com/settings/personal-access-tokens/new";
+// Podklad mapy revíru (jen admin): klíč Mapy.com, bez něj OpenStreetMap. Klíč není tajný – používá ho prohlížeč
+// návštěvníků; zneužití brání omezení na doménu v účtu developer.mapy.com.
+async function loadMapTiles() {
+  const box = qs("#mapTilesPanel");
+  try {
+    const s = await api("/manage/settings/mapy");
+    const fromEnv = s.source === "env";
+    qs("#mapTilesBadge").innerHTML = s.provider === "mapy" ? '<span class="badge badge-ok">Mapy.com</span>' : '<span class="badge badge-off">OpenStreetMap</span>';
+    box.innerHTML = `<div class="fio-card github-card">
+        <p class="github-lead">Podklad, nad kterým rybáři vidí mapu revíru. Bez klíče se použije <b>OpenStreetMap</b>; s klíčem <b>Mapy.com</b> – turistická mapa, letecký snímek a zimní mapa.</p>
+        <dl class="github-facts">
+          <div><dt>Podklad</dt><dd>${s.provider === "mapy" ? "Mapy.com" : "OpenStreetMap (bez klíče)"}</dd></div>
+          ${s.provider === "mapy" ? `<div><dt>Klíč</dt><dd>${fromEnv ? "v konfiguraci serveru" : `z portálu · ${esc(czDateTime(s.updatedAt))}${s.updatedBy ? ` · ${esc(s.updatedBy)}` : ""}`}</dd></div>` : ""}
+        </dl>
+        ${fromEnv ? '<p class="fio-help">Klíč spravuje server (<code>MISTENKA_MAPY_API_KEY</code> ve <code>wp-config.php</code>, u Node v <code>.env</code>). Chcete-li ho spravovat tady v portálu, konstantu odstraňte.</p>'
+          : `<form class="github-form" id="mapTilesForm" novalidate>
+          ${s.provider === "mapy" ? "" : `<ol class="github-steps">
+            <li>Na <a class="text-link" href="https://developer.mapy.com/" target="_blank" rel="noreferrer">developer.mapy.com ↗</a> si založte účet a projekt (základní limit je zdarma).</li>
+            <li>Vytvořte API klíč a v jeho nastavení <b>omezte použití na doménu</b> <code>${esc(location.hostname)}</code> (případně i testovací web).</li>
+            <li>Klíč vložte sem. Není tajný – používá ho prohlížeč návštěvníků, proto je důležité omezení na doménu.</li></ol>`}
+          <label class="field-label" for="mapTilesKey">API klíč Mapy.com</label><input id="mapTilesKey" value="${esc(s.apiKey || "")}" autocomplete="off" spellcheck="false" placeholder="vložte klíč z developer.mapy.com">
+          <div class="github-actions"><button class="primary-button" type="submit" id="mapTilesSave">${s.provider === "mapy" ? "Uložit klíč" : "Použít Mapy.com"}</button>${s.source === "portal" ? '<button class="text-button danger-text" type="button" id="mapTilesRemove">Smazat klíč (zpět na OpenStreetMap)</button>' : ""}</div>
+        </form>`}
+      </div>`;
+    const save = async (button, apiKey, message) => {
+      button.disabled = true;
+      try { await api("/manage/settings/mapy", { method: "PUT", body: { apiKey } }); showToast(message, "success"); loadMapTiles(); }
+      catch (error) { showToast(error.message, "error"); button.disabled = false; }
+    };
+    qs("#mapTilesForm", box)?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const key = qs("#mapTilesKey").value.trim();
+      if (!key) { showToast("Vložte API klíč Mapy.com.", "error"); qs("#mapTilesKey").focus(); return; }
+      save(qs("#mapTilesSave", box), key, "Klíč Mapy.com uložen – nový podklad se ukáže po obnovení stránky.");
+    });
+    qs("#mapTilesRemove", box)?.addEventListener("click", (event) => {
+      if (!window.confirm("Smazat klíč Mapy.com? Mapa se vrátí na OpenStreetMap.")) return;
+      save(event.currentTarget, "", "Klíč smazán – mapa používá OpenStreetMap.");
+    });
+  } catch (error) { box.innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }
+}
+
 async function loadGithub({ editing = false } = {}) {
   const box = qs("#githubPanel");
   try {
@@ -1023,7 +1066,7 @@ async function loadTesting() {
         <label class="switch switch-lg"><input type="checkbox" id="testToggle"${s.enabled ? " checked" : ""}${s.locked && !s.enabled ? " disabled" : ""}><span class="switch-track" aria-hidden="true"></span>
           <span class="test-switch-label"><b>Testovací režim ${s.enabled ? "zapnutý" : "vypnutý"}</b><small>${since}</small></span></label>
       </div>
-      ${s.locked ? '<div class="info-box info-error">Testovací režim je na tomto serveru zakázaný (<code>MISTENKA_TEST_MODE</code> ve wp-config.php, v Node proměnná prostředí).</div>' : ""}
+      ${s.locked ? '<div class="info-box info-error">Testovací režim je na tomto webu zakázaný. Povolit ho může jen administrátor webu (WordPress: Nastavení → Místenka → Stav; Node: proměnná <code>MISTENKA_TEST_MODE</code>).</div>' : ""}
       <fieldset class="test-settings"${dis}>
         <h2 class="test-heading">Platby v testu</h2>
         <label class="test-choice"><input type="radio" name="testPayments" value="fake"${s.payments === "fake" ? " checked" : ""}> <span><b>Simulované</b> – na stránce platby je tlačítko „Simulovat platbu“, nikdo nic neplatí.</span></label>
