@@ -473,7 +473,7 @@ Pro `manager`/`admin` (🛠).
 | Endpoint | Tělo / parametry | Odpověď / chyby |
 | --- | --- | --- |
 | `GET /manage/stocking` | `?year=&revirId=&planned=0\|1` | `{ stocking: [{ id, revirId, revir, subdistrict, date, planned, speciesId, species, ageClass, kg, pieces, costHalere, supplier, note, … }], ageClasses }` |
-| `POST /manage/stocking`, `PUT /manage/stocking/{id}` | `{ revirId, date, species, subdistrict?, ageClass?, kg?, pieces?, costCzk?, supplier?, note?, planned? }` (kg nebo kusy povinné) | `201 { stocking }` / `{ stocking }`; `400 unknown_revir`, `invalid_date`, `invalid_species`, `invalid_amount`, `invalid_number`, `invalid_subdistrict` |
+| `POST /manage/stocking`, `PUT /manage/stocking/{id}` | `{ revirId, date, species, subdistrict?, ageClass?, kg?, pieces?, costCzk?, supplier?, note?, planned? }` (kg nebo kusy povinné; `ageClass` volný text do 30 znaků, nabídka `ageClasses`: plůdek, věk `0`–`4` obecně pro všechny druhy, tržní, generační, jiné – starý zápis `K0`–`K4` se převede na číslo) | `201 { stocking }` / `{ stocking }`; `400 unknown_revir`, `invalid_date`, `invalid_species`, `invalid_amount`, `invalid_number`, `invalid_subdistrict` |
 | `DELETE /manage/stocking/{id}` | – | `{ deleted: true }` |
 | `GET /manage/stocking/budget?year=` | – | `{ year, budgets: [{ revirId, revir, amountHalere, note, spentHalere, plannedHalere, total }] }` – poslední řádek `total: true` (`revirId: null`) je součet revírů |
 | `PUT /manage/stocking/budget` | `{ year, revirId, amountCzk (null = smazat), note? }` – jen pro revír (`400 unknown_revir` bez revíru) | jako GET |

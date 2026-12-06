@@ -119,7 +119,7 @@ Vše nejdřív v Node verzi. WordPress (WP uživatelé s vlastními rolemi, při
 - Platební údaje (účet/IBAN) smí měnit jen admin; změna se audituje a oznámí e-mailem všem adminům. Fio token zůstává mimo DB.
 
 **B6. Zarybnění, přehledy a uzávěrky** – *hotovo v Node verzi 18. 11. 2026 (41 sdílených testů API).* Uzávěrka se tiskne (i do PDF) jako černobílé tabulky bez grafů a exportuje do CSV (sekce pod sebou, středník, desetinná čárka – Excel v češtině).
-- Zarybnění: datum, podrevír, druh, věková kategorie (K1–K3 …), kg, ks, cena, dodavatel. Plán zarybnění s rozpočtem, porovnání „uloveno vs. nasazeno“.
+- Zarybnění: datum, podrevír, druh, věková kategorie (0–4 obecně pro všechny druhy, plůdek, tržní …), kg, ks, cena, dodavatel. Plán zarybnění s rozpočtem, porovnání „uloveno vs. nasazeno“.
 - Přehledy (sčoty): úlovky po druzích a obdobích, tržby, poukazy.
 - **Automatická uzávěrka po ukončení sezony** (úlovky, tržby, zarybnění, docházka), uložená a exportovatelná.
 

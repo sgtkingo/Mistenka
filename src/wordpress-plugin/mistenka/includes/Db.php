@@ -7,7 +7,7 @@ defined('ABSPATH') || exit;
 
 final class Db
 {
-    public const SCHEMA_VERSION = 21; // v21: záložní kódy 2FA (users.totp_recovery)
+    public const SCHEMA_VERSION = 22; // v22: věkové kategorie násady 0–4 místo K0–K4
 
     // Sloupce, které se z $wpdb (vrací řetězce) převádějí na čísla – výstup API musí mít čísla jako Node.
     private const INT = ['id', 'ticket_id', 'user_id', 'price_halere', 'amount_due_halere', 'return_late', 'no_catch', 'seized_by', 'cancelled_by',
@@ -630,6 +630,8 @@ final class Db
         global $wpdb;
         if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->prefix . 'mistenka_meta'))) $previous = (int) self::metaGet('schema_version');
         dbDelta($sql);
+        // v22: věkové kategorie násady obecně 0–4 (dřív K0–K4 jen pro kapra).
+        if ($previous && $previous < 22) self::exec("UPDATE {p}stocking_events SET age_class = SUBSTRING(age_class, 2) WHERE age_class IN ('K0', 'K1', 'K2', 'K3', 'K4', 'k0', 'k1', 'k2', 'k3', 'k4')");
         // v16: instalace, která už prodávala (má místenky nebo sezony), je spuštěná – nové pravidlo ji nezavře.
         if ($previous && $previous < 16 && (self::val('SELECT 1 FROM {p}tickets LIMIT 1') || self::val('SELECT 1 FROM {p}seasons WHERE deleted_at IS NULL LIMIT 1'))) {
             self::markLaunched(Time::nowIso());

@@ -6,7 +6,8 @@ defined('ABSPATH') || exit;
 
 final class Reports
 {
-    public const AGE_CLASSES = ['plůdek', 'K0', 'K1', 'K2', 'K3', 'K4', 'tržní', 'generační', 'jiné'];
+    // Věkové kategorie násady obecně pro všechny druhy: 0 (roček) až 4 (čtyřletá) – dřív K0–K4 jen pro kapra.
+    public const AGE_CLASSES = ['plůdek', '0', '1', '2', '3', '4', 'tržní', 'generační', 'jiné'];
 
     private App $app;
 
@@ -95,6 +96,7 @@ final class Reports
         if (!Time::isIsoDate(Js::s($body['date'] ?? null))) throw new ApiError(400, 'invalid_date', 'Zadejte datum (u plánu předpokládané).');
         $species = $this->speciesOf($revirId, $body['species'] ?? null);
         $ageClass = trim(Js::s($body['ageClass'] ?? null));
+        if (preg_match('/^k[0-4]$/i', $ageClass)) $ageClass = substr($ageClass, 1); // starý zápis „K2“ (kapr) → „2“
         if (Js::len($ageClass) > 30) throw new ApiError(400, 'invalid_age_class', 'Věková kategorie je příliš dlouhá.');
         $kg = self::optionalNumber($body['kg'] ?? null, 'Hmotnost');
         $pieces = self::optionalNumber($body['pieces'] ?? null, 'Počet kusů', true);

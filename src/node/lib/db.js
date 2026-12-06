@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 
-const SCHEMA_VERSION = 20;
+const SCHEMA_VERSION = 21;
 
 // Sloupce tabulky users (sdílí vytvoření i migrace).
 const USERS_COLUMNS = `
@@ -213,7 +213,7 @@ function openDatabase(dataDir, { autoRecover = true } = {}) {
       planned INTEGER NOT NULL DEFAULT 0,
       species_id TEXT,
       species_name TEXT NOT NULL,
-      age_class TEXT,                          -- K1, K2, K3, plůdek, tržní …
+      age_class TEXT,                          -- 0–4 (věk), plůdek, tržní …
       kg REAL,
       pieces INTEGER,
       cost_halere INTEGER,
@@ -452,6 +452,8 @@ function openDatabase(dataDir, { autoRecover = true } = {}) {
     );
   `);
   db.exec("CREATE INDEX IF NOT EXISTS tickets_user ON tickets (user_id)");
+  // v21: věkové kategorie násady obecně 0–4 (dřív K0–K4 jen pro kapra).
+  if (previousVersion && previousVersion < 21) db.prepare("UPDATE stocking_events SET age_class = substr(age_class, 2) WHERE upper(age_class) IN ('K0', 'K1', 'K2', 'K3', 'K4')").run();
   // v16: instalace, která už prodávala (má místenky nebo sezony), je spuštěná – nové pravidlo ji nezavře.
   if (previousVersion && previousVersion < 16 && (db.prepare("SELECT 1 FROM tickets LIMIT 1").get() || db.prepare("SELECT 1 FROM seasons WHERE deleted_at IS NULL LIMIT 1").get())) {
     db.prepare("INSERT INTO meta (key, value) VALUES ('service_launched_at', ?) ON CONFLICT (key) DO NOTHING").run(new Date().toISOString());

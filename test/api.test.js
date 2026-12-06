@@ -1574,6 +1574,8 @@ test("zarybnění: záznamy a plán, validace, rozpočet roku", async () => {
   assert.equal(actual.status, 201, JSON.stringify(actual.data));
   assert.equal(actual.data.stocking.species, "kapr obecný", "druh v kanonickém tvaru");
   assert.equal(actual.data.stocking.costHalere, 1500000);
+  assert.equal(actual.data.stocking.ageClass, "3", "starý zápis K3 → obecná kategorie 3");
+  assert.deepEqual((await call("GET", "/manage/stocking", { session })).data.ageClasses.slice(1, 6), ["0", "1", "2", "3", "4"]);
   const plan = await add({ revirId: "revir-a", date: "2026-10-01", species: "amur", kg: 30, costCzk: 4500, planned: true });
   assert.equal(plan.data.stocking.planned, true);
   const planned = (await call("GET", "/manage/stocking?year=2026&planned=1", { session })).data.stocking;

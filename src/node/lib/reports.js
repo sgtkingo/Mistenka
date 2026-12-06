@@ -8,7 +8,10 @@ const { getRevir, subdistrictName } = require("./config");
 const { ApiError } = require("./validate");
 
 const iso = (date) => date.toISOString();
-const AGE_CLASSES = ["plůdek", "K0", "K1", "K2", "K3", "K4", "tržní", "generační", "jiné"];
+// Věkové kategorie násady obecně pro všechny druhy: 0 (roček) až 4 (čtyřletá) – dřív K0–K4 jen pro kapra.
+const AGE_CLASSES = ["plůdek", "0", "1", "2", "3", "4", "tržní", "generační", "jiné"];
+// Starý zápis „K2“ (kapr) → „2“.
+const normalizeAgeClass = (value) => { const v = String(value || "").trim(); return /^k[0-4]$/i.test(v) ? v.slice(1) : v; };
 
 function createReports({ db, config, appUrl }) {
   const revirName = (id) => (id ? getRevir(config, id)?.name || id : "Všechny revíry");
@@ -64,7 +67,7 @@ function createReports({ db, config, appUrl }) {
     const revirId = validRevir(body.revirId, { required: true });
     if (!time.isIsoDate(String(body.date || ""))) throw new ApiError(400, "invalid_date", "Zadejte datum (u plánu předpokládané).");
     const species = speciesOf(revirId, body.species);
-    const ageClass = String(body.ageClass || "").trim();
+    const ageClass = normalizeAgeClass(body.ageClass);
     if (ageClass.length > 30) throw new ApiError(400, "invalid_age_class", "Věková kategorie je příliš dlouhá.");
     const kg = optionalNumber(body.kg, "Hmotnost");
     const pieces = optionalNumber(body.pieces, "Počet kusů", { int: true });
