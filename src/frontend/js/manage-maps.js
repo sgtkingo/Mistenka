@@ -4,7 +4,7 @@
 // název a stav (místenka platí / neplatí → šrafování) se berou z aktuálního nastavení revíru.
 // Export/import JSON = soubor pro config/maps/<id revíru>.json (výchozí mapa při instalaci).
 (function () {
-  const { qs, qsa, esc, api, loadConfig, showToast, czDateTime } = window.Mistenka;
+  const { pagerFor, qs, qsa, esc, api, loadConfig, showToast, czDateTime } = window.Mistenka;
   const MM = window.MistenkaMap;
   const Lf = () => window.L;
 
@@ -555,12 +555,19 @@
     const box = qs("#mapHistory");
     try {
       const { versions } = await api("/manage/settings/history", { query: { scope: `map:${state.revirId}` } });
-      box.innerHTML = versions.length ? `<ul class="plain-list">${versions.map((v, i) => `<li>#${esc(v.version)} · ${esc(czDateTime(v.createdAt))} · ${esc(v.createdBy || "—")}${v.note ? ` · ${esc(v.note)}` : ""} ${i ? `<button class="text-button inline-link" type="button" data-restore="${esc(v.version)}">Obnovit</button>` : "<b>(platná)</b>"}</li>`).join("")}</ul>` : '<p class="muted">Zatím beze změn.</p>';
-      qsa("[data-restore]", box).forEach((b) => b.addEventListener("click", async () => {
-        if (state.dirty && !window.confirm("Mapa má neuložené změny. Zahodit je?")) return;
-        if (!window.confirm(`Obnovit verzi #${b.dataset.restore}? Uloží se jako nová verze.`)) return;
-        try { state.maps = (await api(`/manage/settings/versions/${b.dataset.restore}/restore`, { method: "POST" })).settings.maps || []; state.dirty = false; showToast("Verze obnovena.", "success"); renderTabs(state.revirId); open(state.revirId); } catch (error) { showToast(error.message, "error"); }
-      }));
+      // Stránkovač je uvnitř boxu, aby zmizel s jeho obsahem.
+      box.innerHTML = "<div></div>";
+      const list = box.firstElementChild;
+      const draw = () => {
+        const pager = pagerFor(list, "Stránky historie", draw);
+        list.innerHTML = versions.length ? `<ul class="plain-list">${pager.slice(versions).map((v) => `<li>#${esc(v.version)} · ${esc(czDateTime(v.createdAt))} · ${esc(v.createdBy || "—")}${v.note ? ` · ${esc(v.note)}` : ""} ${v !== versions[0] ? `<button class="text-button inline-link" type="button" data-restore="${esc(v.version)}">Obnovit</button>` : "<b>(platná)</b>"}</li>`).join("")}</ul>` : '<p class="muted">Zatím beze změn.</p>';
+        qsa("[data-restore]", list).forEach((b) => b.addEventListener("click", async () => {
+          if (state.dirty && !window.confirm("Mapa má neuložené změny. Zahodit je?")) return;
+          if (!window.confirm(`Obnovit verzi #${b.dataset.restore}? Uloží se jako nová verze.`)) return;
+          try { state.maps = (await api(`/manage/settings/versions/${b.dataset.restore}/restore`, { method: "POST" })).settings.maps || []; state.dirty = false; showToast("Verze obnovena.", "success"); renderTabs(state.revirId); open(state.revirId); } catch (error) { showToast(error.message, "error"); }
+        }));
+      };
+      draw();
     } catch (error) { box.innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }
   }
   async function resetToFile() {

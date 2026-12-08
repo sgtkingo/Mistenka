@@ -165,6 +165,14 @@ class ApiError extends \Exception
 // Sémantika JavaScriptu tam, kde na ní závisí validace (Number(), Number.isInteger, String()).
 final class Js
 {
+    // Stránkování seznamů správy (?limit=&offset=): [počet, posun]; výchozí a nejvyšší počet určuje seznam.
+    public static function paging(array $query, int $fallback, ?int $max = null): array
+    {
+        $limit = self::number($query['limit'] ?? null);
+        $offset = self::number($query['offset'] ?? null);
+        return [(int) min(max(is_nan($limit) || !$limit ? $fallback : $limit, 1), $max ?? $fallback), (int) min(max(is_nan($offset) ? 0 : $offset, 0), 1e9)];
+    }
+
     public static function number($value): float
     {
         if (is_int($value) || is_float($value)) return (float) $value;

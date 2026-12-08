@@ -6,7 +6,7 @@ const time = require("./time");
 const emails = require("./emails");
 const { noticeRecipients } = require("./mail-accounts");
 const sec = require("./security");
-const { ApiError, normalizeEmail, validEmail, validMemberId, validName, validBirthDate } = require("./validate");
+const { paging, ApiError, normalizeEmail, validEmail, validMemberId, validName, validBirthDate } = require("./validate");
 
 const ROLES = ["member", "warden", "manager", "admin"];
 const STAFF_ROLES = ["manager", "admin"];
@@ -454,11 +454,13 @@ function createAccounts({ db, config, appUrl }) {
     for (const admin of db.prepare("SELECT email FROM users WHERE ',' || roles || ',' LIKE '%,admin,%'").all()) queueEmail(admin.email, "test_mode_changed", mail);
   }
   // Audit změn (jen admin): role, platby, nastavení, zálohy, zadržení, blokace …
-  function listAudit(ctx, { limit = 200, action = "" } = {}) {
+  function listAudit(ctx, { action = "", ...query } = {}) {
     requireAdmin(ctx);
+    const page = paging(query, 200, 1000);
+    const total = db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE (? = '' OR action = ?)").get(String(action), String(action)).n;
     const rows = db.prepare(`SELECT a.*, u.first_name, u.last_name FROM audit_events a LEFT JOIN users u ON u.id = a.actor_user_id
-      WHERE (? = '' OR a.action = ?) ORDER BY a.id DESC LIMIT ?`).all(String(action), String(action), Math.min(Math.max(Number(limit) || 200, 1), 1000));
-    return { events: rows.map((r) => ({ id: r.id, at: r.at, action: r.action, actor: r.first_name ? `${r.first_name} ${r.last_name}` : r.actor_user_id ? `#${r.actor_user_id}` : "systém", targetType: r.target_type, targetId: r.target_id, detail: r.detail ? JSON.parse(r.detail) : null })) };
+      WHERE (? = '' OR a.action = ?) ORDER BY a.id DESC LIMIT ? OFFSET ?`).all(String(action), String(action), page.limit, page.offset);
+    return { total, events: rows.map((r) => ({ id: r.id, at: r.at, action: r.action, actor: r.first_name ? `${r.first_name} ${r.last_name}` : r.actor_user_id ? `#${r.actor_user_id}` : "systém", targetType: r.target_type, targetId: r.target_id, detail: r.detail ? JSON.parse(r.detail) : null })) };
   }
 
   // role: admin | manager | warden (účty s touto rolí) | member (rybáři bez další role) | "" (všichni).
@@ -466,15 +468,17 @@ function createAccounts({ db, config, appUrl }) {
     admin: "',' || roles || ',' LIKE '%,admin,%'", manager: "',' || roles || ',' LIKE '%,manager,%'",
     warden: "',' || roles || ',' LIKE '%,warden,%'", member: "roles = 'member'"
   };
-  function listUsers(ctx, { q = "", role = "" } = {}) {
+  function listUsers(ctx, { q = "", role = "", ...query } = {}) {
     requireManager(ctx);
     if (role && !ROLE_FILTERS[role]) throw new ApiError(400, "invalid_roles", "Filtr role musí být admin, manager, warden nebo member.");
     const term = `%${String(q).trim().toLowerCase().slice(0, 100)}%`;
     const search = "(lower(email) LIKE ? OR lower(first_name || ' ' || last_name) LIKE ? OR member_id LIKE ?)";
-    const rows = db.prepare(`SELECT * FROM users WHERE ${search}${role ? ` AND ${ROLE_FILTERS[role]}` : ""}
-      ORDER BY (roles != 'member') DESC, last_name, first_name LIMIT 100`).all(term, term, term);
+    const where = `${search}${role ? ` AND ${ROLE_FILTERS[role]}` : ""}`;
+    const page = paging(query, 100);
+    const total = db.prepare(`SELECT COUNT(*) AS n FROM users WHERE ${where}`).get(term, term, term).n;
+    const rows = db.prepare(`SELECT * FROM users WHERE ${where} ORDER BY (roles != 'member') DESC, last_name, first_name, id LIMIT ? OFFSET ?`).all(term, term, term, page.limit, page.offset);
     const counts = Object.fromEntries(Object.entries(ROLE_FILTERS).map(([key, sql]) => [key, db.prepare(`SELECT COUNT(*) AS n FROM users WHERE ${sql}`).get().n]));
-    return { users: rows.map(staffUser), counts };
+    return { total, users: rows.map(staffUser), counts };
   }
 
   // Správce smí měnit jen roli porybného; správce a adminy jmenuje a odvolává admin.
@@ -561,10 +565,14 @@ function createAccounts({ db, config, appUrl }) {
       decidedAt: r.decided_at, decidedBy: by ? `${by.first_name} ${by.last_name}` : r.decided_via === "email" ? "odkazem z e-mailu" : "", decidedVia: r.decided_via || null, decisionNote: r.decision_note || ""
     };
   }
-  function listNotifications(ctx) {
+  // state=open jen čekající na vyřízení, jinak všechny (čekající první).
+  function listNotifications(ctx, { state = "", ...query } = {}) {
     requireManager(ctx);
-    const rows = db.prepare("SELECT * FROM warden_requests WHERE status != 'unverified' ORDER BY (status = 'pending') DESC, id DESC LIMIT 200").all();
-    return { notifications: rows.map(notificationShape), pending: rows.filter((r) => r.status === "pending").length };
+    const where = state === "open" ? "status = 'pending'" : "status != 'unverified'";
+    const page = paging(query, 200);
+    const count = (sql) => db.prepare(`SELECT COUNT(*) AS n FROM warden_requests WHERE ${sql}`).get().n;
+    const rows = db.prepare(`SELECT * FROM warden_requests WHERE ${where} ORDER BY (status = 'pending') DESC, id DESC LIMIT ? OFFSET ?`).all(page.limit, page.offset);
+    return { total: count(where), notifications: rows.map(notificationShape), pending: count("status = 'pending'") };
   }
   // Schválení přidá roli porybného; žadatel dostane e-mail s výsledkem.
   function decideRequest(request, action, note, actor, via) {

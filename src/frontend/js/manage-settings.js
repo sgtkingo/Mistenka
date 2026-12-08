@@ -1,6 +1,6 @@
 // Manažerský portál – Nastavení (B5): organizace, revíry, ryby a limity, platby. Každé uložení = nová verze.
 (function () {
-  const { qs, qsa, esc, api, showToast, czDateTime, loadSession, hasRole, infoTip, loadConfig } = window.Mistenka;
+  const { pagerFor, qs, qsa, esc, api, showToast, czDateTime, loadSession, hasRole, infoTip, loadConfig } = window.Mistenka;
   let testMode = false; // web běží v testovacím režimu (nastavení se ukládá do testovací databáze)
   let view = null;
   let tab = "organization";
@@ -420,11 +420,18 @@
     const box = qs("#settingsHistory");
     try {
       const { versions } = await api("/manage/settings/history", { query: { scope } });
-      box.innerHTML = versions.length ? `<ul class="plain-list">${versions.map((v, i) => `<li>#${esc(v.version)} · ${esc(czDateTime(v.createdAt))} · ${esc(v.createdBy || "—")}${v.note ? ` · ${esc(v.note)}` : ""} ${i ? `<button class="text-button inline-link" type="button" data-restore="${esc(v.version)}">Obnovit</button>` : "<b>(platná)</b>"}</li>`).join("")}</ul>` : '<p class="muted">Zatím beze změn – platí hodnoty ze souboru.</p>';
-      qsa("[data-restore]", box).forEach((b) => b.addEventListener("click", async () => {
-        if (!window.confirm(`Obnovit verzi #${b.dataset.restore}? Uloží se jako nová verze.`)) return;
-        try { view = (await api(`/manage/settings/versions/${b.dataset.restore}/restore`, { method: "POST" })).settings; showToast("Verze obnovena.", "success"); renderTabs(); render(); } catch (error) { showToast(error.message, "error"); }
-      }));
+      // Stránkovač je uvnitř boxu, aby zmizel s jeho obsahem.
+      box.innerHTML = "<div></div>";
+      const list = box.firstElementChild;
+      const draw = () => {
+        const pager = pagerFor(list, "Stránky historie", draw);
+        list.innerHTML = versions.length ? `<ul class="plain-list">${pager.slice(versions).map((v) => `<li>#${esc(v.version)} · ${esc(czDateTime(v.createdAt))} · ${esc(v.createdBy || "—")}${v.note ? ` · ${esc(v.note)}` : ""} ${v !== versions[0] ? `<button class="text-button inline-link" type="button" data-restore="${esc(v.version)}">Obnovit</button>` : "<b>(platná)</b>"}</li>`).join("")}</ul>` : '<p class="muted">Zatím beze změn – platí hodnoty ze souboru.</p>';
+        qsa("[data-restore]", list).forEach((b) => b.addEventListener("click", async () => {
+          if (!window.confirm(`Obnovit verzi #${b.dataset.restore}? Uloží se jako nová verze.`)) return;
+          try { view = (await api(`/manage/settings/versions/${b.dataset.restore}/restore`, { method: "POST" })).settings; showToast("Verze obnovena.", "success"); renderTabs(); render(); } catch (error) { showToast(error.message, "error"); }
+        }));
+      };
+      draw();
     } catch (error) { box.innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }
   }
   // Admin: úplná data části jako JSON (pro pole, která formulář nenabízí).

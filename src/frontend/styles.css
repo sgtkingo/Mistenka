@@ -655,3 +655,13 @@ th .info-tip::after{bottom:auto;top:calc(100% + 8px);left:auto;right:-6px;transf
 .recovery-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .recovery-saved{display:flex;align-items:center;gap:8px;margin:4px 0 10px;font-weight:600}
 @media (max-width:480px){.recovery-list{grid-template-columns:1fr}}
+
+/* Stránkovač pod seznamy (common.js pagerFor) */
+.pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;margin:18px 0}
+.pager-info{flex-basis:100%;text-align:center;font-size:12px;color:var(--muted)}
+.pager-button{min-width:38px;min-height:38px;padding:6px 10px;border:1px solid var(--line);border-radius:4px;background:#fff;color:var(--blue);font-size:13px;font-weight:600}
+.pager-button:hover:not(:disabled){background:#f2f8fd}.pager-button:disabled{color:var(--faint);cursor:default}
+.pager-button[aria-current]{background:var(--blue);border-color:var(--blue);color:#fff}.pager-button[aria-current]:hover{background:var(--blue)}
+.pager-gap{color:var(--muted);padding:0 2px}
+@media(max-width:560px){.pager{gap:3px}.pager-button{min-width:32px;padding:6px 4px}.pager-gap{padding:0}.pager-word{display:none}}
+@media print{.pager{display:none}}

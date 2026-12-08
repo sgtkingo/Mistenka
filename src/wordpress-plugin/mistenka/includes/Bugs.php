@@ -104,13 +104,14 @@ final class Bugs
     }
 
     // ---------- správa (admin) ----------
-    public function list(string $status): array
+    public function list(string $status, array $query = []): array
     {
         if ($status !== '' && !in_array($status, self::STATUSES, true)) throw new ApiError(400, 'invalid_status', 'Neznámý stav.');
-        $rows = $status !== '' ? Db::all('SELECT * FROM {p}bug_reports WHERE status = ? ORDER BY id DESC LIMIT 500', $status) : Db::all('SELECT * FROM {p}bug_reports ORDER BY id DESC LIMIT 500');
+        [$limit, $offset] = Js::paging($query, 500);
+        $rows = $status !== '' ? Db::all('SELECT * FROM {p}bug_reports WHERE status = ? ORDER BY id DESC LIMIT ? OFFSET ?', $status, $limit, $offset) : Db::all('SELECT * FROM {p}bug_reports ORDER BY id DESC LIMIT ? OFFSET ?', $limit, $offset);
         $counts = [];
         foreach (self::STATUSES as $s) $counts[$s] = (int) Db::val('SELECT COUNT(*) FROM {p}bug_reports WHERE status = ?', $s);
-        return ['reports' => array_map(fn($r) => $this->shape($r), $rows), 'counts' => $counts, 'github' => ['configured' => self::githubConfigured(), 'repo' => self::githubRepo() ?: null]];
+        return ['total' => $status !== '' ? $counts[$status] : array_sum($counts), 'reports' => array_map(fn($r) => $this->shape($r), $rows), 'counts' => $counts, 'github' => ['configured' => self::githubConfigured(), 'repo' => self::githubRepo() ?: null]];
     }
 
     public function get($id): array

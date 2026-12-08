@@ -1,6 +1,6 @@
 // Manažerský portál – Zarybnění a Přehledy (B6).
 (function () {
-  const { qs, qsa, esc, api, showToast, czDate, czk, czDateTime, parseCzDate, loadConfig, attachSpeciesSuggest } = window.Mistenka;
+  const { pagerFor, qs, qsa, esc, api, showToast, czDate, czk, czDateTime, parseCzDate, loadConfig, attachSpeciesSuggest } = window.Mistenka;
   const charts = window.MistenkaCharts;
   // Věkové kategorie násady (obecně pro všechny druhy; v databázi jen číslo).
   const AGE_LABELS = { 0: "0 (roček)", 1: "1 (jednoletá)", 2: "2 (dvouletá)", 3: "3 (tříletá)", 4: "4 (čtyřletá)" };
@@ -60,8 +60,9 @@
         <h2 class="manage-h2">Uloveno vs. nasazeno <small class="muted-inline">(podklad pro plán, za zvolený rok)</small></h2><div class="viz-root"><div class="viz-card" id="chartStockBalance"></div></div><div id="stockBalance"></div>`;
       const now = new Date().getFullYear();
       qs("#stockYear").innerHTML = [now + 1, now, now - 1, now - 2].map((y) => `<option${String(y) === year ? " selected" : ""}>${y}</option>`).join("");
-      qs("#stockYear").addEventListener("change", (e) => { year = e.target.value; refreshStocking(); });
-      qs("#stockRevir").addEventListener("change", refreshStocking);
+      const firstPages = () => ["#stockActual", "#stockPlan"].forEach((id) => qs(id).pager?.reset());
+      qs("#stockYear").addEventListener("change", (e) => { year = e.target.value; firstPages(); refreshStocking(); });
+      qs("#stockRevir").addEventListener("change", () => { firstPages(); refreshStocking(); });
       qs("#stRevir").addEventListener("change", fillRevirFields);
       qs("#stCancel").addEventListener("click", () => editStocking(null));
       qs("#stockForm").addEventListener("submit", saveStocking);
@@ -85,17 +86,21 @@
       ]);
       stocking = rows;
       if (!qs("#stAge").options.length) qs("#stAge").innerHTML = `<option value="">—</option>${ageClasses.map((a) => `<option value="${esc(a)}">${esc(ageLabel(a))}</option>`).join("")}`;
+      // Záznamy jsou načtené celé (za rok) – listování je jen překreslí.
       const table = (list, plan) => list.length ? `<table class="data-table"><thead><tr><th>${plan ? "Předpoklad" : "Datum"}</th><th>Revír</th><th>Druh</th><th>Kat.</th><th>Množství</th><th>Cena</th><th>Dodavatel</th><th></th></tr></thead><tbody>${list.map((s) => `
         <tr><td data-label="Datum">${esc(short(s.date))}</td><td data-label="Revír">${esc(s.revir)}${s.subdistrict ? ` · ${esc(s.subdistrict)}` : ""}</td><td data-label="Druh"><b>${esc(s.species)}</b></td><td data-label="Kat.">${esc(ageLabel(s.ageClass))}</td>
         <td data-label="Množství">${[s.kg !== null ? kg(s.kg) : "", s.pieces !== null ? `${s.pieces} ks` : ""].filter(Boolean).join(" · ")}</td><td data-label="Cena">${s.costHalere !== null ? esc(czk(s.costHalere)) : ""}</td><td data-label="Dodavatel">${esc(s.supplier)}</td>
         <td class="row-actions"><button class="text-button" type="button" data-edit="${s.id}">${plan ? "Upravit / nasadit" : "Upravit"}</button><button class="text-button" type="button" data-delete="${s.id}">Smazat</button></td></tr>`).join("")}</tbody></table>` : '<p class="muted">Žádné záznamy.</p>';
-      qs("#stockActual").innerHTML = table(rows.filter((s) => !s.planned), false);
-      qs("#stockPlan").innerHTML = table(rows.filter((s) => s.planned), true);
-      qsa("[data-edit]", qs("#stockingPanel")).forEach((b) => b.addEventListener("click", () => editStocking(stocking.find((s) => s.id === Number(b.dataset.edit)))));
-      qsa("[data-delete]", qs("#stockingPanel")).forEach((b) => b.addEventListener("click", async () => {
-        if (!window.confirm("Smazat záznam zarybnění?")) return;
-        try { await api(`/manage/stocking/${b.dataset.delete}`, { method: "DELETE" }); refreshStocking(); } catch (error) { showToast(error.message, "error"); }
-      }));
+      const draw = (box, plan, label) => {
+        box.innerHTML = table(pagerFor(box, label, () => draw(box, plan, label)).slice(rows.filter((s) => Boolean(s.planned) === plan)), plan);
+        qsa("[data-edit]", box).forEach((b) => b.addEventListener("click", () => editStocking(stocking.find((s) => s.id === Number(b.dataset.edit)))));
+        qsa("[data-delete]", box).forEach((b) => b.addEventListener("click", async () => {
+          if (!window.confirm("Smazat záznam zarybnění?")) return;
+          try { await api(`/manage/stocking/${b.dataset.delete}`, { method: "DELETE" }); refreshStocking(); } catch (error) { showToast(error.message, "error"); }
+        }));
+      };
+      draw(qs("#stockActual"), false, "Stránky zarybnění");
+      draw(qs("#stockPlan"), true, "Stránky plánu zarybnění");
       renderBudget(budget);
       qs("#stockBalance").innerHTML = balanceTable(stats.balance);
       charts.budget(qs("#chartBudget"), { title: `Čerpání rozpočtu ${year}`, rows: budget.budgets.filter((b) => !b.total).map((b) => ({ label: b.revir, spent: b.spentHalere, planned: b.plannedHalere, budget: b.amountHalere })), format: fmtKc });
@@ -370,7 +375,7 @@
   async function listReports() {
     try {
       const { reports } = await api("/manage/reports");
-      qs("#reportList").innerHTML = reports.length ? `<table class="data-table"><thead><tr><th>Název</th><th>Sezona</th><th>Revír</th><th>Období</th><th>Typ</th><th>Vytvořeno</th></tr></thead><tbody>${reports.map((r) => `
+      qs("#reportList").innerHTML = reports.length ? `<table class="data-table"><thead><tr><th>Název</th><th>Sezona</th><th>Revír</th><th>Období</th><th>Typ</th><th>Vytvořeno</th></tr></thead><tbody>${pagerFor(qs("#reportList"), "Stránky uzávěrek", listReports).slice(reports).map((r) => `
         <tr class="clickable" data-report="${r.id}"><td data-label="Název"><b>${esc(r.name)}</b></td><td data-label="Sezona">${r.season ? esc(r.season) : '<span class="muted-inline">vlastní období</span>'}</td><td data-label="Revír">${esc(r.revir)}</td><td data-label="Období">${esc(short(r.from))} – ${esc(short(r.to))}</td><td data-label="Typ">${r.kind === "season" ? '<span class="badge badge-info">sezona</span>' : "ruční"}</td><td data-label="Vytvořeno">${esc(czDateTime(r.createdAt))}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">Zatím žádné uzávěrky.</p>';
       qsa("[data-report]").forEach((row) => row.addEventListener("click", () => showReport(row.dataset.report)));
     } catch (error) { qs("#reportList").innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }

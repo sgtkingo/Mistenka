@@ -7,7 +7,7 @@
 const time = require("./time");
 const { normalizeRepo } = require("./github-token");
 const emails = require("./emails");
-const { ApiError, EMAIL_RE } = require("./validate");
+const { paging, ApiError, EMAIL_RE } = require("./validate");
 
 const iso = (date) => date.toISOString();
 const STATUSES = ["new", "in_progress", "resolved", "wontfix"];
@@ -69,11 +69,13 @@ function createBugs({ db, config, appUrl, github: githubOf = () => ({}) }) {
   }
 
   // ---------- správa (admin) ----------
-  function list({ status = "" } = {}) {
+  function list({ status = "", ...query } = {}) {
     if (status && !STATUSES.includes(status)) throw new ApiError(400, "invalid_status", "Neznámý stav.");
-    const rows = db.prepare(`SELECT * FROM bug_reports ${status ? "WHERE status = ?" : ""} ORDER BY id DESC LIMIT 500`).all(...(status ? [status] : []));
+    const page = paging(query, 500);
+    const rows = db.prepare(`SELECT * FROM bug_reports ${status ? "WHERE status = ?" : ""} ORDER BY id DESC LIMIT ? OFFSET ?`).all(...(status ? [status] : []), page.limit, page.offset);
     const counts = Object.fromEntries(STATUSES.map((s) => [s, db.prepare("SELECT COUNT(*) AS n FROM bug_reports WHERE status = ?").get(s).n]));
-    return { reports: rows.map((r) => shape(r)), counts, github: { configured: githubConfigured(), repo: github().repo || null } };
+    const total = status ? counts[status] : Object.values(counts).reduce((a, b) => a + b, 0);
+    return { total, reports: rows.map((r) => shape(r)), counts, github: { configured: githubConfigured(), repo: github().repo || null } };
   }
   const get = (id) => ({ report: shape(find(id), { full: true }) });
   function update(actor, id, body = {}) {

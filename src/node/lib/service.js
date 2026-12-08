@@ -7,7 +7,7 @@ const { getRevir, revirRules, subdistrictName } = require("./config");
 const { spayd } = require("./payments");
 const emails = require("./emails");
 const { GROUPS, groupOf, noticeRecipients } = require("./mail-accounts");
-const { ApiError, normalizeMemberId, validEmail, validMemberId, validName, validBirthDate } = require("./validate");
+const { paging, ApiError, normalizeMemberId, validEmail, validMemberId, validName, validBirthDate } = require("./validate");
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE_RE = /^[A-Z0-9]{6}$/;
@@ -561,12 +561,14 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
     return { id: b.id, memberId: b.member_id, holder: holder ? `${holder.first_name} ${holder.last_name}` : "", reason: b.reason, until: b.until, source: b.source, cause: b.cause || (b.source === "manual" ? "manual" : "limits"),
       createdAt: b.created_at, liftedAt: b.lifted_at, active: !b.lifted_at && (!b.until || b.until >= time.pragueToday()) };
   };
-  function listViolations() {
-    const rows = db.prepare(`SELECT v.*, t.code, t.first_name, t.last_name, t.fishing_date FROM limit_violations v JOIN tickets t ON t.id = v.ticket_id ORDER BY v.id DESC LIMIT 200`).all();
-    return { violations: rows.map((v) => ({ id: v.id, code: v.code, date: v.fishing_date, memberId: v.member_id, holder: `${v.first_name} ${v.last_name}`, label: v.label, period: v.period, from: v.period_from, to: v.period_to, count: v.count, maxCount: v.max_count, createdAt: v.created_at, blocked: Boolean(activeBlock(v.member_id)) })) };
+  function listViolations(query = {}) {
+    const page = paging(query, 200);
+    const rows = db.prepare("SELECT v.*, t.code, t.first_name, t.last_name, t.fishing_date FROM limit_violations v JOIN tickets t ON t.id = v.ticket_id ORDER BY v.id DESC LIMIT ? OFFSET ?").all(page.limit, page.offset);
+    return { total: db.prepare("SELECT COUNT(*) AS n FROM limit_violations v JOIN tickets t ON t.id = v.ticket_id").get().n, violations: rows.map((v) => ({ id: v.id, code: v.code, date: v.fishing_date, memberId: v.member_id, holder: `${v.first_name} ${v.last_name}`, label: v.label, period: v.period, from: v.period_from, to: v.period_to, count: v.count, maxCount: v.max_count, createdAt: v.created_at, blocked: Boolean(activeBlock(v.member_id)) })) };
   }
-  function listBlocks() {
-    return { blocks: db.prepare("SELECT * FROM member_blocks ORDER BY (lifted_at IS NULL) DESC, id DESC LIMIT 200").all().map(blockShape) };
+  function listBlocks(query = {}) {
+    const page = paging(query, 200);
+    return { total: db.prepare("SELECT COUNT(*) AS n FROM member_blocks").get().n, blocks: db.prepare("SELECT * FROM member_blocks ORDER BY (lifted_at IS NULL) DESC, id DESC LIMIT ? OFFSET ?").all(page.limit, page.offset).map(blockShape) };
   }
   function createBlock(actor, body = {}) {
     const memberId = String(body.memberId || "").replace(/\s+/g, "");
@@ -834,8 +836,7 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
   }
   function listTickets(filters = {}) {
     const rows = searchTickets(filters);
-    const limit = Math.min(Math.max(Number(filters.limit) || 100, 1), 500);
-    const offset = Math.max(Number(filters.offset) || 0, 0);
+    const { limit, offset } = paging(filters, 100, 500);
     return { total: rows.length, tickets: rows.slice(offset, offset + limit).map(manageRow) };
   }
   function ticketsCsv(filters = {}) {
@@ -944,11 +945,13 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
     };
   }
   // Fronta plateb: state=open (k vyřešení, výchozí) | all.
-  function listPayments({ state = "open" } = {}) {
-    const rows = state === "all"
-      ? db.prepare("SELECT * FROM bank_transactions ORDER BY id DESC LIMIT 500").all()
-      : db.prepare(`SELECT * FROM bank_transactions WHERE resolved_at IS NULL AND result IN (${OPEN_RESULTS.map(() => "?").join(",")}) ORDER BY id`).all(...OPEN_RESULTS);
-    return { payments: rows.map(paymentShape) };
+  function listPayments({ state = "open", ...query } = {}) {
+    const all = state === "all";
+    const where = all ? "1 = 1" : `resolved_at IS NULL AND result IN (${OPEN_RESULTS.map(() => "?").join(",")})`;
+    const params = all ? [] : OPEN_RESULTS;
+    const page = paging(query, 500);
+    const rows = db.prepare(`SELECT * FROM bank_transactions WHERE ${where} ORDER BY id ${all ? "DESC" : "ASC"} LIMIT ? OFFSET ?`).all(...params, page.limit, page.offset);
+    return { total: db.prepare(`SELECT COUNT(*) AS n FROM bank_transactions WHERE ${where}`).get(...params).n, payments: rows.map(paymentShape) };
   }
   // Ruční vyřešení: assign = vystavit místenku k objednávce (správce přebírá odpovědnost za částku i kapacitu),
   // refunded = peníze vráceny v bankovnictví, ignored = bez akce (např. jiná platba na účet).
@@ -977,8 +980,9 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
 
   const voucherShape = (v) => ({ code: v.code, revirId: v.revir_id, revir: v.revir_id ? getRevir(config, v.revir_id)?.name || v.revir_id : "Všechny revíry", note: v.note || "", createdAt: v.created_at, usedAt: v.used_at, ticketCode: v.ticket_code, voidedAt: v.voided_at,
     state: v.voided_at ? "voided" : v.used_at ? "used" : "valid" });
-  function listVouchers() {
-    return { vouchers: db.prepare("SELECT * FROM vouchers ORDER BY (used_at IS NULL AND voided_at IS NULL) DESC, COALESCE(created_at, '') DESC, code LIMIT 1000").all().map(voucherShape) };
+  function listVouchers(query = {}) {
+    const page = paging(query, 1000);
+    return { total: db.prepare("SELECT COUNT(*) AS n FROM vouchers").get().n, vouchers: db.prepare("SELECT * FROM vouchers ORDER BY (used_at IS NULL AND voided_at IS NULL) DESC, COALESCE(created_at, '') DESC, code LIMIT ? OFFSET ?").all(page.limit, page.offset).map(voucherShape) };
   }
   function generateVouchers(actor, body = {}) {
     const count = Number(body.count ?? 1);

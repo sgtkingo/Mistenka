@@ -272,10 +272,10 @@ Dokud neexistuje žádný admin, server při startu vypíše do konzole jednorá
 | `POST /me/2fa/enable` 👤 | `{ otp }` | `{ user, recoveryCodes }` (10 záložních kódů, zobrazí se jen teď); `400 invalid_otp`, `409 two_factor_not_setup` |
 | `POST /me/2fa/disable` 👤 | `{ otp }` (kód z aplikace nebo záložní) | `{ user }`; `400 invalid_otp`; admin → `409 two_factor_required` |
 | `POST /me/2fa/recovery-codes` 👤 | `{ otp }` (kód z aplikace nebo záložní) | `{ user, recoveryCodes }` – nová sada, stará přestane platit; `400 invalid_otp`, `409 two_factor_disabled` |
-| `GET /manage/users?q=&role=` 🛠 | – | `{ users: [<StaffUser>], counts: { admin, manager, warden, member } }` (max. 100, hledá v e-mailu, jménu a čísle legitimace; `role` = `admin` \| `manager` \| `warden` – účty s touto rolí, `member` – rybáři bez další role; jinak `400 invalid_roles`) |
+| `GET /manage/users?q=&role=` 🛠 | stránkování | `{ total, users: [<StaffUser>], counts: { admin, manager, warden, member } }` (max. 100 na stránku, hledá v e-mailu, jménu a čísle legitimace; `role` = `admin` \| `manager` \| `warden` – účty s touto rolí, `member` – rybáři bez další role; jinak `400 invalid_roles`) |
 | `POST /manage/users` 🛠 (jen admin) | `{ email, firstName, lastName, roles: ["manager"] \| ["admin"] }` | `201 { user: <StaffUser> }` – účet jen pro správu s ověřeným e-mailem; pozvaný dostane e-mail `staff_invite` s odkazem `account.html#invite=<token>` (72 h), heslo nastaví přes `POST /auth/password-reset/confirm`; `400 invalid_roles`, `403 forbidden_role`, `409 email_taken` |
-| `GET /manage/violations` 🛠 | – | `{ violations: [{ id, code, date, memberId, holder, label, period, from, to, count, maxCount, createdAt, blocked }] }` (posledních 200) |
-| `GET /manage/blocks` 🛠 | – | `{ blocks: [{ id, memberId, holder, reason, until, source: "manual" \| "auto", createdAt, liftedAt, active }] }` |
+| `GET /manage/violations` 🛠 | stránkování | `{ total, violations: [{ id, code, date, memberId, holder, label, period, from, to, count, maxCount, createdAt, blocked }] }` (max. 200 na stránku) |
+| `GET /manage/blocks` 🛠 | stránkování (max. 200) | `{ total, blocks: [{ id, memberId, holder, reason, until, source: "manual" \| "auto", createdAt, liftedAt, active }] }` |
 | `POST /manage/blocks` 🛠 | `{ memberId, reason, until? }` (`until` YYYY-MM-DD včetně, bez = do zrušení) | `201 { block }`; `400 invalid_member_id`, `invalid_reason`, `invalid_date`; `409 already_blocked` |
 | `POST /manage/blocks/{id}/lift` 🛠 | – | `{ block }`; `404`, `409 already_lifted` |
 | `PUT /manage/users/{id}/roles` 🛠 | `{ roles: [...] }` | `{ user: <StaffUser> }`; `400 invalid_roles`, `403 forbidden_role` (správce mění jen `warden`), `404`, `409 last_admin`, `user_not_verified`; změna se zapíše do auditu |
@@ -305,7 +305,7 @@ Uživatel může při registraci nebo v účtu zaškrtnout **„Jsem porybný“
 
 | Endpoint | Tělo | Odpověď / chyby |
 | --- | --- | --- |
-| `GET /manage/notifications` 🛠 | – | `{ notifications: [<Notification>], pending }` – čekající první, max. 200 |
+| `GET /manage/notifications` 🛠 | `?state=open` jen čekající (výchozí všechny), stránkování (max. 200) | `{ total, notifications: [<Notification>], pending }` – čekající první; `pending` = počet všech čekajících |
 | `POST /manage/notifications/{id}/approve`, `/reject` 🛠 | `{ note? }` | `{ notification }`; `404`, `409 already_decided` |
 | `POST /requests/view` | `{ token }` | `{ notification }` – náhled z odkazu v e-mailu (bez přihlášení); `400 invalid_link` (neplatný, prošlý nebo vyřízený) |
 | `POST /requests/decide` | `{ token, action: "approve" \| "reject", note? }` | `{ notification }`; `400 invalid_action`, `invalid_link` |
@@ -360,7 +360,7 @@ Tlačítko s broukem v horním panelu (nalevo od přihlášení) otevře formul�
 | Endpoint | Tělo | Odpověď / chyby |
 | --- | --- | --- |
 | `POST /bug-reports` | `{ description, contactEmail?, url, userAgent, viewport, clientTime, log: [{ at, type, message, page }], screenshot? }` (`screenshot` = data URL PNG/JPEG/WebP do ~1,5 MB; `url` se uloží bez parametrů a kotvy; přihlášený uživatel se připojí automaticky) | `201 { id }`; `400 invalid_description` (10–4000 znaků), `invalid_email`, `invalid_screenshot`; `429` (5 / 10 min) |
-| `GET /manage/bug-reports?status=` 🛡 admin | `status`: `new` \| `in_progress` \| `resolved` \| `wontfix` (prázdné = vše) | `{ reports: [{ id, createdAt, status, priority, description, url, user, contactEmail, hasScreenshot, githubUrl, note, updatedAt, resolvedAt }], counts: { new, in_progress, resolved, wontfix }, github: { configured, repo } }` |
+| `GET /manage/bug-reports?status=` 🛡 admin | `status`: `new` \| `in_progress` \| `resolved` \| `wontfix` (prázdné = vše), stránkování (max. 500) | `{ total, reports: [{ id, createdAt, status, priority, description, url, user, contactEmail, hasScreenshot, githubUrl, note, updatedAt, resolvedAt }], counts: { new, in_progress, resolved, wontfix }, github: { configured, repo } }` |
 | `GET /manage/bug-reports/{id}` 🛡 admin | – | `{ report }` navíc s `userAgent`, `viewport`, `clientTime`, `log`, `screenshot` |
 | `PATCH /manage/bug-reports/{id}` 🛡 admin | `{ status?, priority?: "low" \| "normal" \| "high" \| "critical", note?, githubUrl? }` | `{ report }`; `400 invalid_status`, `invalid_priority`, `invalid_github_url` (jen `https://github.com/…/issues/N`) |
 | `POST /manage/bug-reports/{id}/github` 🛡 admin | – | `{ report }` s `githubUrl` (založí issue přes GitHub API, bez osobních údajů a snímku; nové hlášení přejde na `in_progress`); `409 github_not_configured`, `409 already_on_github`, `502 github_failed` |
@@ -401,6 +401,8 @@ Správa pro `manager`/`admin` (🛠, jinak `401`/`403 forbidden_role`). `revirId
 
 **Místenky, platby a poukazy**
 
+**Stránkování seznamů správy:** `?limit=&offset=` (řazení je stálé), odpověď nese `total` = počet všech položek odpovídajících filtru. Bez `limit` se vrátí nejvyšší počet uvedený u seznamu (místenky 100, audit 200). Portál ukazuje 25 položek na stránku; krátké seznamy (sezony, uzavření, zálohy, zprávy, zarybnění, uzávěrky, historie nastavení) načítá celé a stránkuje v prohlížeči.
+
 | Endpoint | Tělo / parametry | Odpověď / chyby |
 | --- | --- | --- |
 | `GET /manage/tickets` | `?q=&status=&revirId=&from=&to=&limit=100&offset=0` – `q` hledá kód, číslo legitimace, jméno, e-mail, VS; `status` = stav v API, nebo `suspicious` = odevzdané místenky s odlehlým pozorováním; `from`/`to` = den lovu | `{ total, tickets: [{ code, date, revirId, revir, firstName, lastName, memberId, email, status, late, seized, suspicious, priceHalere, amountDueHalere, voucherUsed, catchCount, noCatch, createdAt, paidAt, returnedAt, account }] }`; `400 invalid_status`, `invalid_date` |
@@ -410,9 +412,9 @@ Správa pro `manager`/`admin` (🛠, jinak `401`/`403 forbidden_role`). `revirId
 | `PUT /manage/tickets/{code}/catches` | `{ noCatch, catches: [{ species, length, weight?, weightEstimated? }], reason }` (důvod 3–300) | oprava úlovků odevzdané místenky správcem; úlovky se kontrolují stejně jako při odevzdání (`invalid_catches`, `catches_required`) a znovu vyhodnotí (`warning`, `suspect`, příznak `suspicious` – zrušení se zapíše do `suspicionReview`). Překročení limitů této místenky se přepočítá bez e-mailu správcům a bez automatické blokace. Audit `ticket_catches_corrected` (původní a nové údaje), rybář dostane e-mail `catches_corrected`. Odpověď = detail. `400 invalid_reason`, `no_change`; `409 not_returned`, `anonymized` |
 | `POST /manage/tickets/{code}/clear-suspicion` | `{ note? }` (do 300) | detail jako výše; zruší příznak `suspicious` po prověření správcem (důvody `catches[].suspect` zůstávají), detail pak nese `suspicionReview: { at, by, note }`, audit `ticket_suspicion_cleared`. `409 not_suspicious`, `400 invalid_note` |
 | `POST /manage/tickets/{code}/cancel` | `{ reason }` (3–300) | detail jako výše; zruší objednávku nebo vystavenou neodevzdanou místenku (i zadrženou), uvolní místo, držitel vystavené dostane e-mail `ticket_cancelled`. Peníze se nevracejí automaticky. `409 not_cancellable` |
-| `GET /manage/payments` | `?state=open` (k vyřešení, výchozí) \| `all` | `{ payments: [<Payment>] }` |
+| `GET /manage/payments` | `?state=open` (k vyřešení, výchozí) \| `all`, stránkování (max. 500) | `{ total, payments: [<Payment>] }` |
 | `POST /manage/payments/{id}/resolve` | `{ action: "assign" \| "refunded" \| "ignored", note?, ticketCode? }` | `{ payment }`. `assign` vystaví místenku k objednávce (`ticketCode`, jinak ta podle VS) bez kontroly částky a kapacity – rozhoduje správce. `400 invalid_action`, `ticket_required`; `409 already_resolved`, `already_paid`, `not_assignable` |
-| `GET /manage/vouchers` | – | `{ vouchers: [{ code, revirId, revir, note, createdAt, usedAt, ticketCode, voidedAt, state: "valid" \| "used" \| "voided" }] }` |
+| `GET /manage/vouchers` | stránkování (max. 1000) | `{ total, vouchers: [{ code, revirId, revir, note, createdAt, usedAt, ticketCode, voidedAt, state: "valid" \| "used" \| "voided" }] }` |
 | `POST /manage/vouchers` | `{ count: 1–50, revirId?, note? }` | `201 { vouchers }`; `400 invalid_count`, `unknown_revir` |
 | `POST /manage/vouchers/{code}/void` | – | `{ voucher }`; zneplatněný poukaz je neplatný (`GET /vouchers` → `valid: false`, objednávka → `400 invalid_voucher`); `409 not_voidable` |
 
@@ -519,7 +521,7 @@ Jen `admin` (jinak `403 forbidden_role`; bez 2FA `403 mfa_required`).
 | `GET /manage/backups/{id}/download` | – | soubor zálohy (Node `application/vnd.sqlite3`, WordPress `application/gzip`) |
 | `DELETE /manage/backups/{id}` | – | `{ deleted: true }` |
 | `GET /manage/health` (správce) | – | `{ issues: [{ section, message }], version }` – `version` = verze aplikace (zobrazuje se pod menu portálu, ve veřejné konfiguraci není); výstrahy v menu portálu (červený vykřičník u sekce): `seasons` (žádná otevřená ani naplánovaná sezona); jen admin: `email` (chybí odesílatelé / příjemci upozornění), `bank` (Bankovní spojení databáze, která běží: nevyplněný účet – samé nuly; platby přes Fio bez tokenu – v testu s ostrými platbami bez tokenu testu; nečitelný token), `bugs` (token GitHubu nejde přečíst) |
-| `GET /manage/audit?limit=200&action=` | – | `{ events: [{ id, at, action, actor, targetType, targetId, detail }] }` – změny rolí, nastavení, plateb, zadržení, blokace, zálohy … |
+| `GET /manage/audit?limit=200&action=` | stránkování (max. 1000) | `{ total, events: [{ id, at, action, actor, targetType, targetId, detail }] }` – změny rolí, nastavení, plateb, zadržení, blokace, zálohy … |
 
 ## Ochrana osobních údajů (GDPR)
 

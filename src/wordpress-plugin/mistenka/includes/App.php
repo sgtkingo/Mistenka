@@ -250,6 +250,7 @@ final class App
     {
         $method = strtoupper($request->get_method());
         $q = fn(string $key) => Js::str($request->get_query_params()[$key] ?? '');
+        $page = fn(): array => ['limit' => $q('limit'), 'offset' => $q('offset')]; // stránkování seznamů správy
         $header = fn(string $name) => (string) ($request->get_header($name) ?? '');
         $ip = self::clientIp();
         $m = null;
@@ -456,7 +457,7 @@ final class App
         if ($path === '/manage/test-mode' && $method === 'PUT') { $body = self::body($request); return self::json(200, TestMode::set($acc->confirmOtp($ctx, $body['otp'] ?? null), $body)); }
         if ($path === '/manage/test-mode/reset' && $method === 'POST') { $body = self::body($request); return self::json(200, TestMode::reset($acc->confirmOtp($ctx, $body['otp'] ?? null))); }
         if ($path === '/manage/health' && $method === 'GET') return self::json(200, $this->healthView($acc->requireManager($ctx)));
-        if ($path === '/manage/audit' && $method === 'GET') return self::json(200, $acc->listAudit($ctx, $q('limit'), $q('action')));
+        if ($path === '/manage/audit' && $method === 'GET') return self::json(200, $acc->listAudit($ctx, $q('action'), $page()));
 
         // E-mailoví klienti: účty spravuje admin, odesílatele skupin vybírá správce i admin.
         if ($path === '/manage/email/accounts' && $method === 'GET') return self::json(200, $this->mailer->list($acc->requireManager($ctx)));
@@ -467,7 +468,7 @@ final class App
         }
         if ($match('#^/manage/email/accounts/(\d+)/verify$#') && $method === 'POST') return self::json(200, $this->mailer->verify($acc->requireManager($ctx), $m[1], self::body($request)));
         // Hlášení chyb – jen admin.
-        if ($path === '/manage/bug-reports' && $method === 'GET') { $acc->requireAdmin($ctx); return self::json(200, $this->bugs->list($q('status'))); }
+        if ($path === '/manage/bug-reports' && $method === 'GET') { $acc->requireAdmin($ctx); return self::json(200, $this->bugs->list($q('status'), $page())); }
         if ($match('#^/manage/bug-reports/(\d+)$#')) {
             if ($method === 'GET') { $acc->requireAdmin($ctx); return self::json(200, $this->bugs->get($m[1])); }
             if ($method === 'PATCH') return self::json(200, $this->bugs->update($acc->requireAdmin($ctx), $m[1], self::body($request)));
@@ -505,18 +506,18 @@ final class App
         if ($match('#^/manage/tickets/([^/]+)/cancel$#') && $method === 'POST') return self::json(200, $svc->cancelByManager($acc->requireManager($ctx), $m[1], self::body($request)));
         if ($match('#^/manage/tickets/([^/]+)/catches$#') && $method === 'PUT') return self::json(200, $svc->correctCatches($acc->requireManager($ctx), $m[1], self::body($request)));
         if ($match('#^/manage/tickets/([^/]+)/clear-suspicion$#') && $method === 'POST') return self::json(200, $svc->clearSuspicion($acc->requireManager($ctx), $m[1], self::body($request)));
-        if ($path === '/manage/payments' && $method === 'GET') { $acc->requireManager($ctx); return self::json(200, $svc->listPayments($q('state') ?: 'open')); }
+        if ($path === '/manage/payments' && $method === 'GET') { $acc->requireManager($ctx); return self::json(200, $svc->listPayments($q('state') ?: 'open', $page())); }
         if ($match('#^/manage/payments/(\d+)/resolve$#') && $method === 'POST') return self::json(200, $svc->resolvePayment($acc->requireManager($ctx), $m[1], self::body($request)));
-        if ($path === '/manage/vouchers' && $method === 'GET') { $acc->requireManager($ctx); return self::json(200, $svc->listVouchers()); }
+        if ($path === '/manage/vouchers' && $method === 'GET') { $acc->requireManager($ctx); return self::json(200, $svc->listVouchers($page())); }
         if ($path === '/manage/vouchers' && $method === 'POST') return self::json(201, $svc->generateVouchers($acc->requireManager($ctx), self::body($request)));
         if ($match('#^/manage/vouchers/([^/]+)/void$#') && $method === 'POST') return self::json(200, $svc->voidVoucher($acc->requireManager($ctx), $m[1]));
-        if ($path === '/manage/violations' && $method === 'GET') { $acc->requireManager($ctx); return self::json(200, $svc->listViolations()); }
-        if ($path === '/manage/blocks' && $method === 'GET') { $acc->requireManager($ctx); return self::json(200, $svc->listBlocks()); }
+        if ($path === '/manage/violations' && $method === 'GET') { $acc->requireManager($ctx); return self::json(200, $svc->listViolations($page())); }
+        if ($path === '/manage/blocks' && $method === 'GET') { $acc->requireManager($ctx); return self::json(200, $svc->listBlocks($page())); }
         if ($path === '/manage/blocks' && $method === 'POST') return self::json(201, $svc->createBlock($acc->requireManager($ctx), self::body($request)));
         if ($match('#^/manage/blocks/(\d+)/lift$#') && $method === 'POST') return self::json(200, $svc->liftBlock($acc->requireManager($ctx), $m[1]));
-        if ($path === '/manage/notifications' && $method === 'GET') return self::json(200, $acc->listNotifications($ctx));
+        if ($path === '/manage/notifications' && $method === 'GET') return self::json(200, $acc->listNotifications($ctx, $q('state'), $page()));
         if ($match('#^/manage/notifications/(\d+)/(approve|reject)$#') && $method === 'POST') return self::json(200, $acc->decideNotification($ctx, $m[1], $m[2], self::body($request)));
-        if ($path === '/manage/users' && $method === 'GET') return self::json(200, $acc->listUsers($ctx, $q('q'), $q('role')));
+        if ($path === '/manage/users' && $method === 'GET') return self::json(200, $acc->listUsers($ctx, $q('q'), $q('role'), $page()));
         if ($path === '/manage/users' && $method === 'POST') return self::json(201, $acc->inviteStaff($ctx, self::body($request)));
         if ($match('#^/manage/users/(\d+)/roles$#') && $method === 'PUT') return self::json(200, $acc->setRoles($ctx, $m[1], self::body($request)));
 

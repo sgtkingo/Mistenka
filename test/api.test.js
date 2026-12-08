@@ -2200,6 +2200,34 @@ test("token Fio v portálu: jen admin s 2FA, server ho nevrací, audit a e-mail 
   await setClock("2026-06-10T08:00:00Z");
 });
 
+test("stránkování seznamů správy: limit, offset a total", async () => {
+  await setClock("2026-06-10T10:30:00Z");
+  const admin = await verifiedAccount();
+  await call("POST", "/dev/users/roles", { body: { email: admin.email, roles: ["admin"] } });
+  await enableTwoFactor(admin.session, Date.parse("2026-06-10T10:30:30Z"));
+  await setClock("2026-06-10T10:30:00Z");
+  const session = admin.session;
+  await call("POST", "/manage/vouchers", { body: { count: 5, note: "Stránkování" }, session });
+  const get = async (path, query = {}) => (await call("GET", `${path}${Object.entries(query).map(([k, v], i) => `${i || path.includes("?") ? "&" : "?"}${k}=${v}`).join("")}`, { session })).data;
+  for (const [path, key] of [["/manage/users", "users"], ["/manage/users?role=member", "users"], ["/manage/audit", "events"], ["/manage/payments?state=all", "payments"], ["/manage/payments", "payments"], ["/manage/vouchers", "vouchers"],
+    ["/manage/blocks", "blocks"], ["/manage/violations", "violations"], ["/manage/notifications", "notifications"], ["/manage/bug-reports", "reports"], ["/manage/bug-reports?status=new", "reports"], ["/manage/tickets", "tickets"]]) {
+    const id = (x) => x.id ?? x.code;
+    const whole = await get(path);
+    assert.ok(Number.isInteger(whole.total) && whole.total >= whole[key].length, `${path}: total ${whole.total}`);
+    const first = await get(path, { limit: 2 });
+    const second = await get(path, { limit: 2, offset: 2 });
+    assert.equal(first.total, whole.total, path);
+    assert.deepEqual([...first[key], ...second[key]].map(id), whole[key].slice(0, 4).map(id), `${path}: stránky navazují`);
+    const beyond = await get(path, { limit: 2, offset: whole.total });
+    assert.deepEqual([beyond.total, beyond[key].length], [whole.total, 0], `${path}: za koncem`);
+    assert.equal((await get(path, { limit: "x", offset: "-1.5" }))[key].length, whole[key].length, `${path}: neplatné hodnoty = výchozí`);
+  }
+  const open = await get("/manage/notifications", { state: "open", limit: 1 });
+  assert.equal(open.total, open.pending);
+  assert.ok(open.notifications.every((n) => n.status === "pending"));
+  await call("POST", "/dev/users/roles", { body: { email: admin.email, roles: [] } });
+});
+
 test("podklad mapy: klíč Mapy.com v portálu (jen admin), veřejná konfigurace, smazání = OpenStreetMap, audit", async () => {
   await setClock("2026-06-10T11:00:00Z");
   const admin = await verifiedAccount();

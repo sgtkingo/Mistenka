@@ -550,13 +550,13 @@ final class Accounts
     }
 
     // Audit změn (jen admin).
-    public function listAudit(?array $ctx, $limit, string $action): array
+    public function listAudit(?array $ctx, string $action, array $query = []): array
     {
         $this->requireAdmin($ctx);
-        $n = Js::number($limit);
-        $limitValue = (int) min(max(is_nan($n) || !$n ? 200 : $n, 1), 1000);
-        $rows = Db::all("SELECT a.*, u.first_name, u.last_name FROM {p}audit_events a LEFT JOIN {p}users u ON u.id = a.actor_user_id WHERE (? = '' OR a.action = ?) ORDER BY a.id DESC LIMIT ?", $action, $action, $limitValue);
-        return ['events' => array_map(fn($r) => [
+        [$limit, $offset] = Js::paging($query, 200, 1000);
+        $total = (int) Db::val("SELECT COUNT(*) AS n FROM {p}audit_events WHERE (? = '' OR action = ?)", $action, $action);
+        $rows = Db::all("SELECT a.*, u.first_name, u.last_name FROM {p}audit_events a LEFT JOIN {p}users u ON u.id = a.actor_user_id WHERE (? = '' OR a.action = ?) ORDER BY a.id DESC LIMIT ? OFFSET ?", $action, $action, $limit, $offset);
+        return ['total' => $total, 'events' => array_map(fn($r) => [
             'id' => $r['id'], 'at' => $r['at'], 'action' => $r['action'],
             'actor' => $r['first_name'] ? "{$r['first_name']} {$r['last_name']}" : ($r['actor_user_id'] ? '#' . $r['actor_user_id'] : 'systém'),
             'targetType' => $r['target_type'], 'targetId' => $r['target_id'], 'detail' => $r['detail'] ? json_decode($r['detail'], true) : null,
@@ -566,16 +566,19 @@ final class Accounts
     // role: admin | manager | warden (účty s touto rolí) | member (rybáři bez další role) | "" (všichni).
     private const ROLE_FILTERS = ['admin' => "FIND_IN_SET('admin', roles) > 0", 'manager' => "FIND_IN_SET('manager', roles) > 0", 'warden' => "FIND_IN_SET('warden', roles) > 0", 'member' => "roles = 'member'"];
 
-    public function listUsers(?array $ctx, string $q, string $role = ''): array
+    public function listUsers(?array $ctx, string $q, string $role = '', array $query = []): array
     {
         $this->requireManager($ctx);
         if ($role !== '' && !isset(self::ROLE_FILTERS[$role])) throw new ApiError(400, 'invalid_roles', 'Filtr role musí být admin, manager, warden nebo member.');
         $term = '%' . Js::slice(Js::lower(trim($q)), 0, 100) . '%';
         $filter = $role !== '' ? ' AND ' . self::ROLE_FILTERS[$role] : '';
-        $rows = Db::all("SELECT * FROM {p}users WHERE (LOWER(email) LIKE ? OR LOWER(CONCAT(first_name, ' ', last_name)) LIKE ? OR member_id LIKE ?){$filter} ORDER BY (roles != 'member') DESC, last_name, first_name LIMIT 100", $term, $term, $term);
+        $where = "(LOWER(email) LIKE ? OR LOWER(CONCAT(first_name, ' ', last_name)) LIKE ? OR member_id LIKE ?){$filter}";
+        [$limit, $offset] = Js::paging($query, 100);
+        $total = (int) Db::val("SELECT COUNT(*) AS n FROM {p}users WHERE {$where}", $term, $term, $term);
+        $rows = Db::all("SELECT * FROM {p}users WHERE {$where} ORDER BY (roles != 'member') DESC, last_name, first_name, id LIMIT ? OFFSET ?", $term, $term, $term, $limit, $offset);
         $counts = [];
         foreach (self::ROLE_FILTERS as $key => $sql) $counts[$key] = (int) Db::val("SELECT COUNT(*) AS n FROM {p}users WHERE {$sql}");
-        return ['users' => array_map([$this, 'staffUser'], $rows), 'counts' => $counts];
+        return ['total' => $total, 'users' => array_map([$this, 'staffUser'], $rows), 'counts' => $counts];
     }
 
     // Správce smí měnit jen roli porybného; správce a adminy jmenuje a odvolává admin.
@@ -677,11 +680,15 @@ final class Accounts
         ];
     }
 
-    public function listNotifications(?array $ctx): array
+    // state=open jen čekající na vyřízení, jinak všechny (čekající první).
+    public function listNotifications(?array $ctx, string $state = '', array $query = []): array
     {
         $this->requireManager($ctx);
-        $rows = Db::all("SELECT * FROM {p}warden_requests WHERE status != 'unverified' ORDER BY (status = 'pending') DESC, id DESC LIMIT 200");
-        return ['notifications' => array_map([$this, 'notificationShape'], $rows), 'pending' => count(array_filter($rows, fn($r) => $r['status'] === 'pending'))];
+        $where = $state === 'open' ? "status = 'pending'" : "status != 'unverified'";
+        [$limit, $offset] = Js::paging($query, 200);
+        $count = fn(string $sql) => (int) Db::val("SELECT COUNT(*) AS n FROM {p}warden_requests WHERE {$sql}");
+        $rows = Db::all("SELECT * FROM {p}warden_requests WHERE {$where} ORDER BY (status = 'pending') DESC, id DESC LIMIT ? OFFSET ?", $limit, $offset);
+        return ['total' => $count($where), 'notifications' => array_map([$this, 'notificationShape'], $rows), 'pending' => $count("status = 'pending'")];
     }
 
     // Schválení přidá roli porybného; žadatel dostane e-mail s výsledkem.

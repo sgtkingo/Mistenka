@@ -984,7 +984,76 @@
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", addBugButton); else addBugButton();
 
-  window.Mistenka = { downloadFile, twoFactorKeyHtml, recoveryCodesHtml, bindRecoveryCodes, recoveryToggle, infoTip, icon, rodIcon, hasGps, gpsText, mapyUrl, gpsLink, fishingPlace, gpsPlaces, gpsListHtml, openBugReport, logEvent, qs, qsa, esc, api, ApiError, loadConfig, selectedRevir, revirUrl, czDate, dayInfo, czk, czDateTime, fishingHours, subdistrictLabel, subdistrictTitle, plural, findSpecies, catchProblem, catchOutlier, catchLimits, seasonText, normalizeMemberId, isMemberId, credentialsFor, saveToken, rememberMemberId, qrMatrix, qrSvg, ticketCheckUrl, printTicketSlip, printIssuedTicket, slipData, issuedSlipOptions, showToast, applyBranding, loadSession, setSession, setSessionUser, hasRole, isStaff, renderUserMenu, initUserMenu, ticketState, ROLE_LABELS, parseCzDate, formatCzDate, passwordProblem, limitsHtml, attachSpeciesSuggest, attachQrScanner, attachMemberIdScanner, codeFromQr, memberIdFromBarcode, roleBadge, roleBadges };
+  // ---------- stránkování seznamů ----------
+  const PAGE_SIZE = 25;
+  // Čísla stránek: první, poslední a okolí aktuální; null = vynechané stránky (…).
+  function pageNumbers(page, pages) {
+    const shown = [...new Set([1, page - 1, page, page + 1, pages])].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b);
+    return shown.flatMap((n, i) => {
+      const gap = i ? n - shown[i - 1] : 1;
+      return gap === 2 ? [n - 1, n] : gap > 2 ? [null, n] : [n];
+    });
+  }
+  // Stránkovač pod seznamem (jeden na prvek, při dalším volání se vrátí stejný). onChange znovu načte nebo vykreslí
+  // seznam. Seznam ze serveru: load(); seznam načtený celý: slice(). Vejde-li se na jednu stránku, stránkovač se skryje.
+  function pagerFor(list, label, onChange) {
+    if (list.pager) { list.pager.onChange = onChange; return list.pager; }
+    const nav = document.createElement("nav");
+    nav.className = "pager hidden";
+    nav.setAttribute("aria-label", label);
+    list.after(nav);
+    let request = 0;
+    const offset = () => (pager.page - 1) * PAGE_SIZE;
+    // false = stránka už neexistuje (položek ubylo), pager.page se posunul na poslední.
+    const update = (total) => {
+      const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+      if (pager.page > pages) { pager.page = pages; return false; }
+      const { page } = pager;
+      pager.range = pages > 1 ? `${offset() + 1}–${Math.min(offset() + PAGE_SIZE, total)}` : "";
+      nav.classList.toggle("hidden", pages < 2);
+      nav.innerHTML = pages < 2 ? "" : `<button class="pager-button" type="button" data-page="${page - 1}" aria-label="Předchozí stránka"${page <= 1 ? " disabled" : ""}>‹<span class="pager-word"> Předchozí</span></button>
+        ${pageNumbers(page, pages).map((n) => (n === null ? '<span class="pager-gap" aria-hidden="true">…</span>' : `<button class="pager-button" type="button" data-page="${n}" aria-label="Stránka ${n}"${n === page ? ' aria-current="page"' : ""}>${n}</button>`)).join("")}
+        <button class="pager-button" type="button" data-page="${page + 1}" aria-label="Další stránka"${page >= pages ? " disabled" : ""}><span class="pager-word">Další </span>›</button>
+        <span class="pager-info">${pager.range} z ${total}</span>`;
+      return true;
+    };
+    const pager = {
+      page: 1, range: "", onChange,
+      reset() { pager.page = 1; },
+      // Aktuální stránka ze serveru: fetchPage({ limit, offset }) vrátí odpověď s total. null = mezitím se načítá jiná.
+      async load(fetchPage) {
+        const id = ++request;
+        try {
+          const data = await fetchPage({ limit: PAGE_SIZE, offset: offset() });
+          if (id !== request) return null;
+          return update(data.total) ? data : pager.load(fetchPage);
+        } catch (error) {
+          if (id !== request) return null;
+          throw error;
+        }
+      },
+      // Položky aktuální stránky ze seznamu, který je načtený celý.
+      slice(rows) {
+        if (!update(rows.length)) update(rows.length);
+        return rows.slice(offset(), offset() + PAGE_SIZE);
+      }
+    };
+    nav.addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-page]");
+      if (!button) return;
+      pager.page = Number(button.dataset.page);
+      await pager.onChange();
+      qs('[aria-current="page"]', nav)?.focus({ preventScroll: true });
+      // Začátek nové stránky, když je nad okrajem obrazovky.
+      const top = list.getBoundingClientRect().top;
+      if (top < 0) window.scrollTo({ top: Math.max(0, window.scrollY + top - 40), behavior: "smooth" });
+    });
+    list.pager = pager;
+    nav.pager = pager;
+    return pager;
+  }
+
+  window.Mistenka = { pagerFor, downloadFile, twoFactorKeyHtml, recoveryCodesHtml, bindRecoveryCodes, recoveryToggle, infoTip, icon, rodIcon, hasGps, gpsText, mapyUrl, gpsLink, fishingPlace, gpsPlaces, gpsListHtml, openBugReport, logEvent, qs, qsa, esc, api, ApiError, loadConfig, selectedRevir, revirUrl, czDate, dayInfo, czk, czDateTime, fishingHours, subdistrictLabel, subdistrictTitle, plural, findSpecies, catchProblem, catchOutlier, catchLimits, seasonText, normalizeMemberId, isMemberId, credentialsFor, saveToken, rememberMemberId, qrMatrix, qrSvg, ticketCheckUrl, printTicketSlip, printIssuedTicket, slipData, issuedSlipOptions, showToast, applyBranding, loadSession, setSession, setSessionUser, hasRole, isStaff, renderUserMenu, initUserMenu, ticketState, ROLE_LABELS, parseCzDate, formatCzDate, passwordProblem, limitsHtml, attachSpeciesSuggest, attachQrScanner, attachMemberIdScanner, codeFromQr, memberIdFromBarcode, roleBadge, roleBadges };
 })();
 
 // Pole s číslem členské legitimace (max. 8 znaků): ponechá jen číslice, aby vložené „1234 5678“ nepřišlo o číslici.

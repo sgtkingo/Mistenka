@@ -745,18 +745,22 @@ final class Service
         ];
     }
 
-    public function listViolations(): array
+    public function listViolations(array $query = []): array
     {
-        $rows = Db::all('SELECT v.*, t.code, t.first_name, t.last_name, t.fishing_date FROM {p}limit_violations v JOIN {p}tickets t ON t.id = v.ticket_id ORDER BY v.id DESC LIMIT 200');
-        return ['violations' => array_map(fn($v) => [
+        [$limit, $offset] = Js::paging($query, 200);
+        $total = (int) Db::val('SELECT COUNT(*) AS n FROM {p}limit_violations v JOIN {p}tickets t ON t.id = v.ticket_id');
+        $rows = Db::all('SELECT v.*, t.code, t.first_name, t.last_name, t.fishing_date FROM {p}limit_violations v JOIN {p}tickets t ON t.id = v.ticket_id ORDER BY v.id DESC LIMIT ? OFFSET ?', $limit, $offset);
+        return ['total' => $total, 'violations' => array_map(fn($v) => [
             'id' => $v['id'], 'code' => $v['code'], 'date' => $v['fishing_date'], 'memberId' => $v['member_id'], 'holder' => "{$v['first_name']} {$v['last_name']}", 'label' => $v['label'], 'period' => $v['period'],
             'from' => $v['period_from'], 'to' => $v['period_to'], 'count' => $v['count'], 'maxCount' => $v['max_count'], 'createdAt' => $v['created_at'], 'blocked' => (bool) $this->activeBlock($v['member_id']),
         ], $rows)];
     }
 
-    public function listBlocks(): array
+    public function listBlocks(array $query = []): array
     {
-        return ['blocks' => array_map([$this, 'blockShape'], Db::all('SELECT * FROM {p}member_blocks ORDER BY (lifted_at IS NULL) DESC, id DESC LIMIT 200'))];
+        [$limit, $offset] = Js::paging($query, 200);
+        $rows = Db::all('SELECT * FROM {p}member_blocks ORDER BY (lifted_at IS NULL) DESC, id DESC LIMIT ? OFFSET ?', $limit, $offset);
+        return ['total' => (int) Db::val('SELECT COUNT(*) AS n FROM {p}member_blocks'), 'blocks' => array_map([$this, 'blockShape'], $rows)];
     }
 
     public function createBlock(array $actor, array $body): array
@@ -1040,10 +1044,7 @@ final class Service
     public function listTickets(array $filters): array
     {
         $rows = $this->searchTickets($filters);
-        $limitN = Js::number($filters['limit']);
-        $limit = (int) min(max(is_nan($limitN) || !$limitN ? 100 : $limitN, 1), 500);
-        $offsetN = Js::number($filters['offset']);
-        $offset = (int) max(is_nan($offsetN) ? 0 : $offsetN, 0);
+        [$limit, $offset] = Js::paging($filters, 100, 500);
         return ['total' => count($rows), 'tickets' => array_map([$this, 'manageRow'], array_slice($rows, $offset, $limit))];
     }
 
@@ -1177,15 +1178,14 @@ final class Service
         ];
     }
 
-    public function listPayments(string $state): array
+    public function listPayments(string $state, array $query = []): array
     {
-        if ($state === 'all') {
-            $rows = Db::all('SELECT * FROM {p}bank_transactions ORDER BY id DESC LIMIT 500');
-        } else {
-            $placeholders = implode(',', array_fill(0, count(self::OPEN_RESULTS), '?'));
-            $rows = Db::all("SELECT * FROM {p}bank_transactions WHERE resolved_at IS NULL AND result IN ({$placeholders}) ORDER BY id", ...self::OPEN_RESULTS);
-        }
-        return ['payments' => array_map([$this, 'paymentShape'], $rows)];
+        $all = $state === 'all';
+        $where = $all ? '1 = 1' : 'resolved_at IS NULL AND result IN (' . implode(',', array_fill(0, count(self::OPEN_RESULTS), '?')) . ')';
+        $params = $all ? [] : self::OPEN_RESULTS;
+        [$limit, $offset] = Js::paging($query, 500);
+        $rows = Db::all("SELECT * FROM {p}bank_transactions WHERE {$where} ORDER BY id " . ($all ? 'DESC' : 'ASC') . ' LIMIT ? OFFSET ?', ...[...$params, $limit, $offset]);
+        return ['total' => (int) Db::val("SELECT COUNT(*) AS n FROM {p}bank_transactions WHERE {$where}", ...$params), 'payments' => array_map([$this, 'paymentShape'], $rows)];
     }
 
     // Ruční vyřešení: assign = vystavit místenku k objednávce, refunded = peníze vráceny, ignored = bez akce.
@@ -1222,9 +1222,11 @@ final class Service
         ];
     }
 
-    public function listVouchers(): array
+    public function listVouchers(array $query = []): array
     {
-        return ['vouchers' => array_map([$this, 'voucherShape'], Db::all("SELECT * FROM {p}vouchers ORDER BY (used_at IS NULL AND voided_at IS NULL) DESC, COALESCE(created_at, '') DESC, code LIMIT 1000"))];
+        [$limit, $offset] = Js::paging($query, 1000);
+        $rows = Db::all("SELECT * FROM {p}vouchers ORDER BY (used_at IS NULL AND voided_at IS NULL) DESC, COALESCE(created_at, '') DESC, code LIMIT ? OFFSET ?", $limit, $offset);
+        return ['total' => (int) Db::val('SELECT COUNT(*) AS n FROM {p}vouchers'), 'vouchers' => array_map([$this, 'voucherShape'], $rows)];
     }
 
     public function generateVouchers(array $actor, array $body): array

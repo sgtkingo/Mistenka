@@ -312,6 +312,8 @@ async function handleApi(req, res, url, ip) {
   }
 
   // ---------- účty ----------
+  // Stránkování seznamů správy (výchozí a nejvyšší počet určuje seznam).
+  const page = () => ({ limit: url.searchParams.get("limit"), offset: url.searchParams.get("offset") });
   if (pathname === "/api/auth/me" && method === "GET") return send(res, 200, accounts.me(ctx));
   if (pathname.startsWith("/api/auth/") && method === "POST") {
     const action = pathname.slice("/api/auth/".length);
@@ -452,7 +454,7 @@ async function handleApi(req, res, url, ip) {
   }
   if ((m = pathname.match(/^\/api\/manage\/backups\/(\d+)$/)) && method === "DELETE") return send(res, 200, backups.remove(accounts.requireAdmin(ctx), m[1]));
   // Hlášení chyb – jen admin.
-  if (pathname === "/api/manage/bug-reports" && method === "GET") { accounts.requireAdmin(ctx); return send(res, 200, bugs.list({ status: url.searchParams.get("status") || "" })); }
+  if (pathname === "/api/manage/bug-reports" && method === "GET") { accounts.requireAdmin(ctx); return send(res, 200, bugs.list({ status: url.searchParams.get("status") || "", ...page() })); }
   if ((m = pathname.match(/^\/api\/manage\/bug-reports\/(\d+)$/))) {
     if (method === "GET") { accounts.requireAdmin(ctx); return send(res, 200, bugs.get(m[1])); }
     if (method === "PATCH") return send(res, 200, bugs.update(accounts.requireAdmin(ctx), m[1], await readBody(req)));
@@ -472,7 +474,7 @@ async function handleApi(req, res, url, ip) {
   if (pathname === "/api/manage/test-mode" && method === "PUT") { const body = await readBody(req); return send(res, 200, setTestMode(accounts.confirmOtp(ctx, body.otp), body)); }
   if (pathname === "/api/manage/test-mode/reset" && method === "POST") { const body = await readBody(req); return send(res, 200, resetTestDatabase(accounts.confirmOtp(ctx, body.otp))); }
   if (pathname === "/api/manage/health" && method === "GET") return send(res, 200, healthView(accounts.requireManager(ctx)));
-  if (pathname === "/api/manage/audit" && method === "GET") return send(res, 200, accounts.listAudit(ctx, { limit: url.searchParams.get("limit"), action: url.searchParams.get("action") || "" }));
+  if (pathname === "/api/manage/audit" && method === "GET") return send(res, 200, accounts.listAudit(ctx, { ...page(), action: url.searchParams.get("action") || "" }));
 
   // Zarybnění, přehledy, uzávěrky (B6).
   if (pathname.startsWith("/api/manage/stocking") || pathname.startsWith("/api/manage/stats") || pathname.startsWith("/api/manage/reports")) {
@@ -506,18 +508,18 @@ async function handleApi(req, res, url, ip) {
   if ((m = pathname.match(/^\/api\/manage\/tickets\/([^/]+)\/cancel$/)) && method === "POST") return send(res, 200, service.cancelByManager(accounts.requireManager(ctx), m[1], await readBody(req)));
   if ((m = pathname.match(/^\/api\/manage\/tickets\/([^/]+)\/catches$/)) && method === "PUT") return send(res, 200, service.correctCatches(accounts.requireManager(ctx), m[1], await readBody(req)));
   if ((m = pathname.match(/^\/api\/manage\/tickets\/([^/]+)\/clear-suspicion$/)) && method === "POST") return send(res, 200, service.clearSuspicion(accounts.requireManager(ctx), m[1], await readBody(req)));
-  if (pathname === "/api/manage/payments" && method === "GET") { accounts.requireManager(ctx); return send(res, 200, service.listPayments({ state: url.searchParams.get("state") || "open" })); }
+  if (pathname === "/api/manage/payments" && method === "GET") { accounts.requireManager(ctx); return send(res, 200, service.listPayments({ state: url.searchParams.get("state") || "open", ...page() })); }
   if ((m = pathname.match(/^\/api\/manage\/payments\/(\d+)\/resolve$/)) && method === "POST") return send(res, 200, service.resolvePayment(accounts.requireManager(ctx), m[1], await readBody(req)));
-  if (pathname === "/api/manage/vouchers" && method === "GET") { accounts.requireManager(ctx); return send(res, 200, service.listVouchers()); }
+  if (pathname === "/api/manage/vouchers" && method === "GET") { accounts.requireManager(ctx); return send(res, 200, service.listVouchers(page())); }
   if (pathname === "/api/manage/vouchers" && method === "POST") return send(res, 201, service.generateVouchers(accounts.requireManager(ctx), await readBody(req)));
   if ((m = pathname.match(/^\/api\/manage\/vouchers\/([^/]+)\/void$/)) && method === "POST") return send(res, 200, service.voidVoucher(accounts.requireManager(ctx), m[1]));
-  if (pathname === "/api/manage/violations" && method === "GET") { accounts.requireManager(ctx); return send(res, 200, service.listViolations()); }
-  if (pathname === "/api/manage/blocks" && method === "GET") { accounts.requireManager(ctx); return send(res, 200, service.listBlocks()); }
+  if (pathname === "/api/manage/violations" && method === "GET") { accounts.requireManager(ctx); return send(res, 200, service.listViolations(page())); }
+  if (pathname === "/api/manage/blocks" && method === "GET") { accounts.requireManager(ctx); return send(res, 200, service.listBlocks(page())); }
   if (pathname === "/api/manage/blocks" && method === "POST") return send(res, 201, service.createBlock(accounts.requireManager(ctx), await readBody(req)));
   if ((m = pathname.match(/^\/api\/manage\/blocks\/(\d+)\/lift$/)) && method === "POST") return send(res, 200, service.liftBlock(accounts.requireManager(ctx), m[1]));
-  if (pathname === "/api/manage/notifications" && method === "GET") return send(res, 200, accounts.listNotifications(ctx));
+  if (pathname === "/api/manage/notifications" && method === "GET") return send(res, 200, accounts.listNotifications(ctx, { state: url.searchParams.get("state") || "", ...page() }));
   if ((m = pathname.match(/^\/api\/manage\/notifications\/(\d+)\/(approve|reject)$/)) && method === "POST") return send(res, 200, accounts.decideNotification(ctx, m[1], m[2], await readBody(req)));
-  if (pathname === "/api/manage/users" && method === "GET") return send(res, 200, accounts.listUsers(ctx, { q: url.searchParams.get("q") || "", role: url.searchParams.get("role") || "" }));
+  if (pathname === "/api/manage/users" && method === "GET") return send(res, 200, accounts.listUsers(ctx, { q: url.searchParams.get("q") || "", role: url.searchParams.get("role") || "", ...page() }));
   if (pathname === "/api/manage/users" && method === "POST") return send(res, 201, accounts.inviteStaff(ctx, await readBody(req)));
   if ((m = pathname.match(/^\/api\/manage\/users\/(\d+)\/roles$/)) && method === "PUT") return send(res, 200, accounts.setRoles(ctx, m[1], await readBody(req)));
 

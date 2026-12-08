@@ -1,5 +1,5 @@
 // Manažerský portál (správce a admin). Zatím sekce Uživatelé a role (B1); další sekce podle docs/PLAN.md.
-const { qs, qsa, esc, api, loadConfig, showToast, applyBranding, initUserMenu, hasRole, isStaff, ROLE_LABELS, czDate, parseCzDate, czk, czDateTime, ticketState, limitsHtml, qrSvg } = window.Mistenka;
+const { pagerFor, qs, qsa, esc, api, loadConfig, showToast, applyBranding, initUserMenu, hasRole, isStaff, ROLE_LABELS, czDate, parseCzDate, czk, czDateTime, ticketState, limitsHtml, qrSvg } = window.Mistenka;
 
 let me = null;
 let config = null;
@@ -15,6 +15,7 @@ qsa(".manage-nav-item").forEach((item) => item.addEventListener("click", () => {
   qsa(".manage-nav-item").forEach((other) => other.classList.toggle("active", other === item));
   const section = item.dataset.section;
   qsa(".manage-section").forEach((el) => el.classList.toggle("hidden", el.id !== `section-${section}`));
+  qsa(`#section-${section} .pager`).forEach((nav) => nav.pager.reset()); // z menu vždy od první stránky
   refreshHealth();
   if (location.hash.slice(1).split("/")[0] !== section) history.replaceState(null, "", section === "tickets" ? location.pathname : `#${section}`);
   // Po kliknutí v menu odscrollovat na začátek sekce: nahoru, když je stránka odscrollovaná dolů (menu je přilepené),
@@ -59,14 +60,17 @@ const ROLE_EMPTY = { admin: "Žádný admin.", manager: "Žádný správce.", wa
 qsa("#roleTabs .tab").forEach((tab) => tab.addEventListener("click", () => {
   userRole = tab.dataset.role;
   qsa("#roleTabs .tab").forEach((other) => { other.classList.toggle("active", other === tab); other.setAttribute("aria-selected", String(other === tab)); });
+  qs("#userList").pager?.reset();
   loadUsers(userQuery);
 }));
 async function loadUsers(q = userQuery) {
   userQuery = q;
   const list = qs("#userList");
-  list.innerHTML = '<p class="muted">Načítám…</p>';
+  if (!list.childElementCount) list.innerHTML = '<p class="muted">Načítám…</p>';
   try {
-    const { users, counts } = await api("/manage/users", { query: { q, role: userRole } });
+    const data = await pagerFor(list, "Stránky uživatelů", () => loadUsers()).load((page) => api("/manage/users", { query: { q, role: userRole, ...page } }));
+    if (!data) return;
+    const { users, counts } = data;
     qsa("#roleTabs .tab").forEach((tab) => { qs(".tab-count", tab).textContent = counts?.[tab.dataset.role] ?? ""; });
     if (!users.length) { list.innerHTML = `<p class="muted">${q ? "Nikoho jsme nenašli." : ROLE_EMPTY[userRole]}</p>`; return; }
     const editable = editableRoles();
@@ -115,6 +119,7 @@ qs("#inviteForm").addEventListener("submit", async (event) => {
 });
 qs("#userSearch").addEventListener("submit", (event) => {
   event.preventDefault();
+  qs("#userList").pager?.reset();
   loadUsers(qs("#userQuery").value.trim());
 });
 
@@ -210,12 +215,16 @@ qs("#checksForm").addEventListener("submit", (event) => submitForm(event, async 
 }));
 
 const CAUSE_LABELS = { limits: "limity úlovků", late_return: "pozdní odevzdání", seizure: "zadržení porybným", manual: "ručně" };
-async function loadLimits() {
+function loadLimits() {
   loadPenaltyRules();
+  loadBlocks();
+  loadViolations();
+}
+async function loadBlocks() {
   const blocks = qs("#blockList");
-  const violations = qs("#violationList");
   try {
-    const [b, v] = await Promise.all([api("/manage/blocks"), api("/manage/violations")]);
+    const b = await pagerFor(blocks, "Stránky blokací", loadBlocks).load((query) => api("/manage/blocks", { query }));
+    if (!b) return;
     blocks.innerHTML = b.blocks.length ? `<table class="data-table"><thead><tr><th>Člen</th><th>Důvod</th><th>Do</th><th>Stav</th><th></th></tr></thead><tbody>${b.blocks.map((x) => `
       <tr><td data-label="Člen"><b>${esc(x.memberId)}</b><br><small class="muted-inline">${esc(x.holder)}</small></td><td data-label="Důvod">${esc(x.reason)}<br><small class="muted-inline">${x.source === "auto" ? `automaticky – ${esc(CAUSE_LABELS[x.cause] || x.cause)}` : "ručně"}</small></td>
       <td data-label="Do">${x.until ? esc(czDate(x.until)) : "do zrušení"}</td><td data-label="Stav"><span class="badge badge-${x.active ? "bad" : "off"}">${x.active ? "Aktivní" : x.liftedAt ? "Zrušená" : "Vypršela"}</span></td>
@@ -226,14 +235,19 @@ async function loadLimits() {
       try { await api(`/manage/blocks/${button.dataset.id}/lift`, { method: "POST" }); showToast("Blokace zrušena.", "success"); loadLimits(); }
       catch (error) { showToast(error.message, "error"); button.disabled = false; }
     }));
+  } catch (error) { blocks.innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }
+}
+async function loadViolations() {
+  const violations = qs("#violationList");
+  try {
+    const v = await pagerFor(violations, "Stránky překročených limitů", loadViolations).load((query) => api("/manage/violations", { query }));
+    if (!v) return;
     violations.innerHTML = v.violations.length ? `<table class="data-table"><thead><tr><th>Místenka</th><th>Člen</th><th>Limit</th><th>Počet</th></tr></thead><tbody>${v.violations.map((x) => `
       <tr><td data-label="Místenka"><a class="text-link" href="status.html?code=${encodeURIComponent(x.code)}">${esc(x.code)}</a><br><small class="muted-inline">${esc(czDate(x.date))}</small></td>
       <td data-label="Člen">${esc(x.holder)}<br><small class="muted-inline">${esc(x.memberId)}${x.blocked ? " · blokován" : ""}</small></td>
       <td data-label="Limit">${esc(x.label)}<br><small class="muted-inline">${esc(PERIODS[x.period])}${x.period === "day" ? "" : ` ${esc(czDate(x.from, { year: false }))}–${esc(czDate(x.to))}`}</small></td>
       <td data-label="Počet"><b>${esc(x.count)} / ${esc(x.maxCount)}</b></td></tr>`).join("")}</tbody></table>` : '<p class="muted">Zatím žádné překročení.</p>';
-  } catch (error) {
-    blocks.innerHTML = `<p class="status-error">${esc(error.message)}</p>`;
-  }
+  } catch (error) { violations.innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }
 }
 qs("#blockForm").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -245,6 +259,7 @@ qs("#blockForm").addEventListener("submit", async (event) => {
   try {
     await api("/manage/blocks", { method: "POST", body: { memberId: qs("#blockMemberId").value, reason: qs("#blockReason").value.trim(), until } });
     qs("#blockForm").reset();
+    qs("#blockList").pager?.reset();
     showToast("Člen je zablokován.", "success");
     loadLimits();
   } catch (error) { showToast(error.message, "error"); }
@@ -275,22 +290,31 @@ function fillRevirSelects() {
 }
 
 // ---------- místenky ----------
-const ticketQuery = { offset: 0 };
+// Filtry, se kterými je přehled načtený (rozepsaný filtr platí až po Filtrovat).
+let ticketFilters = {};
 function currentFilters() {
   return { q: qs("#fQuery").value.trim(), status: qs("#fStatus").value, revirId: qs("#fRevir").value, from: dateField("fFrom", "Od") || "", to: dateField("fTo", "Do") || "" };
 }
 const queryString = (params) => Object.entries(params).filter(([, v]) => v !== "" && v !== null && v !== undefined).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
-async function loadTickets(append = false) {
+// Nové načtení podle formuláře filtrů, od první stránky.
+function loadTickets() {
+  try { ticketFilters = currentFilters(); } catch (error) { return showToast(error.message, "error"); }
+  qs("#ticketTable").pager?.reset();
+  return loadTicketPage();
+}
+// Aktuální stránka se stejnými filtry (listování, po úpravě místenky).
+async function loadTicketPage() {
   const table = qs("#ticketTable");
-  let filters;
-  try { filters = currentFilters(); } catch (error) { return showToast(error.message, "error"); }
-  if (!append) ticketQuery.offset = 0;
+  const filters = ticketFilters;
+  const pager = pagerFor(table, "Stránky místenek", loadTicketPage);
   // Export CSV se stejnými filtry (prefix API může obsahovat "?").
   const base = (window.MISTENKA_ENV && window.MISTENKA_ENV.apiBase) || "/api";
   const qsFilters = queryString(filters);
   qs("#csvLink").href = `${base}/manage/tickets.csv${qsFilters ? (base.includes("?") ? "&" : "?") + qsFilters : ""}`;
   try {
-    const { total, tickets } = await api("/manage/tickets", { query: Object.fromEntries(Object.entries({ ...filters, limit: 100, offset: ticketQuery.offset }).filter(([, v]) => v !== "")) });
+    const data = await pager.load((page) => api("/manage/tickets", { query: Object.fromEntries(Object.entries({ ...filters, ...page }).filter(([, v]) => v !== "")) }));
+    if (!data) return;
+    const { total, tickets } = data;
     const rows = tickets.map((t) => {
       const state = ticketState(t);
       return `<tr class="clickable" data-code="${esc(t.code)}"><td data-label="Den">${esc(czDate(t.date, { year: false }))}</td><td data-label="Kód"><b>${esc(t.code)}</b></td>
@@ -298,12 +322,9 @@ async function loadTickets(append = false) {
         <td data-label="Revír">${esc(t.revir)}${t.subdistrict ? `<br><small class="muted-inline">${esc(t.subdistrict)}</small>` : ""}</td><td data-label="Stav"><span class="badge badge-${esc(state.tone)}">${esc(state.label)}</span>${t.seized && t.status !== "seized" ? ' <span class="badge badge-bad">zadržena</span>' : ""}${t.suspicious ? ' <span class="badge badge-warn" title="Neobvyklé míry nebo váhy úlovků">podezřelá</span>' : ""}</td>
         <td data-label="Úlovky">${t.status === "expired_returned" ? (t.noCatch ? "nic neponecháno" : esc(t.catchCount)) : ""}</td><td data-label="Cena">${t.voucherUsed ? "poukaz" : esc(czk(t.priceHalere))}</td></tr>`;
     }).join("");
-    if (append) qs("#ticketTable tbody").insertAdjacentHTML("beforeend", rows);
-    else table.innerHTML = total ? `<table class="data-table"><thead><tr><th>Den</th><th>Kód</th><th>Rybář</th><th>Revír</th><th>Stav</th><th>Úlovky</th><th>Cena</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">Žádné místenky neodpovídají filtru.</p>';
-    ticketQuery.offset += tickets.length;
-    qs("#ticketTotal").textContent = `Nalezeno ${total} · zobrazeno ${ticketQuery.offset}`;
-    qs("#moreTickets").classList.toggle("hidden", ticketQuery.offset >= total);
-    qsa("tr.clickable", table).forEach((row) => { if (!row.dataset.bound) { row.dataset.bound = "1"; row.addEventListener("click", () => openTicket(row.dataset.code)); } });
+    table.innerHTML = total ? `<table class="data-table"><thead><tr><th>Den</th><th>Kód</th><th>Rybář</th><th>Revír</th><th>Stav</th><th>Úlovky</th><th>Cena</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">Žádné místenky neodpovídají filtru.</p>';
+    qs("#ticketTotal").textContent = `Nalezeno ${total}${pager.range ? ` · zobrazeno ${pager.range}` : ""}`;
+    qsa("tr.clickable", table).forEach((row) => row.addEventListener("click", () => openTicket(row.dataset.code)));
   } catch (error) { table.innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }
 }
 qs("#ticketFilters").addEventListener("submit", (event) => { event.preventDefault(); loadTickets(); });
@@ -379,7 +400,6 @@ function initManualTicket() {
     openTicket(d.ticket.code, { handout: d.handout });
   }));
 }
-qs("#moreTickets").addEventListener("click", () => loadTickets(true));
 
 const RESULT_LABELS = { matched: "spárováno", amount_mismatch: "jiná částka", duplicate_payment: "duplicitní platba", late: "po vypršení / zrušená", unmatched: "nespárováno", ignored: "odchozí", other_environment: "platba druhého webu (provoz / test)" };
 const RESOLUTION_LABELS = { assigned: "přiřazeno k místence", refunded: "vráceno", ignored: "bez akce" };
@@ -485,13 +505,13 @@ async function openTicket(code, { handout = null } = {}) {
       if (reason.length < 3) { qs("#correctReason").focus(); return showToast("Uveďte důvod opravy.", "warning"); }
       const button = event.currentTarget;
       button.disabled = true;
-      try { await api(`/manage/tickets/${t.code}/catches`, { method: "PUT", body: { noCatch, catches, reason } }); showToast("Úlovky opraveny, rybář dostane e-mail.", "success"); openTicket(t.code); loadTickets(); }
+      try { await api(`/manage/tickets/${t.code}/catches`, { method: "PUT", body: { noCatch, catches, reason } }); showToast("Úlovky opraveny, rybář dostane e-mail.", "success"); openTicket(t.code); loadTicketPage(); }
       catch (error) { showToast(error.message, "error"); button.disabled = false; }
     });
     qs("#clearSuspicion")?.addEventListener("click", async (event) => {
       const button = event.currentTarget;
       button.disabled = true;
-      try { await api(`/manage/tickets/${t.code}/clear-suspicion`, { method: "POST", body: { note: qs("#suspicionNote").value.trim() } }); showToast("Příznak podezřelá zrušen.", "success"); openTicket(t.code); loadTickets(); }
+      try { await api(`/manage/tickets/${t.code}/clear-suspicion`, { method: "POST", body: { note: qs("#suspicionNote").value.trim() } }); showToast("Příznak podezřelá zrušen.", "success"); openTicket(t.code); loadTicketPage(); }
       catch (error) { showToast(error.message, "error"); button.disabled = false; }
     });
     qs("#cancelTicket")?.addEventListener("click", async (event) => {
@@ -500,7 +520,7 @@ async function openTicket(code, { handout = null } = {}) {
       if (!window.confirm(`Opravdu zrušit místenku ${t.code}?`)) return;
       const button = event.currentTarget;
       button.disabled = true;
-      try { await api(`/manage/tickets/${t.code}/cancel`, { method: "POST", body: { reason } }); showToast("Místenka zrušena.", "success"); openTicket(t.code); loadTickets(); }
+      try { await api(`/manage/tickets/${t.code}/cancel`, { method: "POST", body: { reason } }); showToast("Místenka zrušena.", "success"); openTicket(t.code); loadTicketPage(); }
       catch (error) { showToast(error.message, "error"); button.disabled = false; }
     });
   } catch (error) { body.innerHTML = `<p class="status-error">${esc(error.message)}</p><button class="text-button" type="button" onclick="this.closest('dialog').close()">Zavřít</button>`; }
@@ -512,8 +532,10 @@ async function loadPayments() {
   const list = qs("#paymentList");
   try {
     const all = qs("#showAllPayments").checked;
-    const { payments } = await api("/manage/payments", { query: { state: all ? "all" : "open" } });
-    if (!all) updatePaymentCount(payments.length);
+    const data = await pagerFor(list, "Stránky plateb", loadPayments).load((page) => api("/manage/payments", { query: { state: all ? "all" : "open", ...page } }));
+    if (!data) return;
+    const { payments } = data;
+    if (!all) updatePaymentCount(data.total);
     list.innerHTML = payments.length ? payments.map((p) => `
       <div class="payment-item${p.needsAction ? " needs-action" : ""}">
         <div><b>${esc(czk(p.amountHalere))}</b> ${p.currency !== "CZK" ? esc(p.currency) : ""} · VS ${esc(p.variableSymbol || "—")} · <span class="badge badge-${p.needsAction ? "warn" : p.result === "matched" ? "ok" : "off"}">${esc(RESULT_LABELS[p.result] || p.result)}</span>
@@ -542,14 +564,16 @@ function updatePaymentCount(n) {
   qs("#paymentCount").textContent = n;
   qs("#paymentCount").classList.toggle("hidden", !n);
 }
-qs("#showAllPayments").addEventListener("change", loadPayments);
+qs("#showAllPayments").addEventListener("change", () => { qs("#paymentList").pager?.reset(); loadPayments(); });
 
 // ---------- poukazy ----------
 const VOUCHER_STATES = { valid: ["Platný", "ok"], used: ["Použitý", "off"], voided: ["Zneplatněný", "off"] };
 async function loadVouchers() {
   const list = qs("#voucherList");
   try {
-    const { vouchers } = await api("/manage/vouchers");
+    const data = await pagerFor(list, "Stránky poukazů", loadVouchers).load((query) => api("/manage/vouchers", { query }));
+    if (!data) return;
+    const { vouchers } = data;
     list.innerHTML = vouchers.length ? `<table class="data-table"><thead><tr><th>Kód</th><th>Platí pro</th><th>Poznámka</th><th>Stav</th><th></th></tr></thead><tbody>${vouchers.map((v) => {
       const [label, tone] = VOUCHER_STATES[v.state];
       return `<tr><td data-label="Kód"><code class="voucher-code">${esc(v.code)}</code></td><td data-label="Platí pro">${esc(v.revir)}</td><td data-label="Poznámka">${esc(v.note)}</td>
@@ -567,6 +591,7 @@ qs("#voucherForm").addEventListener("submit", (event) => submitForm(event, async
   const { vouchers } = await api("/manage/vouchers", { method: "POST", body: { count: Number(qs("#vCount").value), revirId: qs("#vRevir").value || null, note: qs("#vNote").value.trim() } });
   qs("#newVouchers").innerHTML = `<div class="info-box"><b>Nové poukazy</b> (zkopírujte a předejte): <br>${vouchers.map((v) => `<code class="voucher-code">${esc(v.code)}</code>`).join(" ")}</div>`;
   qs("#voucherForm").reset();
+  qs("#voucherList").pager?.reset();
   fillRevirSelects();
   loadVouchers();
 }));
@@ -577,7 +602,7 @@ async function loadAnnouncements() {
   const list = qs("#announcementList");
   try {
     ({ announcements } = await api("/manage/announcements"));
-    list.innerHTML = announcements.length ? announcements.map((a) => `
+    list.innerHTML = announcements.length ? pagerFor(list, "Stránky zpráv", loadAnnouncements).slice(announcements).map((a) => `
       <div class="ann-item${a.active ? "" : " inactive"}">
         <div><b>${esc(a.title)}</b>${a.pinned ? ' <span class="badge badge-info">Připnuto</span>' : ""} <span class="badge badge-${a.active ? "ok" : "off"}">${a.active ? "Zobrazuje se" : "Nezobrazuje se"}</span>
           ${a.text ? `<p>${esc(a.text)}</p>` : ""}<small class="muted-inline">${esc(a.revirName)} · ${a.validFrom || a.validTo ? `${esc(shortDate(a.validFrom) || "hned")} – ${esc(shortDate(a.validTo) || "do smazání")}` : "do smazání"}</small></div>
@@ -779,14 +804,15 @@ window.MistenkaHealth = { refresh: refreshHealth };
 
 async function loadBugs(openId = "") {
   try {
-    const data = await api("/manage/bug-reports", { query: bugFilter ? { status: bugFilter } : {} });
+    const data = await pagerFor(qs("#bugList"), "Stránky hlášení", () => loadBugs()).load((page) => api("/manage/bug-reports", { query: { ...(bugFilter ? { status: bugFilter } : {}), ...page } }));
+    if (!data) return;
     bugGithub = data.github;
     const total = Object.values(data.counts).reduce((a, b) => a + b, 0);
     qs("#bugCount").textContent = data.counts.new || "";
     qs("#bugCount").classList.toggle("hidden", !data.counts.new);
     qs("#bugTabs").innerHTML = [...Object.entries(BUG_STATUS).map(([k, [label]]) => [k, label, data.counts[k]]), ["", "Vše", total]]
       .map(([k, label, n]) => `<button type="button" class="tab${k === bugFilter ? " active" : ""}" data-filter="${k}">${esc(label)} <span class="tab-count">${n}</span></button>`).join("");
-    qsa("#bugTabs .tab").forEach((b) => b.addEventListener("click", () => { bugFilter = b.dataset.filter; qs("#bugDetail").innerHTML = ""; loadBugs(); }));
+    qsa("#bugTabs .tab").forEach((b) => b.addEventListener("click", () => { bugFilter = b.dataset.filter; qs("#bugDetail").innerHTML = ""; qs("#bugList").pager.reset(); loadBugs(); }));
     qs("#bugList").innerHTML = data.reports.length ? `<table class="data-table bug-table"><thead><tr><th>#</th><th>Nahlášeno</th><th>Popis</th><th>Nahlásil</th><th>Priorita</th><th>Stav</th></tr></thead><tbody>${data.reports.map((r) => `
       <tr class="clickable" data-bug="${r.id}"><td data-label="#">${r.id}</td><td data-label="Nahlášeno">${esc(czDateTime(r.createdAt))}<br><small class="muted-inline">${esc(r.url || "")}</small></td>
       <td data-label="Popis">${r.description ? esc(r.description.length > 110 ? `${r.description.slice(0, 110)}…` : r.description) : '<span class="muted-inline">bez popisu</span>'}${r.hasScreenshot ? ' <span class="muted-inline">📷</span>' : ""}${r.githubUrl ? ' <span class="muted-inline">GitHub</span>' : ""}</td>
@@ -966,7 +992,7 @@ async function loadSeasons() {
     note.classList.toggle("hidden", Boolean(cfg.service?.launched));
     if (!cfg.service?.launched) note.innerHTML = "<b>Místenka zatím není spuštěná.</b> Rybáři vidí uzavřenou sezonu a nemohou se registrovat ani přihlásit. Otevřením první sezony službu spustíte – předtím musí admin v <b>Admin → Emailoví klienti</b> nastavit odesílatele všech skupin e-mailů a příjemce upozornění.";
     renderRevirStatus(seasons);
-    qs("#seasonList").innerHTML = seasons.length ? `<table class="data-table"><thead><tr><th>Sezona</th><th>Revír</th><th>Období</th><th>Stav</th><th></th></tr></thead><tbody>${seasons.map((s) => {
+    qs("#seasonList").innerHTML = seasons.length ? `<table class="data-table"><thead><tr><th>Sezona</th><th>Revír</th><th>Období</th><th>Stav</th><th></th></tr></thead><tbody>${pagerFor(qs("#seasonList"), "Stránky sezon", loadSeasons).slice(seasons).map((s) => {
       const [label, tone] = SEASON_STATES[s.state];
       return `<tr><td data-label="Sezona"><b>${esc(s.name)}</b></td><td data-label="Revír">${esc(s.revirName)}</td><td data-label="Období">${esc(shortDate(s.opensOn))} – ${esc(shortDate(s.closesOn) || "do uzavření")}</td><td data-label="Stav"><span class="badge badge-${tone}">${label}</span></td>
         <td class="row-actions"><button class="text-button delete-season" type="button" data-id="${s.id}">Smazat</button></td></tr>`;
@@ -975,7 +1001,7 @@ async function loadSeasons() {
       if (!window.confirm("Smazat sezonu? Revír bez sezony je zavřený – místenky se na něj neprodávají.")) return;
       try { await api(`/manage/seasons/${b.dataset.id}`, { method: "DELETE" }); loadSeasons(); } catch (error) { showToast(error.message, "error"); }
     }));
-    qs("#closureList").innerHTML = closures.length ? `<table class="data-table"><thead><tr><th>Dny</th><th>Revír</th><th>Důvod</th><th></th></tr></thead><tbody>${closures.map((c) => `
+    qs("#closureList").innerHTML = closures.length ? `<table class="data-table"><thead><tr><th>Dny</th><th>Revír</th><th>Důvod</th><th></th></tr></thead><tbody>${pagerFor(qs("#closureList"), "Stránky uzavření", loadSeasons).slice(closures).map((c) => `
       <tr><td data-label="Dny"><b>${esc(shortDate(c.dateFrom))}${c.dateTo !== c.dateFrom ? ` – ${esc(shortDate(c.dateTo))}` : ""}</b></td><td data-label="Revír">${esc(c.revirName)}</td><td data-label="Důvod">${esc(c.reason)}</td>
       <td><button class="text-button delete-closure" type="button" data-id="${c.id}">Zrušit</button></td></tr>`).join("")}</tbody></table>` : '<p class="muted">Žádná uzavření.</p>';
     qsa(".delete-closure").forEach((b) => b.addEventListener("click", async () => {
@@ -1021,7 +1047,7 @@ async function loadBackups() {
   try {
     const { backups, totalBytes } = await api("/manage/backups");
     const base = (window.MISTENKA_ENV && window.MISTENKA_ENV.apiBase) || "/api";
-    list.innerHTML = backups.length ? `<p class="field-help">Celkem ${backups.length} záloh, ${size(totalBytes)}.</p><table class="data-table"><thead><tr><th>Vytvořeno</th><th>Typ</th><th>Poznámka</th><th>Velikost</th><th></th></tr></thead><tbody>${backups.map((b) => {
+    list.innerHTML = backups.length ? `<p class="field-help">Celkem ${backups.length} záloh, ${size(totalBytes)}.</p><table class="data-table"><thead><tr><th>Vytvořeno</th><th>Typ</th><th>Poznámka</th><th>Velikost</th><th></th></tr></thead><tbody>${pagerFor(list, "Stránky záloh", loadBackups).slice(backups).map((b) => {
       const [label, tone] = KIND_LABELS[b.kind] || [b.kind, "off"];
       return `<tr><td data-label="Vytvořeno">${esc(czDateTime(b.createdAt))}</td><td data-label="Typ"><span class="badge badge-${tone}">${label}</span></td><td data-label="Poznámka">${esc(b.note)}</td><td data-label="Velikost">${esc(size(b.sizeBytes))}${b.exists ? "" : ' <b class="over-budget">soubor chybí</b>'}</td>
         <td class="row-actions">${b.exists ? `<a class="text-link" href="${esc(`${base}/manage/backups/${b.id}/download`)}" download>Stáhnout</a><button class="text-button restore-backup" type="button" data-id="${b.id}" data-created="${esc(czDateTime(b.createdAt))}">Obnovit</button>` : ""}<button class="text-button delete-backup" type="button" data-id="${b.id}">Smazat</button></td></tr>`;
@@ -1053,7 +1079,7 @@ qs("#createBackup").addEventListener("click", async (event) => {
   const note = window.prompt("Poznámka k záloze (volitelné):", "");
   if (note === null) return;
   button.disabled = true;
-  try { await api("/manage/backups", { method: "POST", body: { note } }); showToast("Záloha vytvořena.", "success"); loadBackups(); } catch (error) { showToast(error.message, "error"); } finally { button.disabled = false; }
+  try { await api("/manage/backups", { method: "POST", body: { note } }); showToast("Záloha vytvořena.", "success"); qs("#backupList").pager?.reset(); loadBackups(); } catch (error) { showToast(error.message, "error"); } finally { button.disabled = false; }
 });
 // ---------- testovací režim (jen admin) ----------
 async function loadTesting() {
@@ -1123,7 +1149,9 @@ const ACTION_LABELS = { test_mode_enabled: "zapnutí testovacího režimu", test
 async function loadAudit() {
   const list = qs("#auditList");
   try {
-    const { events } = await api("/manage/audit", { query: { limit: 300 } });
+    const data = await pagerFor(list, "Stránky auditu", loadAudit).load((query) => api("/manage/audit", { query }));
+    if (!data) return;
+    const { events } = data;
     list.innerHTML = events.length ? `<table class="data-table"><thead><tr><th>Kdy</th><th>Kdo</th><th>Akce</th><th>Cíl</th><th>Podrobnosti</th></tr></thead><tbody>${events.map((e) => `
       <tr><td data-label="Kdy">${esc(czDateTime(e.at))}</td><td data-label="Kdo">${esc(e.actor)}</td><td data-label="Akce">${esc(ACTION_LABELS[e.action] || e.action)}</td><td data-label="Cíl">${esc([e.targetType, e.targetId].filter(Boolean).join(" "))}</td>
       <td data-label="Podrobnosti"><small class="muted-inline">${e.detail ? esc(JSON.stringify(e.detail).slice(0, 160)) : ""}</small></td></tr>`).join("")}</tbody></table>` : '<p class="muted">Žádné záznamy.</p>';
@@ -1236,10 +1264,11 @@ function updateNotificationCount(n) {
 async function loadNotifications() {
   const list = qs("#notificationList");
   try {
-    const { notifications, pending } = await api("/manage/notifications");
-    updateNotificationCount(pending);
     const showAll = qs("#showAllNotifications").checked;
-    const rows = notifications.filter((n) => showAll || n.status === "pending");
+    const data = await pagerFor(list, "Stránky notifikací", loadNotifications).load((page) => api("/manage/notifications", { query: { ...(showAll ? {} : { state: "open" }), ...page } }));
+    if (!data) return;
+    const rows = data.notifications;
+    updateNotificationCount(data.pending);
     list.innerHTML = rows.length ? rows.map((n) => {
       const [label, tone] = REQUEST_STATES[n.status] || [n.status, "off"];
       const who = n.user ? `<b>${esc(n.user.name)}</b> <small class="muted-inline">${esc(n.user.email)}${n.user.memberId ? ` · legitimace ${esc(n.user.memberId)}` : ""}</small>` : '<span class="muted-inline">účet byl smazán</span>';
@@ -1263,7 +1292,7 @@ async function loadNotifications() {
     }));
   } catch (error) { list.innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }
 }
-qs("#showAllNotifications").addEventListener("change", loadNotifications);
+qs("#showAllNotifications").addEventListener("change", () => { qs("#notificationList").pager?.reset(); loadNotifications(); });
 
 // ---------- start ----------
 (async function init() {
@@ -1284,8 +1313,8 @@ qs("#showAllNotifications").addEventListener("change", loadNotifications);
   if (config?.reviry?.length) initManualTicket(); else qs("#manualTicketBox").classList.add("hidden");
   loadTickets();
   refreshHealth();
-  api("/manage/payments").then(({ payments }) => updatePaymentCount(payments.length)).catch(() => {});
-  api("/manage/notifications").then(({ pending }) => updateNotificationCount(pending)).catch(() => {});
+  api("/manage/payments", { query: { limit: 1 } }).then(({ total }) => updatePaymentCount(total)).catch(() => {});
+  api("/manage/notifications", { query: { limit: 1 } }).then(({ pending }) => updateNotificationCount(pending)).catch(() => {});
   // Odkaz přímo na sekci: manage.html#seasons
   const target = qs(`.manage-nav-item[data-section="${CSS.escape(location.hash.slice(1).split("/")[0])}"]`);
   if (target && !target.classList.contains("hidden")) target.click();

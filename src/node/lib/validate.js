@@ -38,4 +38,9 @@ function validBirthDate(value) {
   return birthDate;
 }
 
-module.exports = { ApiError, EMAIL_RE, MEMBER_ID_RE, normalizeMemberId, normalizeEmail, validEmail, validMemberId, validName, validBirthDate };
+// Stránkování seznamů správy (?limit=&offset=): fallback = výchozí počet, max = nejvyšší povolený.
+function paging({ limit, offset } = {}, fallback, max = fallback) {
+  return { limit: Math.trunc(Math.min(Math.max(Number(limit) || fallback, 1), max)), offset: Math.trunc(Math.min(Math.max(Number(offset) || 0, 0), 1e9)) };
+}
+
+module.exports = { paging, ApiError, EMAIL_RE, MEMBER_ID_RE, normalizeMemberId, normalizeEmail, validEmail, validMemberId, validName, validBirthDate };
