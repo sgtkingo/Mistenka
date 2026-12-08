@@ -220,7 +220,7 @@ final class App
             }
             if (GithubToken::status()['unreadable']) $add('bugs', 'Token GitHubu nejde přečíst (změnil se šifrovací klíč serveru) – zadejte ho znovu.');
         }
-        return ['issues' => $issues];
+        return ['issues' => $issues, 'version' => MISTENKA_VERSION];
     }
 
     private static function body(\WP_REST_Request $request, int $maxBytes = 64 * 1024): array

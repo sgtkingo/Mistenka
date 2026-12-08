@@ -11,7 +11,7 @@ jestli se od předchozího tagu změnilo Db::SCHEMA_VERSION.
 
 Postup:
   1. npm test (přeskočí --skip-tests)
-  2. verze v src/wordpress-plugin/mistenka/mistenka.php (hlavička i MISTENKA_VERSION)
+  2. verze v src/wordpress-plugin/mistenka/mistenka.php (hlavička i MISTENKA_VERSION) a v package.json
   3. git add (sledované změny + nové soubory v src, docs, test, config, scripts) a commit; --co-author přidá
      řádek „Co-Authored-By: …“
   4. git push
@@ -32,6 +32,7 @@ sys.stderr.reconfigure(encoding="utf-8")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLUGIN = os.path.join(ROOT, "src", "wordpress-plugin", "mistenka", "mistenka.php")
+PACKAGE = os.path.join(ROOT, "package.json")
 DB_PHP = "src/wordpress-plugin/mistenka/includes/Db.php"
 STAGE_DIRS = ["src", "docs", "test", "config", "scripts"]
 ASSETS = ["dist/mistenka.zip", "dist/mistenka-node.zip"]
@@ -137,6 +138,14 @@ def main():
     print(f"bump {os.path.relpath(PLUGIN, ROOT)} → {version}")
     if not dry:
         open(PLUGIN, "w", encoding="utf-8", newline="").write(bumped)
+    # package.json: verze pro Node (portál ji ukazuje pod menu).
+    text = open(PACKAGE, encoding="utf-8").read()
+    bumped, count = re.subn(r'("version": ")\d+\.\d+\.\d+(")', rf"\g<1>{version}\g<2>", text)
+    if count != 1:
+        sys.exit("V package.json chybí version.")
+    print(f"bump {os.path.relpath(PACKAGE, ROOT)} → {version}")
+    if not dry:
+        open(PACKAGE, "w", encoding="utf-8", newline="").write(bumped)
 
     # Commit a push.
     run(["git", "add", "-u"], dry=dry)

@@ -741,8 +741,10 @@ let healthTimer = null;
 function refreshHealth() {
   clearTimeout(healthTimer);
   healthTimer = setTimeout(async () => {
-    let issues;
-    try { ({ issues } = await api("/manage/health")); } catch { return; }
+    let issues, version;
+    try { ({ issues, version } = await api("/manage/health")); } catch { return; }
+    qs("#appVersion").textContent = version ? `Místenka ${version}` : "";
+    qs("#appVersion").classList.toggle("hidden", !version);
     const of = (section) => issues.filter((i) => i.section === section).map((i) => i.message);
     qsa(".manage-nav-item").forEach((item) => {
       const messages = of(item.dataset.section);

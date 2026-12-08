@@ -518,7 +518,7 @@ Jen `admin` (jinak `403 forbidden_role`; bez 2FA `403 mfa_required`).
 | `POST /manage/backups` | `{ note? }` | `201 { backup }` |
 | `GET /manage/backups/{id}/download` | – | soubor zálohy (Node `application/vnd.sqlite3`, WordPress `application/gzip`) |
 | `DELETE /manage/backups/{id}` | – | `{ deleted: true }` |
-| `GET /manage/health` (správce) | – | `{ issues: [{ section, message }] }` – výstrahy v menu portálu (červený vykřičník u sekce): `seasons` (žádná otevřená ani naplánovaná sezona); jen admin: `email` (chybí odesílatelé / příjemci upozornění), `bank` (Bankovní spojení databáze, která běží: nevyplněný účet – samé nuly; platby přes Fio bez tokenu – v testu s ostrými platbami bez tokenu testu; nečitelný token), `bugs` (token GitHubu nejde přečíst) |
+| `GET /manage/health` (správce) | – | `{ issues: [{ section, message }], version }` – `version` = verze aplikace (zobrazuje se pod menu portálu, ve veřejné konfiguraci není); výstrahy v menu portálu (červený vykřičník u sekce): `seasons` (žádná otevřená ani naplánovaná sezona); jen admin: `email` (chybí odesílatelé / příjemci upozornění), `bank` (Bankovní spojení databáze, která běží: nevyplněný účet – samé nuly; platby přes Fio bez tokenu – v testu s ostrými platbami bez tokenu testu; nečitelný token), `bugs` (token GitHubu nejde přečíst) |
 | `GET /manage/audit?limit=200&action=` | – | `{ events: [{ id, at, action, actor, targetType, targetId, detail }] }` – změny rolí, nastavení, plateb, zadržení, blokace, zálohy … |
 
 ## Ochrana osobních údajů (GDPR)

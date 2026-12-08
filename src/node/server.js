@@ -123,6 +123,8 @@ const actorName = (user) => `${user.first_name || ""} ${user.last_name || ""}`.t
 // ve vývoji je zastoupí falešná banka.
 const fioAvailable = () => (prod.provider.name === "fio" && Boolean(testMode.get().enabled && testContext().fioToken.ownToken())) || DEV;
 // Výstrahy v menu portálu (červený vykřičník u sekce + text v sekci): co chybí nebo nefunguje. Admin vidí i sekce Admin.
+// Verze aplikace (package.json, zvyšuje ji scripts/release.py) – jen pro portál, ne do veřejné konfigurace.
+const APP_VERSION = require("../../package.json").version;
 function healthView(user) {
   const admin = String(user.roles || "").split(",").includes("admin");
   const ctx = current();
@@ -144,7 +146,7 @@ function healthView(user) {
     }
     if (prod.githubToken.status().unreadable) add("bugs", "Token GitHubu nejde přečíst (změnil se šifrovací klíč serveru) – zadejte ho znovu.");
   }
-  return { issues };
+  return { issues, version: APP_VERSION };
 }
 function testModeView() {
   const state = testMode.get();

@@ -2277,6 +2277,9 @@ test("napojení na GitHub v portálu: jen admin s 2FA, token se nevrací, změna
   assert.ok(Array.isArray(forManager) && forManager.every((i) => typeof i.section === "string" && typeof i.message === "string"));
   assert.ok(!forManager.some((i) => ["email", "bank", "bugs"].includes(i.section)), "správce nevidí sekce Admin");
   const forAdmin = (await call("GET", "/manage/health", { session })).data.issues;
+  // Verze aplikace jen pro portál, ne ve veřejné konfiguraci.
+  assert.match((await call("GET", "/manage/health", { session: manager.session })).data.version, /^\d+\.\d+\.\d+$/);
+  assert.equal((await call("GET", "/config")).data.version, undefined);
   assert.ok(forAdmin.length >= forManager.length);
   await call("POST", "/dev/users/roles", { body: { email: admin.email, roles: [] } });
   await setClock("2026-06-10T08:00:00Z");
