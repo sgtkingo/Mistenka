@@ -12,7 +12,7 @@ uzavřená podle § 2358 a násl. zákona č. 89/2012 Sb., občanský zákoník 
 Ing. Jiří Konečný
 [adresa]
 [IČO, je-li přiděleno]
-e-mail: jiri.konecny@vsb.cz
+e-mail: jirka.kon96@gmail.com
 (dále „Poskytovatel“)
 
 **Nabyvatel:**
@@ -92,7 +92,7 @@ zastoupený: [jméno, funkce]
 
 5.1 Poskytovatel bude poskytovat opravy chyb a bezpečnostní aktualizace po dobu trvání smlouvy [bez dalšího poplatku / v rozsahu Přílohy č. 2].
 
-5.2 Podpora: e-mailem na jiri.konecny@vsb.cz, reakce obvykle do [3] pracovních dnů.
+5.2 Podpora: e-mailem na jirka.kon96@gmail.com, reakce obvykle do [3] pracovních dnů.
 
 - Kritické chyby bránící prodeji místenek Poskytovatel řeší přednostně.
 - Garantovaná doba vyřešení není sjednána, ledaže ji stanoví Příloha č. 2.
@@ -197,7 +197,7 @@ Povinnost mlčenlivosti trvá i po skončení smlouvy.
 
 ## Příloha č. 2 – Rozsah podpory (nepovinná)
 
-- Kontakt: jiri.konecny@vsb.cz, [telefon]
+- Kontakt: jirka.kon96@gmail.com, [telefon]
 - Reakce na hlášení: do [3] pracovních dnů; kritická chyba během sezony do [1] pracovního dne
 - Pravidelné činnosti: [aktualizace, kontrola záloh, příprava sezony]
 - Rozsah zahrnutý v odměně: [počet hodin / rok]; práce nad rámec: [sazba] Kč/h

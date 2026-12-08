@@ -108,4 +108,4 @@ Pilotní vývoj. Node verze i WordPress plugin implementují úkoly A1–A6 a B1
 
 ## Licence
 
-Proprietární software, © 2026 Ing. Jiří Konečný. Všechna práva vyhrazena – užití pouze na základě písemné licenční smlouvy, viz [LICENSE.md](LICENSE.md). Šablona licenční smlouvy: [docs/LICENCNI_SMLOUVA.md](docs/LICENCNI_SMLOUVA.md) (ke stažení jako [Word](docs/LICENCNI_SMLOUVA.docx)).
+Proprietární software, © 2026 Ing. Jiří Konečný (jirka.kon96@gmail.com). Všechna práva vyhrazena – užití pouze na základě písemné licenční smlouvy, viz [LICENSE.md](LICENSE.md). Šablona licenční smlouvy: [docs/LICENCNI_SMLOUVA.md](docs/LICENCNI_SMLOUVA.md) (ke stažení jako [Word](docs/LICENCNI_SMLOUVA.docx)).

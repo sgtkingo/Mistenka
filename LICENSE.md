@@ -1,6 +1,6 @@
 # Licence – Místenka
 
-**Copyright © 2026 Ing. Jiří Konečný** (jiri.konecny@vsb.cz). Všechna práva vyhrazena.
+**Copyright © 2026 Ing. Jiří Konečný** (jirka.kon96@gmail.com). Všechna práva vyhrazena.
 
 Software „Místenka“ (zdrojový kód, databázové schéma, uživatelské rozhraní, grafika, dokumentace a jejich budoucí verze, dále jen „Software“) je autorským dílem ve smyslu zákona č. 121/2000 Sb., autorský zákon. Majetková autorská práva k Softwaru vykonává výhradně autor.
 
@@ -73,4 +73,4 @@ Tato licence se řídí právem České republiky. V případě rozporu má pře
 
 Šablona licenční smlouvy: `docs/LICENCNI_SMLOUVA.md`.
 
-Kontakt pro licencování: **Ing. Jiří Konečný**, jiri.konecny@vsb.cz · https://github.com/sgtkingo/Mistenka
+Kontakt pro licencování: **Ing. Jiří Konečný**, jirka.kon96@gmail.com · https://github.com/sgtkingo/Mistenka
