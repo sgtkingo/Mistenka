@@ -144,6 +144,9 @@ final class Config
         $config['statsPolicy'] = array_merge(['community' => true], is_array($config['statsPolicy'] ?? null) ? $config['statsPolicy'] : []);
         if (!is_bool($config['statsPolicy']['community'])) self::fail('statsPolicy.community musí být true/false');
         // Kontrola porybným: „Místenky člena“ (místenky téhož čísla legitimace v týdnu a měsíci) – výchozí vypnuto.
+        // Zarybnění: automaticky informovat rybáře s odběrem novinek (Hospodaření → Zarybnění).
+        $config['stockingPolicy'] = array_merge(['notifyAnglers' => false], is_array($config['stockingPolicy'] ?? null) ? $config['stockingPolicy'] : []);
+        if (!is_bool($config['stockingPolicy']['notifyAnglers'])) self::fail('stockingPolicy.notifyAnglers musí být true/false');
         $config['checkPolicy'] = array_merge(['memberHistory' => false], is_array($config['checkPolicy'] ?? null) ? $config['checkPolicy'] : []);
         if (!is_bool($config['checkPolicy']['memberHistory'])) self::fail('checkPolicy.memberHistory musí být true/false');
         $config['limitPolicy'] = array_merge(['violationsBeforeBlock' => 0, 'blockDays' => null], is_array($config['limitPolicy'] ?? null) ? $config['limitPolicy'] : []);

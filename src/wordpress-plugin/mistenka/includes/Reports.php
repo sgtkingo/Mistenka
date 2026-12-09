@@ -11,6 +11,11 @@ final class Reports
 
     private App $app;
 
+    // Oznámení zarybnění odběratelům: odejde až po 15 minutách od posledního uložení (oprava nebo smazání překlepu ho
+    // zastaví) a jen u nasazení s datem nejvýš 14 dní zpět (dopsání staré evidence rybáře neobtěžuje).
+    private const NEWS_DELAY_MINUTES = 15;
+    private const NEWS_MAX_AGE_DAYS = 14;
+
     public function __construct(App $app)
     {
         $this->app = $app;
@@ -87,7 +92,8 @@ final class Reports
         if ($year !== '') { $where[] = 'SUBSTRING(date, 1, 4) = ?'; $params[] = $year; }
         if ($revirId !== '') { $where[] = 'revir_id = ?'; $params[] = $revirId; }
         if ($planned === '1' || $planned === '0') { $where[] = 'planned = ?'; $params[] = (int) $planned; }
-        return ['stocking' => array_map([$this, 'stockingShape'], Db::all('SELECT * FROM {p}stocking_events WHERE ' . implode(' AND ', $where) . ' ORDER BY date DESC, id DESC LIMIT 1000', ...$params)), 'ageClasses' => self::AGE_CLASSES];
+        return ['stocking' => array_map([$this, 'stockingShape'], Db::all('SELECT * FROM {p}stocking_events WHERE ' . implode(' AND ', $where) . ' ORDER BY date DESC, id DESC LIMIT 1000', ...$params)), 'ageClasses' => self::AGE_CLASSES,
+            'newsletter' => ['subscribers' => count($this->subscribers())]];
     }
 
     private function stockingInput(array $body): array
@@ -131,8 +137,46 @@ final class Reports
                 $rowId = Db::insert('INSERT INTO {p}stocking_events (revir_id, subdistrict, date, planned, species_id, species_name, age_class, kg, pieces, cost_halere, supplier, note, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                     $v['revirId'], $v['subdistrict'], $v['date'], $v['planned'], $v['species']['id'], $v['species']['name'], $v['ageClass'], $v['kg'], $v['pieces'], $v['costHalere'], $v['supplier'], $v['note'], $actor['id'], $now, $now);
             }
+            // Zapnuté informování rybářů: skutečné nasazení (ne plán) čeká na oznámení, dokud se jednou neodešle.
+            $notify = !$v['planned'] && ($this->app->config['stockingPolicy']['notifyAnglers'] ?? false) === true && $v['date'] >= Time::addDays(Time::pragueToday(), -self::NEWS_MAX_AGE_DAYS);
+            Db::exec('UPDATE {p}stocking_events SET notify_pending = ? WHERE id = ? AND notified_at IS NULL', $notify ? 1 : 0, $rowId);
             $this->audit($actor, $id ? 'stocking_updated' : 'stocking_created', 'stocking', $rowId, ['planned' => (bool) $v['planned'], 'species' => $v['species']['name']]);
             return ['stocking' => $this->stockingShape(Db::row('SELECT * FROM {p}stocking_events WHERE id = ?', $rowId))];
+        });
+    }
+
+    // Odběratelé novinek: účty s ověřeným e-mailem a zapnutým odběrem.
+    private function subscribers(): array
+    {
+        return Db::all('SELECT email, newsletter_token FROM {p}users WHERE newsletter_at IS NOT NULL AND email_verified_at IS NOT NULL AND newsletter_token IS NOT NULL ORDER BY id');
+    }
+
+    // Plánovaná úloha: čekající nasazení jedním souhrnným e-mailem každému odběrateli.
+    public function notifyStocking(): array
+    {
+        $due = Db::all('SELECT * FROM {p}stocking_events WHERE notify_pending = 1 AND notified_at IS NULL AND deleted_at IS NULL AND planned = 0 ORDER BY date, id');
+        if (!$due) return ['sent' => 0];
+        $now = Time::nowIso();
+        // Informování mezitím vypnuto: čekající záznamy se zahodí (po zapnutí se staré neodešlou).
+        if (($this->app->config['stockingPolicy']['notifyAnglers'] ?? false) !== true) {
+            Db::exec('UPDATE {p}stocking_events SET notify_pending = 0 WHERE notify_pending = 1');
+            return ['sent' => 0, 'cancelled' => count($due)];
+        }
+        $cutoff = Time::iso(Time::now()->modify('-' . self::NEWS_DELAY_MINUTES . ' minutes'));
+        foreach ($due as $s) if ($s['updated_at'] > $cutoff) return ['sent' => 0, 'waiting' => count($due)]; // poslední úprava je čerstvá – počkat na všechny
+        $items = array_map(fn($s) => [
+            'date' => $s['date'], 'revir' => $this->revirName($s['revir_id']), 'species' => $s['species_name'], 'ageClass' => $s['age_class'], 'kg' => $s['kg'], 'pieces' => $s['pieces'],
+            'subdistrict' => $s['subdistrict'] ? Config::subdistrictName(Config::getRevir($this->app->config, $s['revir_id']), $s['subdistrict']) : null,
+        ], $due);
+        return Db::transaction(function () use ($due, $items, $now) {
+            $list = $this->subscribers();
+            foreach ($list as $s) {
+                $mail = Emails::stockingNews($this->app->config, ['items' => $items, 'appUrl' => $this->app->appUrl, 'unsubscribe' => $this->app->appUrl . '/account.html#newsletter-off=' . $s['newsletter_token']]);
+                $this->app->queueEmail(null, 'stocking_news', $s['email'], $mail);
+            }
+            foreach ($due as $s) Db::exec('UPDATE {p}stocking_events SET notify_pending = 0, notified_at = ? WHERE id = ?', $now, $s['id']);
+            $this->audit(null, 'stocking_news_sent', 'stocking', implode(',', array_column($due, 'id')), ['records' => count($due), 'recipients' => count($list)]);
+            return ['sent' => count($list), 'records' => count($due)];
         });
     }
 

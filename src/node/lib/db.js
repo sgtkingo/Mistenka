@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 
-const SCHEMA_VERSION = 21;
+const SCHEMA_VERSION = 22;
 
 // Sloupce tabulky users (sdílí vytvoření i migrace).
 const USERS_COLUMNS = `
@@ -20,6 +20,8 @@ const USERS_COLUMNS = `
       totp_enabled_at TEXT,
       totp_last_step INTEGER,                  -- ochrana proti opakovanému použití kódu
       totp_recovery TEXT,                      -- JSON pole SHA-256 nepoužitých záložních kódů 2FA
+      newsletter_at TEXT,                      -- souhlas s odběrem novinek (zarybnění); NULL = neodebírá
+      newsletter_token TEXT,                   -- náhodný token pro odhlášení odkazem z e-mailu
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL`;
 const USERS_COPY = "id, email, email_verified_at, password_hash, first_name, last_name, birth_date, member_id, roles, totp_secret, totp_enabled_at, totp_last_step, created_at, updated_at";
@@ -119,6 +121,9 @@ function openDatabase(dataDir, { autoRecover = true } = {}) {
   addColumns("catches", [["suspect", "TEXT"]]);
   // Migrace 19 -> 20: záložní kódy 2FA.
   addColumns("users", [["totp_recovery", "TEXT"]]);
+  // Migrace 21 -> 22: odběr novinek a oznámení zarybnění rybářům.
+  addColumns("users", [["newsletter_at", "TEXT"], ["newsletter_token", "TEXT"]]);
+  addColumns("stocking_events", [["notify_pending", "INTEGER NOT NULL DEFAULT 0"], ["notified_at", "TEXT"]]);
   // Migrace 4 -> 5: zadržení místenky porybným.
   for (const [column, definition] of [["seized_at", "TEXT"], ["seized_by", "INTEGER"], ["seized_reason", "TEXT"], ["seized_place", "TEXT"]]) {
     if (ticketColumns.length && !ticketColumns.includes(column)) db.exec(`ALTER TABLE tickets ADD COLUMN ${column} ${definition}`);
@@ -222,6 +227,8 @@ function openDatabase(dataDir, { autoRecover = true } = {}) {
       created_by INTEGER,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
+      notify_pending INTEGER NOT NULL DEFAULT 0, -- čeká na oznámení rybářům (odběr novinek)
+      notified_at TEXT,                        -- kdy se rybářům oznámilo
       deleted_at TEXT
     );
     CREATE INDEX IF NOT EXISTS stocking_date ON stocking_events (date);

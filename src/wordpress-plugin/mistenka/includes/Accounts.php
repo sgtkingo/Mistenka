@@ -75,7 +75,7 @@ final class Accounts
             'id' => $user['id'], 'email' => $user['email'], 'firstName' => $user['first_name'], 'lastName' => $user['last_name'],
             'birthDate' => $user['birth_date'] ?: null, 'memberId' => $user['member_id'] ?: null, 'staffOnly' => !$user['member_id'],
             'roles' => self::rolesOf($user), 'emailVerified' => (bool) $user['email_verified_at'], 'hasPassword' => (bool) $user['password_hash'],
-            'twoFactor' => (bool) $user['totp_enabled_at'], 'recoveryCodesLeft' => $user['totp_enabled_at'] ? count(self::recoveryHashes($user)) : null, 'mfaRequired' => self::mfaRequired($user), 'wardenRequest' => $this->latestWardenRequest($user['id']), 'createdAt' => $user['created_at'],
+            'twoFactor' => (bool) $user['totp_enabled_at'], 'recoveryCodesLeft' => $user['totp_enabled_at'] ? count(self::recoveryHashes($user)) : null, 'newsletter' => !empty($user['newsletter_at']), 'mfaRequired' => self::mfaRequired($user), 'wardenRequest' => $this->latestWardenRequest($user['id']), 'createdAt' => $user['created_at'],
         ];
     }
 
@@ -265,8 +265,9 @@ final class Accounts
         $birthDate = Validate::birthDate($input['birthDate'] ?? null);
         $password = Js::truthy($input['password'] ?? null) ? self::validPassword($input['password']) : null;
         $wardenRequest = ($input['wardenRequest'] ?? null) === true;
+        $newsletter = ($input['newsletter'] ?? null) === true;
         if (($input['consent'] ?? null) !== true) throw new ApiError(400, 'consent_required', 'Pro registraci potvrďte, že jste se seznámili se zásadami zpracování osobních údajů.');
-        return Db::transaction(function () use ($email, $memberId, $firstName, $lastName, $birthDate, $password, $wardenRequest) {
+        return Db::transaction(function () use ($email, $memberId, $firstName, $lastName, $birthDate, $password, $wardenRequest, $newsletter) {
             $now = Time::nowIso();
             $existing = $this->userByEmail($email);
             // Existující ověřený účet: neprozrazujeme to, majitel dostane e-mail.
@@ -283,11 +284,28 @@ final class Accounts
                 $id = Db::insert("INSERT INTO {p}users (email, password_hash, first_name, last_name, birth_date, member_id, roles, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'member', ?, ?)", $email, $hash, $firstName, $lastName, $birthDate, $memberId, $now, $now);
                 $user = $this->userById($id);
             }
+            $this->setNewsletter($user, $newsletter);
             Db::exec("DELETE FROM {p}warden_requests WHERE user_id = ? AND status = 'unverified'", $user['id']);
             if ($wardenRequest) Db::exec("INSERT INTO {p}warden_requests (user_id, status, created_at) VALUES (?, 'unverified', ?)", $user['id'], $now);
             $this->sendVerification($user);
             return ['sent' => true];
         });
+    }
+
+    // Odběr novinek: souhlas s časem (newsletter_at) a token pro odhlášení odkazem z e-mailu (zůstává i po odhlášení).
+    private function setNewsletter(array $user, bool $on): void
+    {
+        if ($on === !empty($user['newsletter_at'])) return;
+        Db::exec('UPDATE {p}users SET newsletter_at = ?, newsletter_token = COALESCE(newsletter_token, ?) WHERE id = ?', $on ? Time::nowIso() : null, Security::randomToken(), $user['id']);
+    }
+
+    // Odhlášení odkazem z e-mailu (bez přihlášení); neplatný token = stejná odpověď (nic se neprozradí).
+    public function unsubscribeNewsletter(array $input): array
+    {
+        $value = Js::str($input['token'] ?? '');
+        if (!preg_match('/^[A-Za-z0-9_-]{20,100}$/', $value)) throw new ApiError(400, 'invalid_token', 'Odkaz pro odhlášení je neplatný.');
+        Db::exec('UPDATE {p}users SET newsletter_at = NULL WHERE newsletter_token = ?', $value);
+        return ['unsubscribed' => true];
     }
 
     public function verifyEmail(array $input): array
@@ -387,9 +405,11 @@ final class Accounts
         $birthDate = $fisher || trim(Js::s($birthInput)) !== '' ? Validate::birthDate($birthInput) : null;
         [$firstName, $lastName] = Validate::name($input['firstName'] ?? $user['first_name'], $input['lastName'] ?? $user['last_name']);
         $email = array_key_exists('email', $input) ? Validate::normalizeEmail(Validate::email($input['email'])) : $user['email'];
-        return Db::transaction(function () use ($user, $memberId, $birthDate, $firstName, $lastName, $email) {
+        $newsletter = $input['newsletter'] ?? null;
+        return Db::transaction(function () use ($user, $memberId, $birthDate, $firstName, $lastName, $email, $newsletter) {
             if ($memberId) $this->ensureMemberIdFree($memberId, $user['id']);
             Db::exec('UPDATE {p}users SET first_name = ?, last_name = ?, birth_date = ?, member_id = ?, updated_at = ? WHERE id = ?', $firstName, $lastName, $birthDate, $memberId, Time::nowIso(), $user['id']);
+            if (is_bool($newsletter)) $this->setNewsletter($user, $newsletter);
             $pending = null;
             if ($email !== $user['email']) {
                 if ($this->userByEmail($email)) throw new ApiError(409, 'email_taken', 'Tento e-mail už používá jiný účet.');

@@ -44,6 +44,8 @@
     if (!qs("#stockYear")) {
       panel.innerHTML = `
         <div class="ticket-filters stock-filters"><select id="stockYear"></select><select id="stockRevir">${revirOptions()}</select></div>
+        <form class="stock-notify" id="stockNotifyForm"><label class="checkbox-label settings-check"><input type="checkbox" id="stockNotify"> <span><b>Automaticky informovat rybáře o zarybnění</b> – po zapsání nasazení (ne plánu) dostanou e-mail rybáři, kteří si v účtu zapnuli novinky: revír, datum, druh, kategorie a množství, bez ceny, dodavatele a poznámky.${window.Mistenka.infoTip("E-mail odejde 15 minut po posledním uložení – do té doby jde zápis opravit nebo smazat. Víc nasazení najednou přijde v jednom e-mailu. Neposílá se u plánu ani u nasazení staršího než 14 dní. Odesílatele nastaví admin v Admin → Emailoví klienti, skupina Newsletter.")}</span></label>
+          <small class="muted-inline" id="stockNotifyInfo"></small></form>
         <details class="invite-box" id="stockBox"><summary id="stockSummary">+ Zapsat zarybnění nebo plán</summary>
           <form id="stockForm" novalidate><input type="hidden" id="stId">
             <div class="form-three-col"><div><label class="field-label req" for="stRevir">Revír</label><select id="stRevir">${revirOptions(false)}</select></div><div><label class="field-label" for="stSub">Podrevír</label><select id="stSub"></select></div><div><label class="field-label req" for="stDate">Datum (u plánu předpokládané)</label><input id="stDate" class="date-input" inputmode="numeric" maxlength="10" placeholder="dd.mm.rrrr"></div></div>
@@ -64,6 +66,19 @@
       qs("#stockYear").addEventListener("change", (e) => { year = e.target.value; firstPages(); refreshStocking(); });
       qs("#stockRevir").addEventListener("change", () => { firstPages(); refreshStocking(); });
       qs("#stRevir").addEventListener("change", fillRevirFields);
+      // Informování rybářů: nastavení organizace (stockingPolicy.notifyAnglers), uloží se hned po kliknutí.
+      qs("#stockNotify").addEventListener("change", async (event) => {
+        const box = event.target;
+        box.disabled = true;
+        try {
+          const org = (await api("/manage/settings")).organization.data;
+          await api("/manage/settings/organization", { method: "PUT", body: { data: { ...org, stockingPolicy: { ...(org.stockingPolicy || {}), notifyAnglers: box.checked } }, note: box.checked ? "Zarybnění: informovat rybáře" : "Zarybnění: neinformovat rybáře" } });
+          showToast(box.checked ? "Rybáři s odběrem novinek dostanou e-mail o každém zapsaném nasazení." : "Informování rybářů o zarybnění je vypnuté.", "success");
+          window.MistenkaHealth?.refresh();
+        } catch (error) { box.checked = !box.checked; showToast(error.message, "error"); }
+        finally { box.disabled = false; }
+      });
+      api("/manage/settings").then((s) => { qs("#stockNotify").checked = s.organization.data.stockingPolicy?.notifyAnglers === true; }).catch(() => {});
       qs("#stCancel").addEventListener("click", () => editStocking(null));
       qs("#stockForm").addEventListener("submit", saveStocking);
       if (!qs("#stDate").value) qs("#stDate").value = short(`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(new Date().getDate()).padStart(2, "0")}`);
@@ -79,12 +94,13 @@
   async function refreshStocking() {
     const revirId = qs("#stockRevir").value;
     try {
-      const [{ stocking: rows, ageClasses }, budget, stats] = await Promise.all([
+      const [{ stocking: rows, ageClasses, newsletter }, budget, stats] = await Promise.all([
         api("/manage/stocking", { query: Object.fromEntries(Object.entries({ year, revirId }).filter(([, v]) => v)) }),
         api("/manage/stocking/budget", { query: { year } }),
         api("/manage/stats", { query: Object.fromEntries(Object.entries({ from: `${year}-01-01`, to: `${year}-12-31`, revirId }).filter(([, v]) => v)) })
       ]);
       stocking = rows;
+      if (newsletter) qs("#stockNotifyInfo").textContent = `Novinky odebírá ${newsletter.subscribers} ${newsletter.subscribers === 1 ? "rybář" : newsletter.subscribers >= 2 && newsletter.subscribers <= 4 ? "rybáři" : "rybářů"}.`;
       if (!qs("#stAge").options.length) qs("#stAge").innerHTML = `<option value="">—</option>${ageClasses.map((a) => `<option value="${esc(a)}">${esc(ageLabel(a))}</option>`).join("")}`;
       // Záznamy jsou načtené celé (za rok) – listování je jen překreslí.
       const table = (list, plan) => list.length ? `<table class="data-table"><thead><tr><th>${plan ? "Předpoklad" : "Datum"}</th><th>Revír</th><th>Druh</th><th>Kat.</th><th>Množství</th><th>Cena</th><th>Dodavatel</th><th></th></tr></thead><tbody>${list.map((s) => `

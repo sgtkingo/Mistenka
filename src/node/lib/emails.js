@@ -257,6 +257,25 @@ function closureNotice(config, { ticket, revir, closure, links }) {
   };
 }
 
+// ---------- novinky: zarybnění (odběratelům, skupina Newsletter) ----------
+const AGE_LABELS = { 0: "0 (roček)", 1: "1 (jednoletá)", 2: "2 (dvouletá)", 3: "3 (tříletá)", 4: "4 (čtyřletá)" };
+// items: [{ date, revir, subdistrict, species, ageClass, kg, pieces }] – bez ceny, dodavatele a poznámky.
+function stockingNews(config, { items, appUrl, unsubscribe }) {
+  const amount = (s) => [s.kg !== null && s.kg !== undefined ? `${czNum(s.kg)} kg` : "", s.pieces !== null && s.pieces !== undefined ? `${s.pieces} ks` : ""].filter(Boolean).join(" · ");
+  const what = (s) => `${s.species}${s.ageClass ? `, ${AGE_LABELS[s.ageClass] || s.ageClass}` : ""} – ${amount(s)}`;
+  const where = (s) => `${czDate(s.date)} · ${s.revir}${s.subdistrict ? `, ${s.subdistrict}` : ""}`;
+  const rows = items.map((s) => [where(s), what(s)]);
+  const revirs = [...new Set(items.map((s) => s.revir))];
+  const species = [...new Set(items.map((s) => s.species.toLowerCase()))];
+  const outro = "Tento e-mail dostáváte, protože jste si v účtu Místenky zapnuli novinky.";
+  return {
+    subject: `Zarybnění: ${revirs.length === 1 ? revirs[0] : `${revirs.length} revíry`} – ${species.slice(0, 3).join(", ")}${species.length > 3 ? " …" : ""}`,
+    html: layout(config, "success", "Nové zarybnění", `<p>Hospodář organizace zapsal nové zarybnění:</p>${table(rows)}${button(appUrl, "Koupit místenku")}
+      <p style="margin:0;font-size:13px;color:${C.muted}">${esc(outro)} <a href="${esc(unsubscribe)}" style="color:${C.muted}">Odhlásit odběr</a></p>`, "", { preheader: rows.map(([, v]) => v).join("; ") }),
+    text: textBlock(["Hospodář organizace zapsal nové zarybnění:", ...rows.map(([k, v]) => `${k}: ${v}`), "", `Koupit místenku: ${appUrl}`, "", outro, `Odhlásit odběr: ${unsubscribe}`])
+  };
+}
+
 // ---------- žádost „Jsem porybný“ ----------
 function wardenRequest(config, { name, email, memberId, note, links }) {
   const rows = [["Žadatel", name], ["E-mail", email], ["Č. legitimace", memberId || "—"], ...(note ? [["Poznámka", note]] : [])];
@@ -319,7 +338,7 @@ function createFileMailer(dir) {
   };
 }
 
-const TEMPLATES = { bugReport, paymentInstructions, ticketIssued, returnReminder, ticketClosed, ticketSeized, seizureNotice, limitExceeded, memberBlocked, closureNotice, ticketCancelled, catchesCorrected, paymentSettingsChanged, seasonReport, databaseAutoRestored, testModeChanged, accountVerify, accountExists, magicLink, passwordReset, emailChange, staffInvite, accountDeleted, recoveryCodeUsed, wardenRequest, wardenRequestDecided };
+const TEMPLATES = { bugReport, paymentInstructions, ticketIssued, returnReminder, ticketClosed, ticketSeized, seizureNotice, limitExceeded, memberBlocked, closureNotice, ticketCancelled, catchesCorrected, paymentSettingsChanged, seasonReport, databaseAutoRestored, testModeChanged, accountVerify, accountExists, magicLink, passwordReset, emailChange, staffInvite, accountDeleted, recoveryCodeUsed, wardenRequest, wardenRequestDecided, stockingNews };
 // V testovacím režimu doplní „[TEST]“ do předmětu a varování do textové verze (HTML ho má z layoutu).
 const withTestNote = (fn) => (config, ...args) => {
   const mail = fn(config, ...args);

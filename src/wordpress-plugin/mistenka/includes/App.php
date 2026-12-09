@@ -10,7 +10,7 @@ final class App
     public const NS = 'mistenka/v1';
     private const SESSION_COOKIE = 'mistenka_session';
     // Endpointy, které relaci vytvářejí nebo ji nepotřebují (bez kontroly CSRF).
-    private const CSRF_EXEMPT = ['/auth/login', '/auth/register', '/auth/verify', '/auth/magic-link', '/auth/magic', '/auth/password-reset', '/auth/password-reset/confirm', '/auth/email/confirm', '/jobs/run', '/setup', '/setup/2fa', '/requests/view', '/requests/decide'];
+    private const CSRF_EXEMPT = ['/auth/login', '/auth/register', '/auth/verify', '/auth/magic-link', '/auth/magic', '/auth/password-reset', '/auth/password-reset/confirm', '/auth/email/confirm', '/newsletter/unsubscribe', '/jobs/run', '/setup', '/setup/2fa', '/requests/view', '/requests/decide'];
 
     private static array $instances = [];
     private static ?App $requestApp = null; // instance, která obsloužila požadavek (e-maily po odeslání odpovědi)
@@ -104,6 +104,7 @@ final class App
             $step('closed', fn() => $this->service->closeOverdue());
             $step('accounts', fn() => $this->accounts->cleanup());
             $step('seasons', fn() => $this->reports->closeSeasons());
+            $step('stockingNews', fn() => $this->reports->notifyStocking()); // oznámení zarybnění odběratelům novinek
             $step('backups', fn() => $this->backups->daily());
             $step('retention', fn() => $this->retention->run());
             $step('rateLimits', fn() => Db::exec('DELETE FROM {p}rate_limits WHERE reset_at <= ?', (int) (microtime(true) * 1000)));
@@ -205,11 +206,15 @@ final class App
         $add = function (string $section, string $message) use (&$issues): void { $issues[] = ['section' => $section, 'message' => $message]; };
         $seasons = $this->operations->listSeasons()['seasons'];
         if (!array_filter($seasons, fn($s) => in_array($s['state'], ['open', 'upcoming'], true))) $add('seasons', 'Není otevřená ani naplánovaná žádná sezona – místenky nejdou koupit.');
+        // Informování rybářů o zarybnění bez odesílatele skupiny Newsletter: e-maily by čekaly ve frontě.
+        $newsletterMissing = ($this->config['stockingPolicy']['notifyAnglers'] ?? false) === true && in_array('newsletter', Mailer::missing(true), true);
+        if ($newsletterMissing) $add('stocking', 'Informování rybářů o zarybnění je zapnuté, ale skupina e-mailů Newsletter nemá odesílatele – admin ho nastaví v Admin → Emailoví klienti.');
         if (Accounts::hasRole($user, 'admin')) {
             $missing = Mailer::missing();
             $groups = array_values(array_map(fn($g) => $g['label'], array_filter(Mailer::GROUPS, fn($g) => in_array($g['id'], $missing, true))));
             if ($groups) $add('email', 'Chybí ověřený odesílatel e-mailů: ' . implode(', ', $groups) . ' – tyto e-maily se neodešlou.');
             if (in_array('noticeRecipients', $missing, true)) $add('email', 'Chybí příjemci upozornění správcům.');
+            if ($newsletterMissing) $add('email', 'Skupina Newsletter nemá ověřeného odesílatele, ale informování rybářů o zarybnění je zapnuté.');
             // Bankovní spojení té databáze, která teď běží (provoz, nebo testovací režim – každý má své).
             $test = Db::isTest();
             if (FioToken::accountUnset($this->config['payment'])) $add('bank', $test ? 'Testovací Bankovní spojení nemá vyplněný účet – testovací platby nemají kam přijít.' : 'Není vyplněný bankovní účet – rybáři nemají kam platit.');
@@ -309,6 +314,7 @@ final class App
         }
 
         // ---------- účty ----------
+        if ($path === '/newsletter/unsubscribe' && $method === 'POST') return self::json(200, $acc->unsubscribeNewsletter(self::body($request)));
         if ($path === '/auth/me' && $method === 'GET') return self::json(200, $acc->me($ctx));
         if (str_starts_with($path, '/auth/') && $method === 'POST') {
             $action = substr($path, strlen('/auth/'));

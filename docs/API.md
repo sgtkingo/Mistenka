@@ -251,7 +251,7 @@ Dokud neexistuje žádný admin, server při startu vypíše do konzole jednorá
 | Endpoint | Tělo | Odpověď / chyby |
 | --- | --- | --- |
 | `GET /auth/me` | – | `{ user: <User> \| null, csrf }` (vždy `200`) |
-| `POST /auth/register` | `{ email, firstName, lastName, birthDate, memberId, password?, consent: true, wardenRequest? }` (`wardenRequest: true` = „Jsem porybný“, žádost se odešle po ověření e-mailu) | `{ sent: true }`; `400 invalid_email`, `invalid_name`, `invalid_birth_date`, `invalid_member_id`, `weak_password`, `consent_required`; `409 member_id_taken`, `409 service_not_launched` (před spuštěním služby) |
+| `POST /auth/register` | `{ email, firstName, lastName, birthDate, memberId, password?, consent: true, wardenRequest?, newsletter? }` (`wardenRequest: true` = „Jsem porybný“, žádost se odešle po ověření e-mailu; `newsletter: true` = souhlas s odběrem novinek) | `{ sent: true }`; `400 invalid_email`, `invalid_name`, `invalid_birth_date`, `invalid_member_id`, `weak_password`, `consent_required`; `409 member_id_taken`, `409 service_not_launched` (před spuštěním služby) |
 | `POST /auth/verify` | `{ token }` | `{ user, csrf }` + cookie; `400 invalid_link` |
 | `POST /auth/login` | `{ email, password, otp? }` | `{ user, csrf }` + cookie; `401 invalid_credentials`, `401 otp_required`, `401 invalid_otp`, `403 email_not_verified` (pošle nový ověřovací odkaz), `409 service_not_launched` (rybář před spuštěním služby), `409 season_closed` (rybář při uzavřené sezoně – ani dnes, ani v okně prodeje dopředu `salesPolicy.bookingDaysAhead` není otevřená žádná sezona; sezona od soboty tedy pustí rybáře už ve čtvrtek); správce a admin se přihlásí vždy. Registrace vrací stejné kódy, žádosti o odkaz rybářům v té době nic nepošlou |
 | `POST /auth/magic-link` | `{ email }` | `{ sent: true }` |
@@ -260,7 +260,8 @@ Dokud neexistuje žádný admin, server při startu vypíše do konzole jednorá
 | `POST /auth/password-reset/confirm` | `{ token, password, otp? }` | `{ user, csrf }` + cookie; odhlásí ostatní relace |
 | `POST /auth/email/confirm` | `{ token }` | `{ user }`; `409 email_taken` |
 | `POST /auth/logout` | – | `{ ok: true }`, smaže cookie |
-| `PATCH /me` 👤 | `{ firstName?, lastName?, birthDate?, memberId?, email? }` | `{ user, emailChangePending }` – nový e-mail se změní až po potvrzení odkazem; `409 member_id_taken`, `email_taken` |
+| `PATCH /me` 👤 | `{ firstName?, lastName?, birthDate?, memberId?, email?, newsletter? }` | `{ user, emailChangePending }` – nový e-mail se změní až po potvrzení odkazem; `newsletter` zapne / vypne odběr novinek (čas souhlasu se ukládá); `409 member_id_taken`, `email_taken` |
+| `POST /newsletter/unsubscribe` | `{ token }` (z odkazu `account.html#newsletter-off=<token>` v e-mailu s novinkami; bez přihlášení a CSRF) | `{ unsubscribed: true }` – odhlásí odběr novinek; neznámý token vrátí totéž (nic se neprozradí); `400 invalid_token` |
 | `PUT /me/password` 👤 | `{ currentPassword, newPassword }` (`currentPassword` jen pokud účet heslo má) | `{ user }`; `400 wrong_password`; odhlásí ostatní relace |
 | `POST /me/delete` 👤 | `{ confirm: true, password? }` | `{ deleted: true }` + smaže cookie; místenky zůstanou bez vazby na účet; `400 confirm_required`, `wrong_password`; `409 last_admin` |
 | `GET /me/tickets` 👤 | – | `{ tickets: [<OwnerTicket>] }`, nejnovější den lovu první |
@@ -285,7 +286,7 @@ Dokud neexistuje žádný admin, server při startu vypíše do konzole jednorá
 ```jsonc
 // User
 { "id": 7, "email": "eva@example.cz", "firstName": "Eva", "lastName": "Nováková", "birthDate": "1988-02-03", "memberId": "12345678",
-  "staffOnly": false, "roles": ["member", "warden"], "emailVerified": true, "hasPassword": true, "twoFactor": false, "recoveryCodesLeft": null, "mfaRequired": false,
+  "staffOnly": false, "roles": ["member", "warden"], "emailVerified": true, "hasPassword": true, "twoFactor": false, "recoveryCodesLeft": null, "newsletter": false, "mfaRequired": false,
   "wardenRequest": null /* poslední žádost „Jsem porybný“: { id, status: "pending" | "approved" | "rejected", createdAt, decidedAt, decisionNote } */, "createdAt": "…" }
 // StaffUser = User bez birthDate, hasPassword, mfaRequired, wardenRequest a recoveryCodesLeft
 ```
@@ -329,6 +330,7 @@ Portál → **Admin → Emailoví klienti**. Organizace může mít víc poštov
 | `accounts` – Účty | `account_verify`, `account_exists`, `magic_link`, `password_reset`, `email_change`, `staff_invite`, `account_deleted`, `recovery_code_used`, `warden_request_approved`, `warden_request_rejected` |
 | `notices` – Upozornění správců | `warden_request`, `seizure_notice`, `limit_exceeded`, `season_report`, `payment_settings_changed`, `database_auto_restored` |
 | `bugs` – Hlášení chyb | `bug_report` (všem adminům) |
+| `newsletter` – Newsletter (**nepovinná**: bez odesílatele web běží, `missing` ji neuvádí) | `stocking_news` – oznámení zarybnění odběratelům novinek |
 
 - Účty zakládá, upravuje, testuje a maže **jen admin**; odesílatele skupin může vybrat správce i admin (API), v UI je sekce jen pro admina.
 - Odesílatelem skupiny může být jen **ověřený** účet = úspěšně odeslaný testovací e-mail. Změna adresy odesílatele, serveru, portu, šifrování, přihlašovacího jména nebo hesla ověření zruší; neověřený přiřazený účet se nepoužije, dokud ho admin znovu neotestuje.
@@ -340,7 +342,7 @@ Portál → **Admin → Emailoví klienti**. Organizace může mít víc poštov
 
 | Endpoint | Tělo | Odpověď / chyby |
 | --- | --- | --- |
-| `GET /manage/email/accounts` 🛠 | – | `{ accounts: [<EmailAccount>], senders: { tickets, accounts, notices }, noticeRecipients: [e-mail], groups: [{ id, label, help }], ready, missing: [..], delivery: "smtp" \| "file", canEdit }` |
+| `GET /manage/email/accounts` 🛠 | – | `{ accounts: [<EmailAccount>], senders: { tickets, accounts, notices }, noticeRecipients: [e-mail], groups: [{ id, label, help, optional }], ready, missing: [..], delivery: "smtp" \| "file", canEdit }` |
 | `POST /manage/email/accounts` 🛠 (jen admin) | `{ label?, fromEmail, fromName?, host, port, encryption: "ssl" \| "tls" \| "none", username?, password? }` | `201 { account }`; `400 invalid_email`, `invalid_host`, `invalid_port`, `invalid_encryption`, `invalid_label`; `403 forbidden_role` |
 | `PUT /manage/email/accounts/{id}` 🛠 (jen admin) | totéž | `{ account }`; `404` |
 | `DELETE /manage/email/accounts/{id}` 🛠 (jen admin) | – | `{ deleted: true }`; skupiny, které účet používaly, zůstanou bez odesílatele |
@@ -474,8 +476,10 @@ Pro `manager`/`admin` (🛠).
 
 | Endpoint | Tělo / parametry | Odpověď / chyby |
 | --- | --- | --- |
-| `GET /manage/stocking` | `?year=&revirId=&planned=0\|1` | `{ stocking: [{ id, revirId, revir, subdistrict, date, planned, speciesId, species, ageClass, kg, pieces, costHalere, supplier, note, … }], ageClasses }` |
+| `GET /manage/stocking` | `?year=&revirId=&planned=0\|1` | `{ stocking: [{ id, revirId, revir, subdistrict, date, planned, speciesId, species, ageClass, kg, pieces, costHalere, supplier, note, … }], ageClasses, newsletter: { subscribers } }` – `subscribers` = účty s ověřeným e-mailem a zapnutým odběrem novinek |
 | `POST /manage/stocking`, `PUT /manage/stocking/{id}` | `{ revirId, date, species, subdistrict?, ageClass?, kg?, pieces?, costCzk?, supplier?, note?, planned? }` (kg nebo kusy povinné; `ageClass` volný text do 30 znaků, nabídka `ageClasses`: plůdek, věk `0`–`4` obecně pro všechny druhy, tržní, generační, jiné – starý zápis `K0`–`K4` se převede na číslo) | `201 { stocking }` / `{ stocking }`; `400 unknown_revir`, `invalid_date`, `invalid_species`, `invalid_amount`, `invalid_number`, `invalid_subdistrict` |
+**Informování rybářů o zarybnění** (`stockingPolicy.notifyAnglers` v nastavení organizace, výchozí `false`, portál → Zarybnění): uložené skutečné nasazení (ne plán) s datem nejvýš 14 dní zpět čeká na oznámení. Plánovaná úloha `stockingNews` ho pošle **15 minut po posledním uložení** (do té doby jde zápis opravit nebo smazat) – všechna čekající nasazení jedním e-mailem `stocking_news` každému odběrateli (revír, podrevír, datum, druh, kategorie, množství; bez ceny, dodavatele a poznámky; odkaz na odhlášení). Každé nasazení se oznámí jen jednou, pozdější úprava už nic neposílá. Po vypnutí se čekající oznámení zahodí. Odeslání se zapíše do auditu (`stocking_news_sent`).
+
 | `DELETE /manage/stocking/{id}` | – | `{ deleted: true }` |
 | `GET /manage/stocking/budget?year=` | – | `{ year, budgets: [{ revirId, revir, amountHalere, note, spentHalere, plannedHalere, total }] }` – poslední řádek `total: true` (`revirId: null`) je součet revírů |
 | `PUT /manage/stocking/budget` | `{ year, revirId, amountCzk (null = smazat), note? }` – jen pro revír (`400 unknown_revir` bez revíru) | jako GET |
@@ -520,7 +524,7 @@ Jen `admin` (jinak `403 forbidden_role`; bez 2FA `403 mfa_required`).
 | `POST /manage/backups` | `{ note? }` | `201 { backup }` |
 | `GET /manage/backups/{id}/download` | – | soubor zálohy (Node `application/vnd.sqlite3`, WordPress `application/gzip`) |
 | `DELETE /manage/backups/{id}` | – | `{ deleted: true }` |
-| `GET /manage/health` (správce) | – | `{ issues: [{ section, message }], version }` – `version` = verze aplikace (zobrazuje se pod menu portálu, ve veřejné konfiguraci není); výstrahy v menu portálu (červený vykřičník u sekce): `seasons` (žádná otevřená ani naplánovaná sezona); jen admin: `email` (chybí odesílatelé / příjemci upozornění), `bank` (Bankovní spojení databáze, která běží: nevyplněný účet – samé nuly; platby přes Fio bez tokenu – v testu s ostrými platbami bez tokenu testu; nečitelný token), `bugs` (token GitHubu nejde přečíst) |
+| `GET /manage/health` (správce) | – | `{ issues: [{ section, message }], version }` – `version` = verze aplikace (zobrazuje se pod menu portálu, ve veřejné konfiguraci není); výstrahy v menu portálu (červený vykřičník u sekce): `seasons` (žádná otevřená ani naplánovaná sezona); `stocking` (informování rybářů o zarybnění zapnuté, ale skupina Newsletter nemá odesílatele); jen admin: `email` (chybí odesílatelé / příjemci upozornění; Newsletter jen při zapnutém informování), `bank` (Bankovní spojení databáze, která běží: nevyplněný účet – samé nuly; platby přes Fio bez tokenu – v testu s ostrými platbami bez tokenu testu; nečitelný token), `bugs` (token GitHubu nejde přečíst) |
 | `GET /manage/audit?limit=200&action=` | stránkování (max. 1000) | `{ total, events: [{ id, at, action, actor, targetType, targetId, detail }] }` – změny rolí, nastavení, plateb, zadržení, blokace, zálohy … |
 
 ## Ochrana osobních údajů (GDPR)

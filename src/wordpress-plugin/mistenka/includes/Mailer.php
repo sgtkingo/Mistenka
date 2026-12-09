@@ -23,6 +23,9 @@ final class Mailer
             'kinds' => ['seizure_notice', 'limit_exceeded', 'season_report', 'payment_settings_changed', 'database_auto_restored', 'warden_request', 'test_mode_changed']],
         ['id' => 'bugs', 'label' => 'Hlášení chyb', 'help' => 'nahlášené chyby z webu (tlačítko s broukem) – přijdou všem adminům',
             'kinds' => ['bug_report']],
+        // Nepovinná: bez odesílatele web normálně běží, jen se rybářům neposílají novinky.
+        ['id' => 'newsletter', 'label' => 'Newsletter', 'help' => 'novinky pro rybáře, kteří si je v účtu zapnuli – oznámení o zarybnění (nepovinné)', 'optional' => true,
+            'kinds' => ['stocking_news']],
     ];
     private const CONNECTION_FIELDS = ['from_email', 'host', 'port', 'encryption', 'username', 'password_enc'];
     private const MAX_RECIPIENTS = 10;
@@ -77,10 +80,13 @@ final class Mailer
     }
 
     // Co chybí k odesílání: skupiny bez ověřeného odesílatele, příp. "noticeRecipients".
-    public static function missing(): array
+    // Co chybí k odesílání: povinné skupiny bez ověřeného odesílatele, příp. "noticeRecipients"; s $optional i nepovinné.
+    public static function missing(bool $optional = false): array
     {
         $missing = [];
+        $optionalGroups = array_column(array_filter(self::GROUPS, fn($g) => !empty($g['optional'])), 'id');
         foreach (self::senders() as $group => $id) {
+            if (!$optional && in_array($group, $optionalGroups, true)) continue;
             if (!$id || !Db::val('SELECT 1 FROM {p}email_accounts WHERE id = ? AND deleted_at IS NULL AND verified_at IS NOT NULL', $id)) $missing[] = $group;
         }
         if (!self::noticeRecipients()) $missing[] = 'noticeRecipients';
@@ -106,7 +112,7 @@ final class Mailer
             'accounts' => array_map([$this, 'shape'], Db::all('SELECT * FROM {p}email_accounts WHERE deleted_at IS NULL ORDER BY label, id')),
             'senders' => self::senders(),
             'noticeRecipients' => self::noticeRecipients(),
-            'groups' => array_map(fn($g) => ['id' => $g['id'], 'label' => $g['label'], 'help' => $g['help']], self::GROUPS),
+            'groups' => array_map(fn($g) => ['id' => $g['id'], 'label' => $g['label'], 'help' => $g['help'], 'optional' => !empty($g['optional'])], self::GROUPS),
             'ready' => !$missing,
             'missing' => $missing,
             'delivery' => Env::mailTransport() === 'file' ? 'file' : 'smtp',

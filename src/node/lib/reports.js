@@ -8,6 +8,10 @@ const { getRevir, subdistrictName } = require("./config");
 const { ApiError } = require("./validate");
 
 const iso = (date) => date.toISOString();
+// Oznámení zarybnění odběratelům: odejde až po 15 minutách od posledního uložení (oprava nebo smazání překlepu ho
+// zastaví) a jen u nasazení s datem nejvýš 14 dní zpět (dopsání staré evidence rybáře neobtěžuje).
+const NEWS_DELAY_MINUTES = 15;
+const NEWS_MAX_AGE_DAYS = 14;
 // Věkové kategorie násady obecně pro všechny druhy: 0 (roček) až 4 (čtyřletá) – dřív K0–K4 jen pro kapra.
 const AGE_CLASSES = ["plůdek", "0", "1", "2", "3", "4", "tržní", "generační", "jiné"];
 // Starý zápis „K2“ (kapr) → „2“.
@@ -61,7 +65,8 @@ function createReports({ db, config, appUrl }) {
     if (year) { where.push("substr(date, 1, 4) = ?"); params.push(String(year)); }
     if (revirId) { where.push("revir_id = ?"); params.push(String(revirId)); }
     if (planned === "1" || planned === "0") { where.push("planned = ?"); params.push(Number(planned)); }
-    return { stocking: db.prepare(`SELECT * FROM stocking_events WHERE ${where.join(" AND ")} ORDER BY date DESC, id DESC LIMIT 1000`).all(...params).map(stockingShape), ageClasses: AGE_CLASSES };
+    return { stocking: db.prepare(`SELECT * FROM stocking_events WHERE ${where.join(" AND ")} ORDER BY date DESC, id DESC LIMIT 1000`).all(...params).map(stockingShape), ageClasses: AGE_CLASSES,
+      newsletter: { subscribers: subscribers().length } };
   }
   function stockingInput(body) {
     const revirId = validRevir(body.revirId, { required: true });
@@ -91,8 +96,38 @@ function createReports({ db, config, appUrl }) {
         rowId = Number(db.prepare(`INSERT INTO stocking_events (revir_id, subdistrict, date, planned, species_id, species_name, age_class, kg, pieces, cost_halere, supplier, note, created_by, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(v.revirId, v.subdistrict, v.date, v.planned, v.species.id, v.species.name, v.ageClass, v.kg, v.pieces, v.costHalere, v.supplier, v.note, actor.id, now, now).lastInsertRowid);
       }
+      // Zapnuté informování rybářů: skutečné nasazení (ne plán) čeká na oznámení, dokud se jednou neodešle.
+      const notify = !v.planned && config.stockingPolicy?.notifyAnglers === true && v.date >= time.addDays(time.pragueToday(), -NEWS_MAX_AGE_DAYS);
+      db.prepare("UPDATE stocking_events SET notify_pending = ? WHERE id = ? AND notified_at IS NULL").run(notify ? 1 : 0, rowId);
       audit(actor, id ? "stocking_updated" : "stocking_created", "stocking", rowId, { planned: Boolean(v.planned), species: v.species.name });
       return { stocking: stockingShape(db.prepare("SELECT * FROM stocking_events WHERE id = ?").get(rowId)) };
+    });
+  }
+  // Odběratelé novinek: účty s ověřeným e-mailem a zapnutým odběrem.
+  const subscribers = () => db.prepare("SELECT email, newsletter_token FROM users WHERE newsletter_at IS NOT NULL AND email_verified_at IS NOT NULL AND newsletter_token IS NOT NULL ORDER BY id").all();
+  // Plánovaná úloha: čekající nasazení jedním souhrnným e-mailem každému odběrateli.
+  function notifyStocking() {
+    const due = db.prepare("SELECT * FROM stocking_events WHERE notify_pending = 1 AND notified_at IS NULL AND deleted_at IS NULL AND planned = 0 ORDER BY date, id").all();
+    if (!due.length) return { sent: 0 };
+    const now = iso(time.now());
+    // Informování mezitím vypnuto: čekající záznamy se zahodí (po zapnutí se staré neodešlou).
+    if (config.stockingPolicy?.notifyAnglers !== true) {
+      db.prepare("UPDATE stocking_events SET notify_pending = 0 WHERE notify_pending = 1").run();
+      return { sent: 0, cancelled: due.length };
+    }
+    const cutoff = iso(new Date(time.now().getTime() - NEWS_DELAY_MINUTES * 60000));
+    if (due.some((s) => s.updated_at > cutoff)) return { sent: 0, waiting: due.length }; // poslední úprava je čerstvá – počkat na všechny
+    const items = due.map((s) => ({ date: s.date, revir: revirName(s.revir_id), subdistrict: s.subdistrict ? subdistrictName(getRevir(config, s.revir_id), s.subdistrict) : null, species: s.species_name, ageClass: s.age_class, kg: s.kg, pieces: s.pieces }));
+    return transaction(db, () => {
+      const list = subscribers();
+      const insert = db.prepare("INSERT INTO email_outbox (ticket_id, kind, to_email, subject, body_html, body_text, created_at) VALUES (NULL, 'stocking_news', ?, ?, ?, ?, ?)");
+      for (const s of list) {
+        const mail = emails.stockingNews(config, { items, appUrl, unsubscribe: `${appUrl}/account.html#newsletter-off=${s.newsletter_token}` });
+        insert.run(s.email, mail.subject, mail.html, mail.text, now);
+      }
+      for (const s of due) db.prepare("UPDATE stocking_events SET notify_pending = 0, notified_at = ? WHERE id = ?").run(now, s.id);
+      audit(null, "stocking_news_sent", "stocking", due.map((s) => s.id).join(","), { records: due.length, recipients: list.length });
+      return { sent: list.length, records: due.length };
     });
   }
   function deleteStocking(actor, id) {
@@ -302,7 +337,7 @@ function createReports({ db, config, appUrl }) {
   }
   const onSeasonReport = (fn) => onReportHooks.push(fn); // např. záloha po uzávěrce (B7)
 
-  return { listStocking, saveStocking, deleteStocking, getBudget, setBudget, stats, listReports, getReport, createReport, closeSeasons, onSeasonReport };
+  return { listStocking, saveStocking, deleteStocking, notifyStocking, getBudget, setBudget, stats, listReports, getReport, createReport, closeSeasons, onSeasonReport };
 }
 
 module.exports = { createReports, AGE_CLASSES };

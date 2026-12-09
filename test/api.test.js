@@ -1891,7 +1891,9 @@ test("e-mailoví klienti: účty spravuje admin, heslo se nevrací, odesílatele
   const listed = await call("GET", "/manage/email/accounts", { session: manager.session });
   assert.equal(listed.status, 200, JSON.stringify(listed.data));
   assert.equal(listed.data.canEdit, false, "správce účty jen vidí");
-  assert.deepEqual(listed.data.groups.map((g) => g.id), ["tickets", "accounts", "notices", "bugs"]);
+  assert.deepEqual(listed.data.groups.map((g) => g.id), ["tickets", "accounts", "notices", "bugs", "newsletter"]);
+  assert.deepEqual(listed.data.groups.filter((g) => g.optional).map((g) => g.id), ["newsletter"], "Newsletter je nepovinný");
+  assert.ok(!listed.data.missing.includes("newsletter"), "bez odesílatele Newsletteru web normálně běží");
   assert.equal(listed.data.groups.find((g) => g.id === "notices").label, "Upozornění správců");
   assert.ok(listed.data.accounts.some((a) => a.id === account.id) && !JSON.stringify(listed.data).includes("smtp-tajne-heslo"));
   assert.equal((await call("POST", `/manage/email/accounts/${account.id}/verify`, { body: {}, session: manager.session })).data.code, "forbidden_role");
@@ -2198,6 +2200,64 @@ test("token Fio v portálu: jen admin s 2FA, server ho nevrací, audit a e-mail 
   assert.ok((await call("GET", "/manage/audit?action=fio_token_removed", { session })).data.events.length >= 1);
   await call("POST", "/dev/users/roles", { body: { email: admin.email, roles: [] } });
   await setClock("2026-06-10T08:00:00Z");
+});
+
+test("novinky o zarybnění: odběr v účtu, oznámení po 15 minutách jedním e-mailem bez interních údajů, odhlášení odkazem", async () => {
+  await setClock("2026-08-10T08:00:00Z");
+  const fan = await verifiedAccount({ newsletter: true });
+  assert.equal(fan.user.newsletter, true, "odběr zapnutý při registraci");
+  const other = await verifiedAccount();
+  assert.equal(other.user.newsletter, false);
+  assert.equal((await call("PATCH", "/me", { body: { newsletter: true }, session: other.session })).data.user.newsletter, true);
+  assert.equal((await call("PATCH", "/me", { body: { newsletter: false }, session: other.session })).data.user.newsletter, false);
+  const manager = await managerAccount();
+  const session = manager.session;
+  const org = (await call("GET", "/manage/settings", { session })).data.organization.data;
+  assert.equal(org.stockingPolicy.notifyAnglers, false, "výchozí vypnuto");
+  const policy = (notifyAnglers) => call("PUT", "/manage/settings/organization", { body: { data: { ...org, stockingPolicy: { notifyAnglers } }, note: "Zarybnění" }, session });
+  assert.equal((await policy("ano")).data.code, "invalid_settings");
+  assert.equal((await policy(true)).status, 200);
+  assert.ok((await call("GET", "/manage/health", { session })).data.issues.some((i) => i.section === "stocking"), "bez odesílatele Newsletteru výstraha u Zarybnění");
+  assert.equal((await call("GET", "/manage/stocking", { session })).data.newsletter.subscribers >= 1, true);
+  const add = (body) => call("POST", "/manage/stocking", { body: { revirId: "revir-a", ...body }, session });
+  assert.equal((await add({ date: "2026-08-10", species: "kapr", ageClass: "2", kg: 50, pieces: 120, costCzk: 9876, supplier: "Tajný dodavatel", note: "interní poznámka" })).status, 201);
+  await add({ date: "2026-08-09", species: "štika", pieces: 40 });
+  await add({ date: "2026-09-01", species: "amur", kg: 30, planned: true });
+  await add({ date: "2026-07-01", species: "lín", kg: 10 }); // starší než 14 dní – dopsaná evidence
+  const news = async (to) => (await call("GET", `/dev/outbox?to=${encodeURIComponent(to)}`)).data.emails.filter((m) => m.kind === "stocking_news");
+  await call("POST", "/dev/jobs");
+  assert.equal((await news(fan.email)).length, 0, "prvních 15 minut se čeká");
+  await setClock("2026-08-10T08:16:00Z");
+  await call("POST", "/dev/jobs");
+  const [mail] = await news(fan.email);
+  assert.ok(mail, "odběratel dostal oznámení");
+  assert.match(mail.subject, /Zarybnění: Testovací revír A – štika obecná, kapr obecný$/, "druhy podle data nasazení");
+  assert.match(mail.text, /2 \(dvouletá\) – 50 kg · 120 ks/);
+  assert.match(mail.text, /40 ks/);
+  for (const hidden of ["Tajný dodavatel", "interní poznámka", "98,76", "9876", "amur", "lín"]) assert.ok(!mail.text.includes(hidden) && !mail.html.includes(hidden), `v e-mailu není „${hidden}“`);
+  assert.equal((await news(other.email)).length, 0, "bez odběru nic");
+  await call("POST", "/dev/jobs");
+  assert.equal((await news(fan.email)).length, 1, "oznámení jen jednou");
+  // Úprava oznámeného záznamu už nic neposílá.
+  const kapr = (await call("GET", "/manage/stocking?year=2026", { session })).data.stocking.find((s) => s.note === "interní poznámka");
+  await call("PUT", `/manage/stocking/${kapr.id}`, { body: { revirId: "revir-a", date: "2026-08-10", species: "kapr", kg: 55 }, session });
+  await setClock("2026-08-10T08:40:00Z");
+  await call("POST", "/dev/jobs");
+  assert.equal((await news(fan.email)).length, 1, "úprava už oznámeného záznamu se znovu neposílá");
+  // Odhlášení odkazem z e-mailu (bez přihlášení).
+  const token = await linkToken(fan.email, "stocking_news", "newsletter-off");
+  assert.equal((await call("POST", "/newsletter/unsubscribe", { body: { token: "x" } })).data.code, "invalid_token");
+  assert.equal((await call("POST", "/newsletter/unsubscribe", { body: { token } })).data.unsubscribed, true);
+  assert.equal((await call("GET", "/auth/me", { session: fan.session })).data.user.newsletter, false);
+  // Vypnuté informování: nové zarybnění se neoznámí ani po zapnutí odběru.
+  await call("PATCH", "/me", { body: { newsletter: true }, session: fan.session });
+  assert.equal((await policy(false)).status, 200);
+  await add({ date: "2026-08-10", species: "candát", pieces: 10 });
+  await setClock("2026-08-10T09:00:00Z");
+  await call("POST", "/dev/jobs");
+  assert.equal((await news(fan.email)).length, 1, "při vypnutém informování nic nového");
+  assert.ok(!(await call("GET", "/manage/health", { session })).data.issues.some((i) => i.section === "stocking"));
+  await call("PATCH", "/me", { body: { newsletter: false }, session: fan.session });
 });
 
 test("stránkování seznamů správy: limit, offset a total", async () => {

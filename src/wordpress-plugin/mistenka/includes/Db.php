@@ -7,7 +7,7 @@ defined('ABSPATH') || exit;
 
 final class Db
 {
-    public const SCHEMA_VERSION = 22; // v22: věkové kategorie násady 0–4 místo K0–K4
+    public const SCHEMA_VERSION = 23; // v23: odběr novinek (users.newsletter_*), oznámení zarybnění (stocking_events.notify_pending, notified_at)
 
     // Sloupce, které se z $wpdb (vrací řetězce) převádějí na čísla – výstup API musí mít čísla jako Node.
     private const INT = ['id', 'ticket_id', 'user_id', 'price_halere', 'amount_due_halere', 'return_late', 'no_catch', 'seized_by', 'cancelled_by',
@@ -265,6 +265,8 @@ final class Db
   totp_enabled_at $ts NULL,
   totp_last_step BIGINT NULL,
   totp_recovery TEXT NULL,
+  newsletter_at $ts NULL,
+  newsletter_token VARCHAR(64) NULL,
   created_at $ts NOT NULL,
   updated_at $ts NOT NULL,
   PRIMARY KEY  (id),
@@ -376,6 +378,8 @@ final class Db
   created_at $ts NOT NULL,
   updated_at $ts NOT NULL,
   deleted_at $ts NULL,
+  notify_pending TINYINT NOT NULL DEFAULT 0,
+  notified_at $ts NULL,
   PRIMARY KEY  (id),
   KEY date (date)
 ) $c;";

@@ -27,7 +27,10 @@ const GROUPS = [
   { id: "notices", label: "Upozornění správců", help: "žádosti „Jsem porybný“, zadržení, překročené limity, uzávěrka sezony, změna platebních údajů, obnova databáze, testovací režim",
     kinds: ["seizure_notice", "limit_exceeded", "season_report", "payment_settings_changed", "database_auto_restored", "warden_request", "test_mode_changed"] },
   { id: "bugs", label: "Hlášení chyb", help: "nahlášené chyby z webu (tlačítko s broukem) – přijdou všem adminům",
-    kinds: ["bug_report"] }
+    kinds: ["bug_report"] },
+  // Nepovinná: bez odesílatele web normálně běží, jen se rybářům neposílají novinky.
+  { id: "newsletter", label: "Newsletter", help: "novinky pro rybáře, kteří si je v účtu zapnuli – oznámení o zarybnění (nepovinné)", optional: true,
+    kinds: ["stocking_news"] }
 ];
 const groupOf = (kind) => (GROUPS.find((g) => g.kinds.includes(kind)) || GROUPS[0]).id;
 const MAX_RECIPIENTS = 10;
@@ -36,10 +39,10 @@ const metaValue = (db, key) => db.prepare("SELECT value FROM meta WHERE key = ?"
 function noticeRecipients(db) {
   try { return (JSON.parse(metaValue(db, "email_notice_recipients") || "[]") || []).filter((e) => EMAIL_RE.test(e)); } catch { return []; }
 }
-// Co chybí k odesílání: skupiny bez ověřeného odesílatele, příp. "noticeRecipients".
-function mailMissing(db) {
+// Co chybí k odesílání: povinné skupiny bez ověřeného odesílatele, příp. "noticeRecipients"; s optional i nepovinné.
+function mailMissing(db, { optional = false } = {}) {
   const stored = JSON.parse(metaValue(db, "email_senders") || "{}");
-  const missing = GROUPS.filter((g) => !(stored[g.id] && db.prepare("SELECT 1 FROM email_accounts WHERE id = ? AND deleted_at IS NULL AND verified_at IS NOT NULL").get(Number(stored[g.id])))).map((g) => g.id);
+  const missing = GROUPS.filter((g) => optional || !g.optional).filter((g) => !(stored[g.id] && db.prepare("SELECT 1 FROM email_accounts WHERE id = ? AND deleted_at IS NULL AND verified_at IS NOT NULL").get(Number(stored[g.id])))).map((g) => g.id);
   if (!noticeRecipients(db).length) missing.push("noticeRecipients");
   return missing;
 }
@@ -104,7 +107,7 @@ function createMailAccounts({ db, config, dataDir, mailer }) {
     const accounts = db.prepare("SELECT * FROM email_accounts WHERE deleted_at IS NULL ORDER BY label, id").all().map(shape);
     const missing = mailMissing(db);
     return {
-      accounts, senders: senders(), noticeRecipients: noticeRecipients(db), groups: GROUPS.map(({ id, label, help }) => ({ id, label, help })),
+      accounts, senders: senders(), noticeRecipients: noticeRecipients(db), groups: GROUPS.map(({ id, label, help, optional = false }) => ({ id, label, help, optional })),
       ready: missing.length === 0, missing, delivery: mailer.delivery, canEdit: rolesOf(actor).includes("admin")
     };
   }

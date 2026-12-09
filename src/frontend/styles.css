@@ -219,6 +219,7 @@ input.invalid{border-color:#c04438!important;background:#fff7f6}
 .info-tip::after{content:attr(data-tip);position:absolute;z-index:20;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);width:min(300px,80vw);padding:10px 12px;border-radius:8px;background:#26313a;color:#fff;font:400 12px/1.45 inherit;font-family:inherit;font-style:normal;text-align:left;box-shadow:0 6px 18px rgba(0,0,0,.18);opacity:0;visibility:hidden;transition:opacity .15s;pointer-events:none}
 .info-tip:hover::after,.info-tip:focus::after{opacity:1;visibility:visible}
 .warden-label{align-items:center;margin:4px 0 12px}
+.newsletter-check{margin:4px 0 16px;align-items:flex-start}.newsletter-check input{margin-top:3px}.stock-notify{margin:0 0 18px}.stock-notify .settings-check{margin:0;align-items:flex-start}.stock-notify .settings-check input{margin-top:3px}.stock-notify small{display:block;margin:4px 0 0 26px}
 .warden-box{border-top:1px solid var(--line);margin-top:20px;padding-top:16px}
 .warden-box form{margin-top:10px}
 .warden-state{display:flex;gap:8px;align-items:flex-start;margin:0;background:#fff8e9;border:1px solid #efd9ad;color:#6b542d;border-radius:8px;padding:10px 12px;font-size:13px}

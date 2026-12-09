@@ -89,7 +89,8 @@ function buildContext({ dataDir, test = false, payments = "fake" }) {
   const backups = createBackups({ db, dataDir, onRestored: () => settings.reload() });
   if (db.autoRestored) accounts.notifyAutoRestore(db.autoRestored);
   reports.onSeasonReport((report) => backups.afterSeasonReport(report)); // trvalá záloha po každé uzávěrce
-  service.addJob("seasons", () => reports.closeSeasons()); // automatická uzávěrka po skončení sezony
+  service.addJob("seasons", () => reports.closeSeasons());
+  service.addJob("stockingNews", () => reports.notifyStocking()); // oznámení zarybnění odběratelům novinek // automatická uzávěrka po skončení sezony
   service.addJob("backups", () => backups.daily()); // denní záloha během sezony (drží se 2)
   const retention = createRetention({ db, config, backups });
   service.addJob("retention", () => retention.run()); // GDPR: anonymizace a mazání po uplynutí lhůt
@@ -131,11 +132,15 @@ function healthView(user) {
   const issues = [];
   const add = (section, message) => issues.push({ section, message });
   if (!ctx.operations.listSeasons().seasons.some((s) => s.state === "open" || s.state === "upcoming")) add("seasons", "Není otevřená ani naplánovaná žádná sezona – místenky nejdou koupit.");
+  // Informování rybářů o zarybnění bez odesílatele skupiny Newsletter: e-maily by čekaly ve frontě.
+  const newsletterMissing = ctx.config.stockingPolicy?.notifyAnglers === true && mailMissing(ctx.db, { optional: true }).includes("newsletter");
+  if (newsletterMissing) add("stocking", "Informování rybářů o zarybnění je zapnuté, ale skupina e-mailů Newsletter nemá odesílatele – admin ho nastaví v Admin → Emailoví klienti.");
   if (admin) {
     const missing = mailMissing(ctx.db);
     const groups = MAIL_GROUPS.filter((g) => missing.includes(g.id)).map((g) => g.label);
     if (groups.length) add("email", `Chybí ověřený odesílatel e-mailů: ${groups.join(", ")} – tyto e-maily se neodešlou.`);
     if (missing.includes("noticeRecipients")) add("email", "Chybí příjemci upozornění správcům.");
+    if (newsletterMissing) add("email", "Skupina Newsletter nemá ověřeného odesílatele, ale informování rybářů o zarybnění je zapnuté.");
     // Bankovní spojení té databáze, která teď běží (provoz, nebo testovací režim – každý má své).
     const where = ctx.test ? "testovacím režimu" : "";
     if (accountUnset(ctx.config.payment)) add("bank", ctx.test ? "Testovací Bankovní spojení nemá vyplněný účet – testovací platby nemají kam přijít." : "Není vyplněný bankovní účet – rybáři nemají kam platit.");
@@ -228,7 +233,7 @@ const clearCookie = { "Set-Cookie": `${SESSION_COOKIE}=; Max-Age=0; ${cookieAttr
 // Další pole výsledku (záložní kódy z průvodce) jdou do odpovědi, token relace jen do cookie.
 const sendLogin = (res, { user, session, ...extra }) => send(res, 200, { user, csrf: session.csrf, ...extra }, sessionCookie(session));
 // Endpointy, které relaci vytvářejí nebo ji nepotřebují (bez kontroly CSRF).
-const CSRF_EXEMPT = new Set(["/api/auth/login", "/api/auth/register", "/api/auth/verify", "/api/auth/magic-link", "/api/auth/magic", "/api/auth/password-reset", "/api/auth/password-reset/confirm", "/api/auth/email/confirm", "/api/jobs/run", "/api/setup", "/api/setup/2fa", "/api/requests/view", "/api/requests/decide"]);
+const CSRF_EXEMPT = new Set(["/api/auth/login", "/api/auth/register", "/api/auth/verify", "/api/auth/magic-link", "/api/auth/magic", "/api/auth/password-reset", "/api/auth/password-reset/confirm", "/api/auth/email/confirm", "/api/newsletter/unsubscribe", "/api/jobs/run", "/api/setup", "/api/setup/2fa", "/api/requests/view", "/api/requests/decide"]);
 
 const credentialsOf = (req) => ({ token: req.headers["x-mistenka-token"] || "", memberId: req.headers["x-mistenka-member-id"] || "" });
 
@@ -314,6 +319,7 @@ async function handleApi(req, res, url, ip) {
   // ---------- účty ----------
   // Stránkování seznamů správy (výchozí a nejvyšší počet určuje seznam).
   const page = () => ({ limit: url.searchParams.get("limit"), offset: url.searchParams.get("offset") });
+  if (pathname === "/api/newsletter/unsubscribe" && method === "POST") return send(res, 200, accounts.unsubscribeNewsletter(await readBody(req)));
   if (pathname === "/api/auth/me" && method === "GET") return send(res, 200, accounts.me(ctx));
   if (pathname.startsWith("/api/auth/") && method === "POST") {
     const action = pathname.slice("/api/auth/".length);

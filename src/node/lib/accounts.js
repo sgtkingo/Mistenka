@@ -54,6 +54,7 @@ function createAccounts({ db, config, appUrl }) {
       hasPassword: Boolean(user.password_hash),
       twoFactor: Boolean(user.totp_enabled_at),
       recoveryCodesLeft: user.totp_enabled_at ? recoveryHashes(user).length : null,
+      newsletter: Boolean(user.newsletter_at), // odběr novinek (zarybnění)
       mfaRequired: mfaRequired(user),
       wardenRequest: latestWardenRequest(user.id),
       createdAt: user.created_at
@@ -214,11 +215,25 @@ function createAccounts({ db, config, appUrl }) {
           .run(email, hash, firstName, lastName, birthDate, memberId, now, now);
         user = userById(Number(result.lastInsertRowid));
       }
+      setNewsletter(user, input.newsletter === true);
       db.prepare("DELETE FROM warden_requests WHERE user_id = ? AND status = 'unverified'").run(user.id);
       if (input.wardenRequest === true) db.prepare("INSERT INTO warden_requests (user_id, status, created_at) VALUES (?, 'unverified', ?)").run(user.id, now);
       sendVerification(user);
       return { sent: true };
     });
+  }
+
+  // Odběr novinek: souhlas s časem (newsletter_at) a token pro odhlášení odkazem z e-mailu (zůstává i po odhlášení).
+  function setNewsletter(user, on) {
+    if (on === Boolean(user.newsletter_at)) return;
+    db.prepare("UPDATE users SET newsletter_at = ?, newsletter_token = COALESCE(newsletter_token, ?) WHERE id = ?").run(on ? iso(time.now()) : null, sec.randomToken(), user.id);
+  }
+  // Odhlášení odkazem z e-mailu (bez přihlášení); neplatný token = stejná odpověď (nic se neprozradí).
+  function unsubscribeNewsletter({ token } = {}) {
+    const value = String(token || "");
+    if (!/^[A-Za-z0-9_-]{20,100}$/.test(value)) throw new ApiError(400, "invalid_token", "Odkaz pro odhlášení je neplatný.");
+    db.prepare("UPDATE users SET newsletter_at = NULL WHERE newsletter_token = ?").run(value);
+    return { unsubscribed: true };
   }
 
   function verifyEmail({ token } = {}) {
@@ -310,6 +325,7 @@ function createAccounts({ db, config, appUrl }) {
       if (memberId) ensureMemberIdFree(memberId, user.id);
       db.prepare("UPDATE users SET first_name = ?, last_name = ?, birth_date = ?, member_id = ?, updated_at = ? WHERE id = ?")
         .run(firstName, lastName, birthDate, memberId, iso(time.now()), user.id);
+      if (typeof input.newsletter === "boolean") setNewsletter(user, input.newsletter);
       let emailChangePending = null;
       if (email !== user.email) {
         if (userByEmail(email)) throw new ApiError(409, "email_taken", "Tento e-mail už používá jiný účet.");
@@ -682,7 +698,7 @@ function createAccounts({ db, config, appUrl }) {
   }
 
   return {
-    resolveSession, register, verifyEmail, login, requestMagicLink, magicLogin, requestPasswordReset, resetPassword, logout,
+    resolveSession, register, unsubscribeNewsletter, verifyEmail, login, requestMagicLink, magicLogin, requestPasswordReset, resetPassword, logout,
     me, updateProfile, confirmEmailChange, changePassword, deleteAccount, twoFactorSetup, twoFactorEnable, twoFactorDisable, twoFactorRecoveryCodes,
     listUsers, setRoles, inviteStaff, requireWarden, requireManager, requireAdmin, listAudit, confirmOtp, notifyAutoRestore, notifyTestMode, forceRoles, cleanup, requireUser,
     setupStatus, createSetupToken, setupTwoFactor, completeSetup,

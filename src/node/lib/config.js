@@ -113,6 +113,9 @@ function buildConfig(rawInput, speciesDocs, mapDocs = {}) {
   config.statsPolicy = { community: true, ...(config.statsPolicy || {}) };
   if (typeof config.statsPolicy.community !== "boolean") fail("statsPolicy.community musí být true/false");
   // Kontrola porybným: „Místenky člena“ (místenky téhož čísla legitimace v týdnu a měsíci) – výchozí vypnuto.
+  // Zarybnění: automaticky informovat rybáře s odběrem novinek (Hospodaření → Zarybnění).
+  config.stockingPolicy = { notifyAnglers: false, ...(config.stockingPolicy || {}) };
+  if (typeof config.stockingPolicy.notifyAnglers !== "boolean") fail("stockingPolicy.notifyAnglers musí být true/false");
   config.checkPolicy = { memberHistory: false, ...(config.checkPolicy || {}) };
   if (typeof config.checkPolicy.memberHistory !== "boolean") fail("checkPolicy.memberHistory musí být true/false");
   // Automatická blokace po opakovaném porušení limitů (0 = vypnuto).

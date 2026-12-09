@@ -91,7 +91,7 @@ qs("#registerForm").addEventListener("submit", (event) => {
     const memberId = normalizeMemberId(qs("#regMemberId").value);
     const body = {
       firstName: qs("#regFirstName").value.trim(), lastName: qs("#regLastName").value.trim(), birthDate: parseCzDate(qs("#regBirthDate").value),
-      memberId, email: qs("#regEmail").value.trim(), password: qs("#regPassword").value || undefined, consent: qs("#regConsent").checked, wardenRequest: qs("#regWarden").checked || undefined
+      memberId, email: qs("#regEmail").value.trim(), password: qs("#regPassword").value || undefined, consent: qs("#regConsent").checked, newsletter: qs("#regNewsletter").checked || undefined, wardenRequest: qs("#regWarden").checked || undefined
     };
     if (!body.firstName || !body.lastName || !body.email) return message("Vyplňte jméno, příjmení a e-mail.", "warning");
     if (!body.birthDate) return message("Zadejte datum narození ve tvaru den.měsíc.rok, např. 3.2.1988.", "warning");
@@ -132,10 +132,10 @@ qs("#magicOtpForm").addEventListener("submit", (event) => {
   });
 });
 
-// Odkazy z e-mailů: #verify=, #login=, #reset=, #email= (token ve fragmentu se neposílá serveru ani do logů).
+// Odkazy z e-mailů: #verify=, #login=, #reset=, #email=, #newsletter-off= (token ve fragmentu se neposílá serveru ani do logů).
 async function handleLinkFragment() {
   const params = new URLSearchParams(location.hash.slice(1));
-  const [kind] = ["verify", "login", "reset", "invite", "email"].filter((key) => params.get(key));
+  const [kind] = ["verify", "login", "reset", "invite", "email", "newsletter-off"].filter((key) => params.get(key));
   if (!kind) return false;
   const token = params.get(kind);
   history.replaceState(null, "", location.pathname + location.search);
@@ -158,6 +158,12 @@ async function handleLinkFragment() {
         qs("#resetIntro").textContent = "Byli jste pozváni do správy Místenky. Nastavte si heslo – pak se přihlásíte e-mailem a tímto heslem.";
       }
       return true;
+    }
+    // Odhlášení novinek odkazem z e-mailu – jen po načtení stránky (automatické kontroly odkazů v poště nic neodhlásí).
+    if (kind === "newsletter-off") {
+      await api("/newsletter/unsubscribe", { method: "POST", body: { token } });
+      showToast("Odběr novinek je zrušený. Znovu ho zapnete v účtu.", "success");
+      return false;
     }
     if (kind === "email") {
       await api("/auth/email/confirm", { method: "POST", body: { token } });
@@ -195,6 +201,7 @@ function renderAccount() {
   qs("#pBirthDate").value = formatCzDate(user.birthDate);
   qs("#pMemberId").value = user.memberId;
   qs("#pEmail").value = user.email;
+  qs("#pNewsletter").checked = Boolean(user.newsletter);
   renderWardenBox();
   // Účet správce nemusí mít rybářské údaje (číslo legitimace, datum narození).
   qsa(".staff-optional").forEach((el) => el.classList.toggle("hidden", !isStaff(user)));
@@ -369,7 +376,7 @@ qs("#profileForm").addEventListener("submit", (event) => {
     const birthDate = birthRaw ? parseCzDate(birthRaw) : "";
     if ((birthRaw || !isStaff(user)) && !birthDate) return showToast("Zadejte datum narození ve tvaru den.měsíc.rok, např. 3.2.1988.", "warning");
     try {
-      const result = await api("/me", { method: "PATCH", body: { firstName: qs("#pFirstName").value.trim(), lastName: qs("#pLastName").value.trim(), birthDate, memberId: normalizeMemberId(qs("#pMemberId").value), email: qs("#pEmail").value.trim() } });
+      const result = await api("/me", { method: "PATCH", body: { firstName: qs("#pFirstName").value.trim(), lastName: qs("#pLastName").value.trim(), birthDate, memberId: normalizeMemberId(qs("#pMemberId").value), email: qs("#pEmail").value.trim(), newsletter: qs("#pNewsletter").checked } });
       user = result.user;
       setSessionUser(user);
       renderAccount();

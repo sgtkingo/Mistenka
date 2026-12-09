@@ -346,6 +346,30 @@ final class Emails
         );
     }
 
+    // ---------- novinky: zarybnění (odběratelům, skupina Newsletter) ----------
+    private const AGE_LABELS = ['0' => '0 (roček)', '1' => '1 (jednoletá)', '2' => '2 (dvouletá)', '3' => '3 (tříletá)', '4' => '4 (čtyřletá)'];
+
+    // items: [{ date, revir, subdistrict, species, ageClass, kg, pieces }] – bez ceny, dodavatele a poznámky.
+    public static function stockingNews(array $config, array $x): array
+    {
+        $cz = fn($n) => str_replace('.', ',', Js::str($n));
+        $amount = fn($s) => implode(' · ', array_filter([$s['kg'] !== null ? $cz($s['kg']) . ' kg' : '', $s['pieces'] !== null ? $s['pieces'] . ' ks' : '']));
+        $rows = array_map(fn($s) => [
+            self::czDate($s['date']) . ' · ' . $s['revir'] . ($s['subdistrict'] ? ", {$s['subdistrict']}" : ''),
+            $s['species'] . ($s['ageClass'] ? ', ' . (self::AGE_LABELS[$s['ageClass']] ?? $s['ageClass']) : '') . ' – ' . $amount($s),
+        ], $x['items']);
+        $revirs = array_values(array_unique(array_map(fn($s) => $s['revir'], $x['items'])));
+        $species = array_values(array_unique(array_map(fn($s) => Js::lower($s['species']), $x['items'])));
+        $outro = 'Tento e-mail dostáváte, protože jste si v účtu Místenky zapnuli novinky.';
+        $c = self::C;
+        return self::mail(
+            'Zarybnění: ' . (count($revirs) === 1 ? $revirs[0] : count($revirs) . ' revíry') . ' – ' . implode(', ', array_slice($species, 0, 3)) . (count($species) > 3 ? ' …' : ''),
+            self::layout($config, 'success', 'Nové zarybnění', '<p>Hospodář organizace zapsal nové zarybnění:</p>' . self::table($rows) . self::button($x['appUrl'], 'Koupit místenku')
+                . '<p style="margin:0;font-size:13px;color:' . $c['muted'] . '">' . self::esc($outro) . ' <a href="' . self::esc($x['unsubscribe']) . '" style="color:' . $c['muted'] . '">Odhlásit odběr</a></p>', '', implode('; ', array_column($rows, 1))),
+            self::text(array_merge(['Hospodář organizace zapsal nové zarybnění:'], self::rowsText($rows), ['', "Koupit místenku: {$x['appUrl']}", '', $outro, "Odhlásit odběr: {$x['unsubscribe']}"]))
+        );
+    }
+
     // Testovací režim zapnut / vypnut (všem adminům, z provozu).
     public static function testModeChanged(array $config, array $x): array
     {
