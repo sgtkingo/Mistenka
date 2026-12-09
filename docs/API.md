@@ -261,6 +261,7 @@ Dokud neexistuje žádný admin, server při startu vypíše do konzole jednorá
 | `POST /auth/email/confirm` | `{ token }` | `{ user }`; `409 email_taken` |
 | `POST /auth/logout` | – | `{ ok: true }`, smaže cookie |
 | `PATCH /me` 👤 | `{ firstName?, lastName?, birthDate?, memberId?, email?, newsletter? }` | `{ user, emailChangePending }` – nový e-mail se změní až po potvrzení odkazem; `newsletter` zapne / vypne odběr novinek (čas souhlasu se ukládá); `409 member_id_taken`, `email_taken` |
+| `POST /newsletter/subscribe` | `{ token }` (z pozvánky `account.html#newsletter-on=<token>`; stránka se nejdřív zeptá na potvrzení; bez přihlášení a CSRF) | `{ subscribed: true }` – zapne odběr (souhlas s časem) jen u účtu s ověřeným e-mailem; neznámý token vrátí totéž; `400 invalid_token` |
 | `POST /newsletter/unsubscribe` | `{ token }` (z odkazu `account.html#newsletter-off=<token>` v e-mailu s novinkami; bez přihlášení a CSRF) | `{ unsubscribed: true }` – odhlásí odběr novinek; neznámý token vrátí totéž (nic se neprozradí); `400 invalid_token` |
 | `PUT /me/password` 👤 | `{ currentPassword, newPassword }` (`currentPassword` jen pokud účet heslo má) | `{ user }`; `400 wrong_password`; odhlásí ostatní relace |
 | `POST /me/delete` 👤 | `{ confirm: true, password? }` | `{ deleted: true }` + smaže cookie; místenky zůstanou bez vazby na účet; `400 confirm_required`, `wrong_password`; `409 last_admin` |
@@ -330,7 +331,7 @@ Portál → **Admin → Emailoví klienti**. Organizace může mít víc poštov
 | `accounts` – Účty | `account_verify`, `account_exists`, `magic_link`, `password_reset`, `email_change`, `staff_invite`, `account_deleted`, `recovery_code_used`, `warden_request_approved`, `warden_request_rejected` |
 | `notices` – Upozornění správců | `warden_request`, `seizure_notice`, `limit_exceeded`, `season_report`, `payment_settings_changed`, `database_auto_restored` |
 | `bugs` – Hlášení chyb | `bug_report` (všem adminům) |
-| `newsletter` – Newsletter (**nepovinná**: bez odesílatele web běží, `missing` ji neuvádí) | `stocking_news` – oznámení zarybnění odběratelům novinek |
+| `newsletter` – Newsletter (**nepovinná**: bez odesílatele web běží, `missing` ji neuvádí) | `stocking_news` – oznámení zarybnění odběratelům novinek; `newsletter_invite` – pozvánka k odběru |
 
 - Účty zakládá, upravuje, testuje a maže **jen admin**; odesílatele skupin může vybrat správce i admin (API), v UI je sekce jen pro admina.
 - Odesílatelem skupiny může být jen **ověřený** účet = úspěšně odeslaný testovací e-mail. Změna adresy odesílatele, serveru, portu, šifrování, přihlašovacího jména nebo hesla ověření zruší; neověřený přiřazený účet se nepoužije, dokud ho admin znovu neotestuje.
@@ -343,6 +344,8 @@ Portál → **Admin → Emailoví klienti**. Organizace může mít víc poštov
 | Endpoint | Tělo | Odpověď / chyby |
 | --- | --- | --- |
 | `GET /manage/email/accounts` 🛠 | – | `{ accounts: [<EmailAccount>], senders: { tickets, accounts, notices }, noticeRecipients: [e-mail], groups: [{ id, label, help, optional }], ready, missing: [..], delivery: "smtp" \| "file", canEdit }` |
+| `GET /manage/newsletter` 🛡 admin | – | `{ subscribers, candidates, lastInvite: { at, by, count } \| null, nextInviteAt, senderReady }` – `candidates` = účty s ověřeným e-mailem bez odběru |
+| `POST /manage/newsletter/invite` 🛡 admin | `{ otp }` (2FA nebo záložní kód) | stav jako výše + `queued` – každému kandidátovi e-mail `newsletter_invite` s odkazem na zapnutí; odběr se zapne až jeho potvrzením. Jednou za 180 dní; audit `newsletter_invite_sent`; `409 newsletter_sender_missing`, `invite_too_soon`; `400 invalid_otp` |
 | `POST /manage/email/accounts` 🛠 (jen admin) | `{ label?, fromEmail, fromName?, host, port, encryption: "ssl" \| "tls" \| "none", username?, password? }` | `201 { account }`; `400 invalid_email`, `invalid_host`, `invalid_port`, `invalid_encryption`, `invalid_label`; `403 forbidden_role` |
 | `PUT /manage/email/accounts/{id}` 🛠 (jen admin) | totéž | `{ account }`; `404` |
 | `DELETE /manage/email/accounts/{id}` 🛠 (jen admin) | – | `{ deleted: true }`; skupiny, které účet používaly, zůstanou bez odesílatele |

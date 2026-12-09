@@ -132,10 +132,10 @@ qs("#magicOtpForm").addEventListener("submit", (event) => {
   });
 });
 
-// Odkazy z e-mailů: #verify=, #login=, #reset=, #email=, #newsletter-off= (token ve fragmentu se neposílá serveru ani do logů).
+// Odkazy z e-mailů: #verify=, #login=, #reset=, #email=, #newsletter-on=, #newsletter-off= (token ve fragmentu se neposílá serveru ani do logů).
 async function handleLinkFragment() {
   const params = new URLSearchParams(location.hash.slice(1));
-  const [kind] = ["verify", "login", "reset", "invite", "email", "newsletter-off"].filter((key) => params.get(key));
+  const [kind] = ["verify", "login", "reset", "invite", "email", "newsletter-on", "newsletter-off"].filter((key) => params.get(key));
   if (!kind) return false;
   const token = params.get(kind);
   history.replaceState(null, "", location.pathname + location.search);
@@ -160,6 +160,14 @@ async function handleLinkFragment() {
       return true;
     }
     // Odhlášení novinek odkazem z e-mailu – jen po načtení stránky (automatické kontroly odkazů v poště nic neodhlásí).
+    // Pozvánka k odběru: zapnutí rybář potvrdí (souhlas), automatické kontroly odkazů v poště nic nezapnou.
+    if (kind === "newsletter-on") {
+      if (window.confirm("Zapnout odběr novinek z Místenky? Budeme vám posílat e-mail, když hospodář nasadí ryby do revíru. Odhlásit se můžete kdykoli v účtu nebo odkazem v e-mailu.")) {
+        await api("/newsletter/subscribe", { method: "POST", body: { token } });
+        showToast("Odběr novinek je zapnutý. Děkujeme!", "success");
+      }
+      return false;
+    }
     if (kind === "newsletter-off") {
       await api("/newsletter/unsubscribe", { method: "POST", body: { token } });
       showToast("Odběr novinek je zrušený. Znovu ho zapnete v účtu.", "success");

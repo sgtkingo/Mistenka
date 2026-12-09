@@ -276,6 +276,17 @@ function stockingNews(config, { items, appUrl, unsubscribe }) {
   };
 }
 
+// Jednorázová pozvánka k odběru novinek (rozesílá admin; zapnutí potvrdí rybář na webu).
+function newsletterInvite(config, { link }) {
+  const intro = "Místenka nově umí posílat novinky e-mailem – třeba když hospodář nasadí ryby do revíru (revír, datum, druh a množství).";
+  const outro = "Pokud novinky nechcete, nic nedělejte – odběr se bez vašeho potvrzení nezapne a další pozvánku nepošleme dřív než za půl roku. Zapnuté novinky vypnete kdykoli v účtu nebo odkazem v e-mailu.";
+  return {
+    subject: "Chcete dostávat novinky o zarybnění?",
+    html: layout(config, "info", "Chcete dostávat novinky?", `<p>${esc(intro)}</p>${button(link, "Zapnout novinky")}${noteBox(outro)}`, "", { preheader: "Novinky o zarybnění revíru e-mailem – zapnete jedním kliknutím." }),
+    text: textBlock([intro, "", `Zapnout novinky: ${link}`, "", outro])
+  };
+}
+
 // ---------- žádost „Jsem porybný“ ----------
 function wardenRequest(config, { name, email, memberId, note, links }) {
   const rows = [["Žadatel", name], ["E-mail", email], ["Č. legitimace", memberId || "—"], ...(note ? [["Poznámka", note]] : [])];
@@ -338,7 +349,7 @@ function createFileMailer(dir) {
   };
 }
 
-const TEMPLATES = { bugReport, paymentInstructions, ticketIssued, returnReminder, ticketClosed, ticketSeized, seizureNotice, limitExceeded, memberBlocked, closureNotice, ticketCancelled, catchesCorrected, paymentSettingsChanged, seasonReport, databaseAutoRestored, testModeChanged, accountVerify, accountExists, magicLink, passwordReset, emailChange, staffInvite, accountDeleted, recoveryCodeUsed, wardenRequest, wardenRequestDecided, stockingNews };
+const TEMPLATES = { bugReport, paymentInstructions, ticketIssued, returnReminder, ticketClosed, ticketSeized, seizureNotice, limitExceeded, memberBlocked, closureNotice, ticketCancelled, catchesCorrected, paymentSettingsChanged, seasonReport, databaseAutoRestored, testModeChanged, accountVerify, accountExists, magicLink, passwordReset, emailChange, staffInvite, accountDeleted, recoveryCodeUsed, wardenRequest, wardenRequestDecided, stockingNews, newsletterInvite };
 // V testovacím režimu doplní „[TEST]“ do předmětu a varování do textové verze (HTML ho má z layoutu).
 const withTestNote = (fn) => (config, ...args) => {
   const mail = fn(config, ...args);

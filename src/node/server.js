@@ -233,7 +233,7 @@ const clearCookie = { "Set-Cookie": `${SESSION_COOKIE}=; Max-Age=0; ${cookieAttr
 // Další pole výsledku (záložní kódy z průvodce) jdou do odpovědi, token relace jen do cookie.
 const sendLogin = (res, { user, session, ...extra }) => send(res, 200, { user, csrf: session.csrf, ...extra }, sessionCookie(session));
 // Endpointy, které relaci vytvářejí nebo ji nepotřebují (bez kontroly CSRF).
-const CSRF_EXEMPT = new Set(["/api/auth/login", "/api/auth/register", "/api/auth/verify", "/api/auth/magic-link", "/api/auth/magic", "/api/auth/password-reset", "/api/auth/password-reset/confirm", "/api/auth/email/confirm", "/api/newsletter/unsubscribe", "/api/jobs/run", "/api/setup", "/api/setup/2fa", "/api/requests/view", "/api/requests/decide"]);
+const CSRF_EXEMPT = new Set(["/api/auth/login", "/api/auth/register", "/api/auth/verify", "/api/auth/magic-link", "/api/auth/magic", "/api/auth/password-reset", "/api/auth/password-reset/confirm", "/api/auth/email/confirm", "/api/newsletter/unsubscribe", "/api/newsletter/subscribe", "/api/jobs/run", "/api/setup", "/api/setup/2fa", "/api/requests/view", "/api/requests/decide"]);
 
 const credentialsOf = (req) => ({ token: req.headers["x-mistenka-token"] || "", memberId: req.headers["x-mistenka-member-id"] || "" });
 
@@ -319,6 +319,10 @@ async function handleApi(req, res, url, ip) {
   // ---------- účty ----------
   // Stránkování seznamů správy (výchozí a nejvyšší počet určuje seznam).
   const page = () => ({ limit: url.searchParams.get("limit"), offset: url.searchParams.get("offset") });
+  if (pathname === "/api/newsletter/subscribe" && method === "POST") return send(res, 200, accounts.subscribeNewsletter(await readBody(req)));
+  // Pozvánka k odběru novinek (jen admin; rozeslání s kódem 2FA).
+  if (pathname === "/api/manage/newsletter" && method === "GET") return send(res, 200, accounts.newsletterStatus(ctx));
+  if (pathname === "/api/manage/newsletter/invite" && method === "POST") return send(res, 200, accounts.sendNewsletterInvite(ctx, await readBody(req)));
   if (pathname === "/api/newsletter/unsubscribe" && method === "POST") return send(res, 200, accounts.unsubscribeNewsletter(await readBody(req)));
   if (pathname === "/api/auth/me" && method === "GET") return send(res, 200, accounts.me(ctx));
   if (pathname.startsWith("/api/auth/") && method === "POST") {

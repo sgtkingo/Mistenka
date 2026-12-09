@@ -4,7 +4,7 @@
 const { transaction, serviceLaunched, seasonOpen } = require("./db");
 const time = require("./time");
 const emails = require("./emails");
-const { noticeRecipients } = require("./mail-accounts");
+const { noticeRecipients, mailMissing } = require("./mail-accounts");
 const sec = require("./security");
 const { paging, ApiError, normalizeEmail, validEmail, validMemberId, validName, validBirthDate } = require("./validate");
 
@@ -234,6 +234,46 @@ function createAccounts({ db, config, appUrl }) {
     if (!/^[A-Za-z0-9_-]{20,100}$/.test(value)) throw new ApiError(400, "invalid_token", "Odkaz pro odhlášení je neplatný.");
     db.prepare("UPDATE users SET newsletter_at = NULL WHERE newsletter_token = ?").run(value);
     return { unsubscribed: true };
+  }
+
+  // Zapnutí odběru odkazem z pozvánky (bez přihlášení; rybář ho na webu potvrdí). Neplatný token = stejná odpověď.
+  function subscribeNewsletter({ token } = {}) {
+    const value = String(token || "");
+    if (!/^[A-Za-z0-9_-]{20,100}$/.test(value)) throw new ApiError(400, "invalid_token", "Odkaz je neplatný.");
+    db.prepare("UPDATE users SET newsletter_at = ? WHERE newsletter_token = ? AND newsletter_at IS NULL AND email_verified_at IS NOT NULL").run(iso(time.now()), value);
+    return { subscribed: true };
+  }
+  // Pozvánka k odběru: jednorázově všem účtům s ověřeným e-mailem bez odběru, nejdřív za 180 dní znovu.
+  const INVITE_DAYS = 180;
+  const inviteCandidates = () => db.prepare("SELECT id, email, newsletter_token FROM users WHERE email_verified_at IS NOT NULL AND newsletter_at IS NULL ORDER BY id").all();
+  function newsletterStatus(ctx) {
+    requireAdmin(ctx);
+    let last = null;
+    try { last = JSON.parse(metaGet("newsletter_invite") || "null"); } catch { last = null; }
+    return {
+      subscribers: db.prepare("SELECT COUNT(*) AS n FROM users WHERE newsletter_at IS NOT NULL AND email_verified_at IS NOT NULL").get().n,
+      candidates: inviteCandidates().length, lastInvite: last,
+      nextInviteAt: last ? iso(new Date(Date.parse(last.at) + INVITE_DAYS * 86400000)) : null,
+      senderReady: !mailMissing(db, { optional: true }).includes("newsletter")
+    };
+  }
+  function sendNewsletterInvite(ctx, { otp } = {}) {
+    const actor = confirmOtp(ctx, otp);
+    const status = newsletterStatus(ctx);
+    if (!status.senderReady) throw new ApiError(409, "newsletter_sender_missing", "Skupina e-mailů Newsletter nemá ověřeného odesílatele – nastavte ho nahoře v Odesílatelé podle druhu e-mailu.");
+    if (status.nextInviteAt && status.nextInviteAt > iso(time.now())) throw new ApiError(409, "invite_too_soon", `Pozvánka už byla rozeslána – další jde poslat od ${new Date(status.nextInviteAt).toLocaleDateString("cs-CZ", { timeZone: "Europe/Prague" })}.`);
+    return transaction(db, () => {
+      const list = inviteCandidates();
+      for (const user of list) {
+        let token = user.newsletter_token;
+        if (!token) { token = sec.randomToken(); db.prepare("UPDATE users SET newsletter_token = ? WHERE id = ?").run(token, user.id); }
+        queueEmail(user.email, "newsletter_invite", emails.newsletterInvite(config, { link: `${appUrl}/account.html#newsletter-on=${token}` }));
+      }
+      const by = `${actor.first_name} ${actor.last_name}`.trim() || actor.email;
+      metaSet("newsletter_invite", JSON.stringify({ at: iso(time.now()), by, count: list.length }));
+      audit(actor.id, "newsletter_invite_sent", "newsletter", null, { recipients: list.length });
+      return { ...newsletterStatus(ctx), queued: list.length };
+    });
   }
 
   function verifyEmail({ token } = {}) {
@@ -698,7 +738,7 @@ function createAccounts({ db, config, appUrl }) {
   }
 
   return {
-    resolveSession, register, unsubscribeNewsletter, verifyEmail, login, requestMagicLink, magicLogin, requestPasswordReset, resetPassword, logout,
+    resolveSession, register, unsubscribeNewsletter, subscribeNewsletter, newsletterStatus, sendNewsletterInvite, verifyEmail, login, requestMagicLink, magicLogin, requestPasswordReset, resetPassword, logout,
     me, updateProfile, confirmEmailChange, changePassword, deleteAccount, twoFactorSetup, twoFactorEnable, twoFactorDisable, twoFactorRecoveryCodes,
     listUsers, setRoles, inviteStaff, requireWarden, requireManager, requireAdmin, listAudit, confirmOtp, notifyAutoRestore, notifyTestMode, forceRoles, cleanup, requireUser,
     setupStatus, createSetupToken, setupTwoFactor, completeSetup,

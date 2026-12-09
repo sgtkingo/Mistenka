@@ -1141,7 +1141,7 @@ async function loadTesting() {
 const ACTION_LABELS = { test_mode_enabled: "zapnutí testovacího režimu", test_mode_disabled: "vypnutí testovacího režimu", test_mode_payments: "platby v testu", test_mode_reset: "nová testovací databáze", roles_changed: "změna rolí", roles_forced: "role (příkazová řádka)", staff_invited: "pozvání do správy", admin_setup: "založení admina", settings_changed: "nastavení", settings_imported: "import nastavení", ticket_seized: "zadržení místenky", ticket_cancelled: "zrušení místenky", ticket_created_manually: "ruční vystavení místenky", ticket_catches_corrected: "oprava úlovků", ticket_suspicion_cleared: "zrušení příznaku podezřelá",
   payment_resolved: "vyřešení platby", member_blocked: "blokace člena", member_blocked_auto: "automatická blokace", member_unblocked: "zrušení blokace", backup_created: "záloha", backup_deleted: "smazání zálohy", season_created: "sezona", season_updated: "úprava sezony", season_deleted: "smazání sezony",
   closure_created: "uzavření revíru", closure_deleted: "zrušení uzavření", announcement_created: "nová zpráva", announcement_updated: "úprava zprávy", announcement_deleted: "smazání zprávy", vouchers_created: "nové poukazy", voucher_voided: "zneplatnění poukazu",
-  stocking_created: "zarybnění", stocking_updated: "úprava zarybnění", stocking_news_sent: "oznámení zarybnění rybářům", stocking_deleted: "smazání zarybnění", stocking_budget_set: "rozpočet zarybnění", report_created: "uzávěrka", season_report_created: "uzávěrka sezony",
+  stocking_created: "zarybnění", stocking_updated: "úprava zarybnění", stocking_news_sent: "oznámení zarybnění rybářům", newsletter_invite_sent: "pozvánka k odběru novinek", stocking_deleted: "smazání zarybnění", stocking_budget_set: "rozpočet zarybnění", report_created: "uzávěrka", season_report_created: "uzávěrka sezony",
   account_verified: "ověření účtu", account_deleted: "smazání účtu", password_reset: "obnova hesla", password_changed: "změna hesla", email_changed: "změna e-mailu", two_factor_enabled: "zapnutí 2FA", two_factor_disabled: "vypnutí 2FA", recovery_code_used: "použití záložního kódu 2FA", recovery_codes_generated: "nové záložní kódy 2FA",
   email_account_created: "nový e-mailový účet", email_account_updated: "úprava e-mailového účtu", email_account_deleted: "smazání e-mailového účtu", email_account_verified: "ověření e-mailového účtu",
   email_account_verify_failed: "neúspěšný test e-mailového účtu", email_senders_changed: "odesílatelé e-mailů",
@@ -1156,6 +1156,32 @@ async function loadAudit() {
       <tr><td data-label="Kdy">${esc(czDateTime(e.at))}</td><td data-label="Kdo">${esc(e.actor)}</td><td data-label="Akce">${esc(ACTION_LABELS[e.action] || e.action)}</td><td data-label="Cíl">${esc([e.targetType, e.targetId].filter(Boolean).join(" "))}</td>
       <td data-label="Podrobnosti"><small class="muted-inline">${e.detail ? esc(JSON.stringify(e.detail).slice(0, 160)) : ""}</small></td></tr>`).join("")}</tbody></table>` : '<p class="muted">Žádné záznamy.</p>';
   } catch (error) { list.innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }
+}
+
+// ---------- pozvánka k odběru novinek (jen admin) ----------
+// Jednorázový e-mail účtům s ověřeným e-mailem bez odběru; odběr se zapne až potvrzením rybáře (souhlas).
+async function loadNewsletterInvite() {
+  const box = qs("#newsletterBox");
+  if (!box) return;
+  try {
+    const s = await api("/manage/newsletter");
+    const tooSoon = s.nextInviteAt && s.nextInviteAt > new Date().toISOString();
+    const blocked = !s.senderReady ? "Nejdřív vyberte odesílatele skupiny Newsletter (nahoře) a uložte." : tooSoon ? `Další pozvánku půjde poslat od ${esc(czDate(s.nextInviteAt.slice(0, 10)))}.` : !s.candidates ? "Všichni s ověřeným e-mailem už novinky odebírají." : "";
+    box.innerHTML = `<p class="field-help">Rybáři dostanou e-mail „Chcete dostávat novinky o zarybnění?“ s tlačítkem <b>Zapnout novinky</b>. Odběr se zapne až jejich potvrzením na webu – bez souhlasu nikomu nic dalšího nechodí. Pozvánku jde poslat jednou za půl roku.</p>
+      <dl class="github-facts"><div><dt>Odebírá novinky</dt><dd>${esc(s.subscribers)}</dd></div><div><dt>Pozvánku dostane</dt><dd>${esc(s.candidates)} ${s.candidates === 1 ? "účet" : s.candidates >= 2 && s.candidates <= 4 ? "účty" : "účtů"} s ověřeným e-mailem bez odběru</dd></div>
+      ${s.lastInvite ? `<div><dt>Naposledy</dt><dd>${esc(czDateTime(s.lastInvite.at))} · ${esc(s.lastInvite.by)} · ${esc(s.lastInvite.count)} ${s.lastInvite.count === 1 ? "e-mail" : s.lastInvite.count >= 2 && s.lastInvite.count <= 4 ? "e-maily" : "e-mailů"}</dd></div>` : ""}</dl>
+      ${blocked ? `<p class="field-help"><b>${blocked}</b></p>` : ""}
+      <button class="primary-button" type="button" id="sendInvite"${blocked ? " disabled" : ""}>Rozeslat pozvánku k odběru</button>`;
+    qs("#sendInvite").addEventListener("click", async (event) => {
+      if (!window.confirm(`Rozeslat pozvánku k odběru novinek ${s.candidates} ${s.candidates === 1 ? "účtu" : "účtům"}? Další půjde poslat až za půl roku.`)) return;
+      const otp = window.prompt("Kód z ověřovací aplikace (2FA), nebo záložní kód:");
+      if (otp === null) return;
+      event.currentTarget.disabled = true;
+      try { const r = await api("/manage/newsletter/invite", { method: "POST", body: { otp: otp.trim() } }); showToast(`Pozvánka zařazena k odeslání ${r.queued} ${r.queued === 1 ? "příjemci" : "příjemcům"} – odchází postupně během několika minut.`, "success"); }
+      catch (error) { showToast(error.message, "error"); }
+      loadNewsletterInvite();
+    });
+  } catch (error) { box.innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }
 }
 
 // ---------- e-mailoví klienti (SMTP účty) ----------
@@ -1185,6 +1211,7 @@ async function loadEmail() {
       <form id="senderForm" class="settings-form" novalidate>${groups.map(groupRow).join("")}
         <div class="email-group"><label class="field-label" for="noticeRecipients">Příjemci upozornění správcům</label><textarea id="noticeRecipients" rows="2" maxlength="2100" placeholder="spravce@…, predseda@…">${esc(noticeRecipients.join(", "))}</textarea><small class="muted-inline">Komu chodí upozornění: žádosti „Jsem porybný“, zadržení, překročené limity, uzávěrka sezony. Více adres oddělte čárkou (nejvýše 10).</small></div>
         <button class="primary-button" type="submit">Uložit odesílatele a příjemce</button></form>
+      ${canEdit ? '<h2 class="manage-h2">Pozvánka k odběru novinek</h2><div id="newsletterBox" class="newsletter-box"></div>' : ""}
       <h2 class="manage-h2">Poštovní účty</h2>
       ${canEdit ? `<details class="invite-box" id="accountBox"><summary>+ Přidat účet</summary>${accountForm()}</details>` : '<p class="field-help">Účty zakládá a ověřuje admin.</p>'}
       ${accounts.length ? `<table class="data-table"><thead><tr><th>Účet</th><th>Server</th><th>Stav</th><th>Používá se pro</th>${canEdit ? "<th></th>" : ""}</tr></thead><tbody>${accounts.map((a) => `
@@ -1202,6 +1229,7 @@ async function loadEmail() {
       loadEmail();
     }));
     if (!canEdit) return;
+    loadNewsletterInvite();
     const form = qs("#accountForm");
     form.addEventListener("submit", (event) => submitForm(event, async () => {
       const id = form.dataset.id;

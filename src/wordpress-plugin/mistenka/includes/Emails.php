@@ -370,6 +370,18 @@ final class Emails
         );
     }
 
+    // Jednorázová pozvánka k odběru novinek (rozesílá admin; zapnutí potvrdí rybář na webu).
+    public static function newsletterInvite(array $config, string $link): array
+    {
+        $intro = 'Místenka nově umí posílat novinky e-mailem – třeba když hospodář nasadí ryby do revíru (revír, datum, druh a množství).';
+        $outro = 'Pokud novinky nechcete, nic nedělejte – odběr se bez vašeho potvrzení nezapne a další pozvánku nepošleme dřív než za půl roku. Zapnuté novinky vypnete kdykoli v účtu nebo odkazem v e-mailu.';
+        return self::mail(
+            'Chcete dostávat novinky o zarybnění?',
+            self::layout($config, 'info', 'Chcete dostávat novinky?', '<p>' . self::esc($intro) . '</p>' . self::button($link, 'Zapnout novinky') . self::note($outro), '', 'Novinky o zarybnění revíru e-mailem – zapnete jedním kliknutím.'),
+            self::text([$intro, '', "Zapnout novinky: {$link}", '', $outro])
+        );
+    }
+
     // Testovací režim zapnut / vypnut (všem adminům, z provozu).
     public static function testModeChanged(array $config, array $x): array
     {

@@ -666,3 +666,4 @@ th .info-tip::after{bottom:auto;top:calc(100% + 8px);left:auto;right:-6px;transf
 .pager-gap{color:var(--muted);padding:0 2px}
 @media(max-width:560px){.pager{gap:3px}.pager-button{min-width:32px;padding:6px 4px}.pager-gap{padding:0}.pager-word{display:none}}
 @media print{.pager{display:none}}
+.newsletter-box .github-facts{margin:10px 0 14px}

@@ -308,6 +308,56 @@ final class Accounts
         return ['unsubscribed' => true];
     }
 
+    // Zapnutí odběru odkazem z pozvánky (bez přihlášení; rybář ho na webu potvrdí). Neplatný token = stejná odpověď.
+    public function subscribeNewsletter(array $input): array
+    {
+        $value = Js::str($input['token'] ?? '');
+        if (!preg_match('/^[A-Za-z0-9_-]{20,100}$/', $value)) throw new ApiError(400, 'invalid_token', 'Odkaz je neplatný.');
+        Db::exec('UPDATE {p}users SET newsletter_at = ? WHERE newsletter_token = ? AND newsletter_at IS NULL AND email_verified_at IS NOT NULL', Time::nowIso(), $value);
+        return ['subscribed' => true];
+    }
+
+    // Pozvánka k odběru: jednorázově všem účtům s ověřeným e-mailem bez odběru, nejdřív za 180 dní znovu.
+    private const INVITE_DAYS = 180;
+
+    private function inviteCandidates(): array
+    {
+        return Db::all('SELECT id, email, newsletter_token FROM {p}users WHERE email_verified_at IS NOT NULL AND newsletter_at IS NULL ORDER BY id');
+    }
+
+    public function newsletterStatus(?array $ctx): array
+    {
+        $this->requireAdmin($ctx);
+        $last = json_decode(Db::metaGet('newsletter_invite') ?: 'null', true);
+        $last = is_array($last) ? $last : null;
+        return [
+            'subscribers' => (int) Db::val('SELECT COUNT(*) AS n FROM {p}users WHERE newsletter_at IS NOT NULL AND email_verified_at IS NOT NULL'),
+            'candidates' => count($this->inviteCandidates()), 'lastInvite' => $last,
+            'nextInviteAt' => $last ? Time::iso(Time::parse($last['at'])->modify('+' . self::INVITE_DAYS . ' days')) : null,
+            'senderReady' => !in_array('newsletter', Mailer::missing(true), true),
+        ];
+    }
+
+    public function sendNewsletterInvite(?array $ctx, array $input): array
+    {
+        $actor = $this->confirmOtp($ctx, $input['otp'] ?? null);
+        $status = $this->newsletterStatus($ctx);
+        if (!$status['senderReady']) throw new ApiError(409, 'newsletter_sender_missing', 'Skupina e-mailů Newsletter nemá ověřeného odesílatele – nastavte ho nahoře v Odesílatelé podle druhu e-mailu.');
+        if ($status['nextInviteAt'] && $status['nextInviteAt'] > Time::nowIso()) throw new ApiError(409, 'invite_too_soon', 'Pozvánka už byla rozeslána – další jde poslat od ' . Time::parse($status['nextInviteAt'])->setTimezone(new \DateTimeZone('Europe/Prague'))->format('j. n. Y') . '.');
+        return Db::transaction(function () use ($ctx, $actor) {
+            $list = $this->inviteCandidates();
+            foreach ($list as $user) {
+                $token = $user['newsletter_token'];
+                if (!$token) { $token = Security::randomToken(); Db::exec('UPDATE {p}users SET newsletter_token = ? WHERE id = ?', $token, $user['id']); }
+                $this->queueEmail($user['email'], 'newsletter_invite', Emails::newsletterInvite($this->app->config, $this->app->appUrl . '/account.html#newsletter-on=' . $token));
+            }
+            $by = trim(($actor['first_name'] ?? '') . ' ' . ($actor['last_name'] ?? '')) ?: (string) $actor['email'];
+            Db::metaSet('newsletter_invite', wp_json_encode(['at' => Time::nowIso(), 'by' => $by, 'count' => count($list)]));
+            $this->audit($actor['id'], 'newsletter_invite_sent', 'newsletter', null, ['recipients' => count($list)]);
+            return array_merge($this->newsletterStatus($ctx), ['queued' => count($list)]);
+        });
+    }
+
     public function verifyEmail(array $input): array
     {
         return Db::transaction(function () use ($input) {

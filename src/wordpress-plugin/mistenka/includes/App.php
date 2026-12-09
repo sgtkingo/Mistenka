@@ -10,7 +10,7 @@ final class App
     public const NS = 'mistenka/v1';
     private const SESSION_COOKIE = 'mistenka_session';
     // Endpointy, které relaci vytvářejí nebo ji nepotřebují (bez kontroly CSRF).
-    private const CSRF_EXEMPT = ['/auth/login', '/auth/register', '/auth/verify', '/auth/magic-link', '/auth/magic', '/auth/password-reset', '/auth/password-reset/confirm', '/auth/email/confirm', '/newsletter/unsubscribe', '/jobs/run', '/setup', '/setup/2fa', '/requests/view', '/requests/decide'];
+    private const CSRF_EXEMPT = ['/auth/login', '/auth/register', '/auth/verify', '/auth/magic-link', '/auth/magic', '/auth/password-reset', '/auth/password-reset/confirm', '/auth/email/confirm', '/newsletter/unsubscribe', '/newsletter/subscribe', '/jobs/run', '/setup', '/setup/2fa', '/requests/view', '/requests/decide'];
 
     private static array $instances = [];
     private static ?App $requestApp = null; // instance, která obsloužila požadavek (e-maily po odeslání odpovědi)
@@ -314,6 +314,10 @@ final class App
         }
 
         // ---------- účty ----------
+        if ($path === '/newsletter/subscribe' && $method === 'POST') return self::json(200, $acc->subscribeNewsletter(self::body($request)));
+        // Pozvánka k odběru novinek (jen admin; rozeslání s kódem 2FA).
+        if ($path === '/manage/newsletter' && $method === 'GET') return self::json(200, $acc->newsletterStatus($ctx));
+        if ($path === '/manage/newsletter/invite' && $method === 'POST') return self::json(200, $acc->sendNewsletterInvite($ctx, self::body($request)));
         if ($path === '/newsletter/unsubscribe' && $method === 'POST') return self::json(200, $acc->unsubscribeNewsletter(self::body($request)));
         if ($path === '/auth/me' && $method === 'GET') return self::json(200, $acc->me($ctx));
         if (str_starts_with($path, '/auth/') && $method === 'POST') {

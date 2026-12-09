@@ -24,8 +24,8 @@ final class Mailer
         ['id' => 'bugs', 'label' => 'Hlášení chyb', 'help' => 'nahlášené chyby z webu (tlačítko s broukem) – přijdou všem adminům',
             'kinds' => ['bug_report']],
         // Nepovinná: bez odesílatele web normálně běží, jen se rybářům neposílají novinky.
-        ['id' => 'newsletter', 'label' => 'Newsletter', 'help' => 'novinky pro rybáře, kteří si je v účtu zapnuli – oznámení o zarybnění (nepovinné)', 'optional' => true,
-            'kinds' => ['stocking_news']],
+        ['id' => 'newsletter', 'label' => 'Newsletter', 'help' => 'novinky pro rybáře, kteří si je v účtu zapnuli – oznámení o zarybnění a jednorázová pozvánka k odběru (nepovinné)', 'optional' => true,
+            'kinds' => ['stocking_news', 'newsletter_invite']],
     ];
     private const CONNECTION_FIELDS = ['from_email', 'host', 'port', 'encryption', 'username', 'password_enc'];
     private const MAX_RECIPIENTS = 10;

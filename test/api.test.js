@@ -2260,6 +2260,44 @@ test("novinky o zarybnění: odběr v účtu, oznámení po 15 minutách jedním
   await call("PATCH", "/me", { body: { newsletter: false }, session: fan.session });
 });
 
+test("pozvánka k odběru novinek: jen admin s 2FA a odesílatelem Newsletteru, jednou za půl roku, odběr až potvrzením", async () => {
+  const T = Date.parse("2026-08-11T08:00:00Z");
+  await setClock(new Date(T).toISOString());
+  const admin = await verifiedAccount();
+  await call("POST", "/dev/users/roles", { body: { email: admin.email, roles: ["admin"] } });
+  const secret = await enableTwoFactor(admin.session, T + 30000);
+  const session = admin.session;
+  const manager = await managerAccount();
+  assert.equal((await call("GET", "/manage/newsletter", { session: manager.session })).data.code, "forbidden_role");
+  const invited = await verifiedAccount();
+  const invite = async (atMs) => { await setClock(new Date(atMs).toISOString()); return call("POST", "/manage/newsletter/invite", { body: { otp: totp(secret, atMs) }, session }); };
+  await call("PUT", "/manage/email/senders", { body: { newsletter: null }, session });
+  assert.equal((await call("GET", "/manage/newsletter", { session })).data.senderReady, false);
+  assert.equal((await invite(T + 60000)).data.code, "newsletter_sender_missing");
+  assert.equal((await call("POST", "/manage/newsletter/invite", { body: { otp: "000000" }, session })).data.code, "invalid_otp");
+  assert.equal((await call("PUT", "/manage/email/senders", { body: { newsletter: LAUNCH.accountId }, session })).status, 200);
+  const before = (await call("GET", "/manage/newsletter", { session })).data;
+  assert.ok(before.senderReady && before.candidates >= 1 && before.lastInvite === null);
+  const sent = await invite(T + 120000);
+  assert.equal(sent.status, 200, JSON.stringify(sent.data));
+  assert.equal(sent.data.queued, before.candidates);
+  assert.equal(sent.data.lastInvite.count, before.candidates);
+  const mail = await lastEmail(invited.email, "newsletter_invite");
+  assert.ok(mail && /Zapnout novinky/.test(mail.text), "pozvánka odešla");
+  assert.equal((await call("GET", "/auth/me", { session: invited.session })).data.user.newsletter, false, "pozvánka sama odběr nezapne");
+  assert.equal((await invite(T + 180000)).data.code, "invite_too_soon");
+  const token = await linkToken(invited.email, "newsletter_invite", "newsletter-on");
+  assert.equal((await call("POST", "/newsletter/subscribe", { body: { token: "kratky" } })).data.code, "invalid_token");
+  assert.equal((await call("POST", "/newsletter/subscribe", { body: { token } })).data.subscribed, true);
+  assert.equal((await call("GET", "/auth/me", { session: invited.session })).data.user.newsletter, true, "odběr zapnutý potvrzením");
+  const after = (await call("GET", "/manage/newsletter", { session })).data;
+  assert.equal(after.subscribers, before.subscribers + 1);
+  assert.ok((await call("GET", "/manage/audit?action=newsletter_invite_sent", { session })).data.events.length >= 1);
+  await call("PATCH", "/me", { body: { newsletter: false }, session: invited.session });
+  await call("PUT", "/manage/email/senders", { body: { newsletter: null }, session });
+  await call("POST", "/dev/users/roles", { body: { email: admin.email, roles: [] } });
+});
+
 test("stránkování seznamů správy: limit, offset a total", async () => {
   await setClock("2026-06-10T10:30:00Z");
   const admin = await verifiedAccount();
