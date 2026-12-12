@@ -397,8 +397,8 @@ final class Reports
 
     // ---------- statistiky v čase ----------
     // Okenní funkce po dnech (src/node/lib/reports.js → timeline): hodnota dne se počítá za okno, které v ten den
-    // končí – day, month (klouzavých 30 dní), season (od otevření sezony dne; mimo sezonu null), total (od začátku).
-    private const WINDOWS = ['day', 'month', 'season', 'total'];
+    // končí – day, month (klouzavých 30 dní), total (od začátku, kumulativně). Sezonu vybírá období from/to.
+    private const WINDOWS = ['day', 'month', 'total'];
     private const MAX_DAYS = 3700;
     private const SUM_KEYS = ['capacity', 'tickets', 'returned', 'withCatch', 'catches', 'weightKg', 'weighed', 'lengthSum'];
 
@@ -431,20 +431,13 @@ final class Reports
         if ($to === '') { $last = $edge('MAX'); $to = $last && $last > $today ? $last : $today; }
         $range = self::validRange($from, $to);
         if (self::daysBetween($range['from'], $range['to']) + 1 > self::MAX_DAYS) throw new ApiError(400, 'invalid_date', 'Období může mít nejvýš 10 let.');
-        // Sezony a uzavření revíru (nebo všech revírů); sezona dne = naposledy otevřená, která ten den platí.
+        // Sezony a uzavření (otevřené dny revírů pro rybářský tlak).
         $allSeasons = Db::all('SELECT revir_id, opens_on, closes_on FROM {p}seasons WHERE deleted_at IS NULL ORDER BY opens_on');
         $applies = fn(array $row, string $id) => !$row['revir_id'] || $row['revir_id'] === $id;
         $covers = fn(array $s, string $date) => $s['opens_on'] <= $date && (!$s['closes_on'] || $date <= $s['closes_on']);
-        $scopedSeasons = array_values(array_filter($allSeasons, fn($s) => !$revir || $applies($s, $revir)));
-        $seasonStart = function (string $date) use ($scopedSeasons, $covers): ?string {
-            $best = null;
-            foreach ($scopedSeasons as $s) if ($covers($s, $date) && ($best === null || $s['opens_on'] > $best)) $best = $s['opens_on'];
-            return $best;
-        };
         // Začátek dat: okno prvního dne sahá před období.
         $start = $range['from'];
         if ($kind === 'month') $start = Time::addDays($range['from'], -29);
-        if ($kind === 'season') $start = $seasonStart($range['from']) ?? $range['from'];
         if ($kind === 'total' && $first && $first < $start) $start = $first;
         $reviry = $revir ? [Config::getRevir($config, $revir)] : $config['reviry'];
         $closures = Db::all('SELECT revir_id, date_from, date_to FROM {p}closures WHERE deleted_at IS NULL AND date_to >= ? AND date_from <= ?', $start, $range['to']);
@@ -504,19 +497,16 @@ final class Reports
                 'successRate' => $sum['returned'] ? Js::round1($sum['withCatch'] / $sum['returned'] * 100) : null,
                 'avgLength' => $sum['catches'] ? Js::round1($lengthSum / $sum['catches']) : null]);
         };
-        $nulls = array_fill_keys(array_merge(array_diff(self::SUM_KEYS, ['lengthSum']), ['maxLength', 'pressure', 'successRate', 'avgLength']), null);
         $points = [];
-        $cache = ['s' => -1, 'i' => -1, 'value' => null]; // průběžné maximum pro rostoucí okna (sezona, celkem)
+        $cache = ['s' => -1, 'i' => -1, 'value' => null]; // průběžné maximum pro rostoucí okno (celkem)
         for ($i = $index[$range['from']]; $i < count($days); $i++) {
             $d = $days[$i];
             $s = $i;
             if ($kind === 'month') $s = max(0, $i - 29);
-            if ($kind === 'season') { $opens = $seasonStart($d['date']); $s = $opens !== null ? ($index[$opens] ?? 0) : null; }
             if ($kind === 'total') $s = 0;
             $raw = ['stockingKg' => Js::round2($d['stockingKg']), 'stockingPieces' => $d['stockingPieces'], 'stockingEvents' => $d['stockingEvents'], 'open' => $d['open']];
-            if ($s === null) { $points[] = array_merge(['date' => $d['date'], 'windowFrom' => null], $nulls, $raw); continue; }
             $value = false; // false = maximum spočítat v okně
-            if ($kind === 'season' || $kind === 'total') {
+            if ($kind === 'total') {
                 // Okno se jen prodlužuje (stejný začátek) – maximum stačí doplnit o nový den.
                 if ($cache['s'] === $s && $cache['i'] === $i - 1) $value = $d['maxLength'] === null ? $cache['value'] : max($cache['value'] ?? 0, $d['maxLength']);
                 else { $value = null; for ($k = $s; $k <= $i; $k++) if ($days[$k]['maxLength'] !== null) $value = max($value ?? 0, $days[$k]['maxLength']); }

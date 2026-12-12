@@ -40,7 +40,7 @@ MISTENKA_DEV=1 npm start
 - [ ] Nastavení: změna ceny a kapacity revíru → hned na úvodní stránce; historie → Obnovit; ryby a limity (lovná míra).
 - [ ] Platby v nastavení: jako správce jen ke čtení; jako admin změna → e-mail všem adminům.
 - [ ] Zarybnění: záznam, plán, rozpočet; Přehledy: období, uložit uzávěrku, Tisk / PDF.
-- [ ] Statistiky: období (celá historie / sezona / vlastní), okno Celkem / Sezona / Měsíc / Den (kumulativně / od otevření sezony / klouzavých 30 dní / den), filtr revíru a druhu; grafy úlovky + hmotnost, průměrná délka, rybářský tlak, úspěšnost; značky zarybnění a tooltip s nasazenými druhy.
+- [ ] Statistiky: období (celá historie / sezona / vlastní), okno Celkem / Měsíc / Den (kumulativně / klouzavých 30 dní / den), filtr revíru a druhu; grafy úlovky + hmotnost, průměrná délka, rybářský tlak, úspěšnost; značky zarybnění a tooltip s nasazenými druhy.
 
 ## 5. Admin – provoz
 - [ ] Zálohy: Zálohovat nyní, stáhnout, Obnovit (OBNOVIT + kód 2FA) → data se vrátí, vznikne pojistná záloha.

@@ -284,12 +284,12 @@ function createReports({ db, config, appUrl }) {
 
   // ---------- statistiky v čase ----------
   // Okenní funkce po dnech: pro každý den období se hodnota počítá za okno, které v ten den končí –
-  // day (jen ten den), month (klouzavých 30 dní), season (od otevření sezony, ve které den leží; mimo sezonu null),
-  // total (od začátku historie). Okno sahá i před začátek období. Součty se sčítají, podíly a průměry jsou vážené
+  // day (jen ten den), month (klouzavých 30 dní), total (od začátku historie, kumulativně). Okno sahá i před začátek
+  // období (sezonu vybírá období from/to). Součty se sčítají, podíly a průměry jsou vážené
   // přes okno: rybářský tlak = místenky / místa na otevřených revírech (stejně jako v komunitních statistikách),
   // úspěšnost = odevzdané místenky s úlovkem / odevzdané, průměrná délka = součet délek / počet úlovků.
   // Bez from/to = celá historie. Zarybnění (jen skutečná) jsou značky v den nasazení. Volitelně revír a druh.
-  const WINDOWS = ["day", "month", "season", "total"];
+  const WINDOWS = ["day", "month", "total"];
   const MAX_DAYS = 3700;
   const SUM_KEYS = ["capacity", "tickets", "returned", "withCatch", "catches", "weightKg", "weighed", "lengthSum"];
   const capacityOf = (r) => ((r.saleSubdistricts || []).length ? r.saleSubdistricts.reduce((sum, s) => sum + (Number(s.dailyCapacity) || 0), 0) : Number(r.dailyCapacity) || 0);
@@ -306,16 +306,13 @@ function createReports({ db, config, appUrl }) {
     if (!to) to = [edge("MAX"), today].filter(Boolean).sort().at(-1);
     const range = validRange(from, to);
     if (daysBetween(range.from, range.to) + 1 > MAX_DAYS) throw new ApiError(400, "invalid_date", "Období může mít nejvýš 10 let.");
-    // Sezony a uzavření revíru (nebo všech revírů); sezona dne = naposledy otevřená, která ten den platí.
+    // Sezony a uzavření (otevřené dny revírů pro rybářský tlak).
     const allSeasons = db.prepare("SELECT revir_id, opens_on, closes_on FROM seasons WHERE deleted_at IS NULL ORDER BY opens_on").all();
     const applies = (row, id) => !row.revir_id || row.revir_id === id;
     const covers = (s, date) => s.opens_on <= date && (!s.closes_on || date <= s.closes_on);
-    const scopedSeasons = allSeasons.filter((s) => !revir || applies(s, revir));
-    const seasonStart = (date) => scopedSeasons.filter((s) => covers(s, date)).map((s) => s.opens_on).sort().at(-1) || null;
     // Začátek dat: okno prvního dne sahá před období.
     let start = range.from;
     if (kind === "month") start = time.addDays(range.from, -29);
-    if (kind === "season") start = seasonStart(range.from) || range.from;
     if (kind === "total" && first && first < start) start = first;
     const reviry = revir ? [getRevir(config, revir)] : config.reviry;
     const closures = db.prepare("SELECT revir_id, date_from, date_to FROM closures WHERE deleted_at IS NULL AND date_to >= ? AND date_from <= ?").all(start, range.to);
@@ -356,19 +353,16 @@ function createReports({ db, config, appUrl }) {
     days.forEach((d) => SUM_KEYS.forEach((k) => prefix[k].push(prefix[k].at(-1) + d[k])));
     const round1 = (n) => Math.round(n * 10) / 10;
     const round2 = (n) => Math.round(n * 100) / 100;
-    const NULLS = Object.fromEntries([...SUM_KEYS, "maxLength", "pressure", "successRate", "avgLength"].map((k) => [k, null]));
     const points = [];
-    let maxCache = { s: -1, i: -1, value: null }; // průběžné maximum pro rostoucí okna (sezona, celkem)
+    let maxCache = { s: -1, i: -1, value: null }; // průběžné maximum pro rostoucí okno (celkem)
     for (let i = index.get(range.from); i < days.length; i += 1) {
       const d = days[i];
       let s = i;
       if (kind === "month") s = Math.max(0, i - 29);
-      if (kind === "season") { const opens = seasonStart(d.date); s = opens ? Math.max(0, index.get(opens) ?? 0) : null; }
       if (kind === "total") s = 0;
       const raw = { stockingKg: round2(d.stockingKg), stockingPieces: d.stockingPieces, stockingEvents: d.stockingEvents, open: d.open };
-      if (s === null) { points.push({ date: d.date, windowFrom: null, ...NULLS, ...raw }); continue; }
       let value; // undefined = maximum spočítat v okně
-      if (kind === "season" || kind === "total") {
+      if (kind === "total") {
         // Okno se jen prodlužuje (stejný začátek) – maximum stačí doplnit o nový den.
         if (maxCache.s === s && maxCache.i === i - 1) value = days[i].maxLength === null ? maxCache.value : Math.max(maxCache.value ?? 0, days[i].maxLength);
         else { value = null; for (let k = s; k <= i; k += 1) if (days[k].maxLength !== null) value = Math.max(value ?? 0, days[k].maxLength); }

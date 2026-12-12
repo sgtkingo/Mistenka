@@ -1,13 +1,12 @@
 // Manažerský portál – Statistiky v čase. Osa x je vždy po dnech; okno (okenní funkce dt) určuje, za jaké období
-// se hodnota každého dne počítá: den, klouzavých 30 dní, od otevření sezony, celkem od začátku. Rozsah osy se volí
-// zvlášť (celá historie, sezona, vlastní období). Grafy: úlovky + hmotnost (dvě osy), průměrná délka, rybářský tlak,
+// se hodnota každého dne počítá: den, klouzavých 30 dní, celkem od začátku. Rozsah osy (období) se volí zvlášť:
+// celá historie, sezona, vlastní od–do. Grafy: úlovky + hmotnost (dvě osy), průměrná délka, rybářský tlak,
 // úspěšnost; ve všech jsou vyznačená zarybnění. Data: GET /manage/stats/timeline (docs/API.md).
 (function () {
   const { pagerFor, qs, qsa, esc, api, loadConfig, parseCzDate, formatCzDate } = window.Mistenka;
   const charts = window.MistenkaCharts;
   const WINDOWS = [
     ["total", "Celkem", "Každý den = součet od začátku historie do toho dne (kumulativně)."],
-    ["season", "Sezona", "Každý den = od otevření sezony do toho dne; s novou sezonou začíná znovu, mimo sezonu bez hodnoty."],
     ["month", "Měsíc", "Každý den = klouzavých 30 dní do toho dne."],
     ["day", "Den", "Každý den = jen ten den."]
   ];
@@ -111,13 +110,12 @@
     const markers = points.map((p, index) => (stockOf.has(p.date) ? { index } : null)).filter(Boolean);
     const isDay = win === "day";
     const sparse = isDay && n > 62; // dlouhá denní řada: průměry a podíly jen jako body (z pár místenek za den kolísají)
-    const windowText = (p) => (p.windowFrom === null ? "Mimo sezonu"
-      : win === "day" ? "" : win === "month" ? `30 dní od ${formatCzDate(p.windowFrom)}` : win === "season" ? `Od otevření sezony ${formatCzDate(p.windowFrom)}` : `Od ${formatCzDate(p.windowFrom)} (${dayCount(p.windowFrom, p.date)} dní)`);
+    const windowText = (p) => (win === "day" ? "" : win === "month" ? `30 dní od ${formatCzDate(p.windowFrom)}` : `Od ${formatCzDate(p.windowFrom)} (${dayCount(p.windowFrom, p.date)} dní)`);
     const stockTip = (p) => (stockOf.get(p.date) || []).map((s) => `<br><i class="viz-swatch viz-swatch-stock"></i>Zarybnění: ${esc(s.species)} ${esc(amount(s.kg, s.pieces))}${data.revirId ? "" : ` <small>(${esc(s.revir)})</small>`}`).join("");
     const tipFor = (lines) => (i) => {
       const p = points[i];
       const head = `<b>${esc(labels[i].full)}</b>${windowText(p) ? `<br><small>${esc(windowText(p))}</small>` : ""}`;
-      return `${head}${p.windowFrom === null ? "" : lines(p).map((l) => `<br>${l}`).join("")}${stockTip(p)}`;
+      return `${head}${lines(p).map((l) => `<br>${l}`).join("")}${stockTip(p)}`;
     };
     const speciesNote = state.species ? ` · ${state.species}` : "";
     const windowName = WINDOWS.find(([k]) => k === win)[1].toLowerCase();
@@ -192,8 +190,8 @@
     const table = qs("#statTable");
     const drawTable = () => {
       table.innerHTML = rows.length ? `<table class="data-table"><thead><tr><th>Den</th>${isDay ? "" : "<th>Okno od</th>"}<th>Místenky</th><th>Tlak</th><th>Odevzdané</th><th>Úspěšnost</th><th>Úlovky</th><th>Hmotnost</th><th>Ø délka</th><th>Zarybnění ten den</th></tr></thead><tbody>${pagerFor(table, "Stránky tabulky statistik", drawTable).slice(rows).map(({ p, label }) => `
-        <tr><td data-label="Den"><b>${esc(label)}</b></td>${isDay ? "" : `<td data-label="Okno od">${esc(p.windowFrom ? formatCzDate(p.windowFrom) : "mimo sezonu")}</td>`}<td data-label="Místenky">${p.tickets ?? "—"}</td><td data-label="Tlak">${esc(pct(p.pressure))}</td><td data-label="Odevzdané">${p.returned ?? "—"}</td><td data-label="Úspěšnost">${esc(pct(p.successRate))}</td>
-        <td data-label="Úlovky">${p.catches ?? "—"}</td><td data-label="Hmotnost">${p.weightKg === null ? "—" : esc(kg(p.weightKg))}</td><td data-label="Ø délka">${esc(cm(p.avgLength))}</td><td data-label="Zarybnění">${p.stockingEvents ? esc(amount(p.stockingKg, p.stockingPieces) || `${p.stockingEvents}×`) : ""}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">Žádná data.</p>';
+        <tr><td data-label="Den"><b>${esc(label)}</b></td>${isDay ? "" : `<td data-label="Okno od">${esc(formatCzDate(p.windowFrom))}</td>`}<td data-label="Místenky">${p.tickets}</td><td data-label="Tlak">${esc(pct(p.pressure))}</td><td data-label="Odevzdané">${p.returned}</td><td data-label="Úspěšnost">${esc(pct(p.successRate))}</td>
+        <td data-label="Úlovky">${p.catches}</td><td data-label="Hmotnost">${esc(kg(p.weightKg))}</td><td data-label="Ø délka">${esc(cm(p.avgLength))}</td><td data-label="Zarybnění">${p.stockingEvents ? esc(amount(p.stockingKg, p.stockingPieces) || `${p.stockingEvents}×`) : ""}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">Žádná data.</p>';
     };
     drawTable();
   }

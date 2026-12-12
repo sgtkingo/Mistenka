@@ -1623,7 +1623,7 @@ test("přehledy: místenky, tržby, úlovky po druzích, uloveno vs. nasazeno, p
   assert.equal(s.stocking.costHalere, 1500000);
   assert.deepEqual(s.byMonth.map((m) => [m.month, m.tickets, m.catches]), [["2026-08", 2, 3]]);
 
-  // Statistiky v čase: okenní funkce po dnech (den / klouzavých 30 dní / od začátku sezony / celkem), filtr druhu.
+  // Statistiky v čase: okenní funkce po dnech (den / klouzavých 30 dní / celkem), filtr druhu.
   const timeline = async (query) => (await call("GET", `/manage/stats/timeline?${query}`, { session })).data;
   const t = await timeline("from=2026-08-01&to=2026-08-05&revirId=revir-a&window=day");
   assert.equal(t.window, "day");
@@ -1647,6 +1647,7 @@ test("přehledy: místenky, tržby, úlovky po druzích, uloveno vs. nasazeno, p
   const all = await timeline("revirId=revir-a");
   assert.ok(all.from <= "2026-08-01" && all.to >= "2026-08-03", "bez období = celá historie");
   assert.equal((await timeline("from=2000-01-01&to=2026-12-31")).code, "invalid_date", "nejvýš 10 let");
+  assert.equal((await timeline("from=2026-08-03&to=2026-08-03&revirId=revir-a&window=season")).window, "day", "neznámé okno = den");
   assert.equal((await call("GET", "/manage/stats/timeline?from=2026-08-05&to=2026-08-01", { session })).data.code, "invalid_date");
 });
 
@@ -1664,10 +1665,6 @@ test("uzávěrky: ruční za období; čeká na odevzdání vs. neodevzdané; au
   // Přehled navázaný na sezonu: období a revír podle sezony; přehled za období uvádí, ze kterých sezon je.
   const bySeason = (await call("GET", `/manage/stats?seasonId=${season.data.season.id}`, { session })).data;
   assert.deepEqual([bySeason.season.name, bySeason.from, bySeason.to, bySeason.revirId, bySeason.summary.sold], ["Letní sezona", "2026-08-01", "2026-08-03", "revir-a", 3]);
-  // Statistiky v čase, okno sezona: od otevření sezony, ve které den leží.
-  const seasonWindow = (await call("GET", "/manage/stats/timeline?from=2026-08-02&to=2026-08-03&revirId=revir-a&window=season", { session })).data.points;
-  assert.deepEqual(seasonWindow.map((p) => p.windowFrom), ["2026-08-01", "2026-08-01"]);
-  assert.equal(seasonWindow[1].tickets, 3);
   assert.equal((await call("GET", "/manage/stats?seasonId=999999", { session })).status, 404);
   const period = (await call("GET", "/manage/stats?from=2026-08-01&to=2026-08-31&revirId=revir-a", { session })).data;
   assert.equal(period.season, null);

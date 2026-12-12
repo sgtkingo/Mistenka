@@ -506,8 +506,9 @@ Hmotnost úlovků se sčítá jen z vyplněných nebo dopočtených hodnot (`wei
 
 - `day` (výchozí) – jen ten den,
 - `month` – klouzavých 30 dní do toho dne (u prvních dnů období sahá před něj),
-- `season` – od otevření sezony, ve které den leží (u více platných sezon ta naposledy otevřená; sezony revíru i celé MO), s novou sezonou začíná znovu; den mimo sezonu má `windowFrom: null` a hodnoty `null`,
 - `total` – od začátku historie (kumulativně).
+
+Sezonu (nebo jiné období) určuje `from`/`to`, ne okno. Neznámé okno = `day`.
 
 Součty (místenky, úlovky, hmotnost …) se přes okno sčítají; podíly a průměry jsou vážené přes celé okno. `species` = kanonický název druhu (nabídka `speciesList`): filtruje úlovky, úspěšnost i zarybnění; místenky a tlak ne. `totals` = souhrn za celé období bez okna. Neznámý revír `400 unknown_revir`.
 
