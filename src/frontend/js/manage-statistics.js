@@ -36,6 +36,7 @@
   // range: "all" | "season:<id>"; from/to: zvolené dny ("" = celý rozsah); bounds: hranice rozsahu (u historie ze serveru).
   const state = { range: "all", from: "", to: "", bounds: null, window: "month", revirId: "", species: "" };
   let request = 0;
+  let shown = null; // naposledy vykreslená data (pro export do PDF)
 
   async function load() {
     config ||= await loadConfig();
@@ -53,7 +54,8 @@
           <div class="stat-field"><label class="field-label" for="statSpecies">Druh${infoTip(TIPS.species)}</label>
             <select id="statSpecies"><option value="">Všechny druhy</option></select></div>
         </div>
-        <div class="stat-window-row"><span class="field-label">Okno výpočtu${infoTip(TIPS.window)}</span><div class="tabs stat-windows" id="statWindows" role="tablist" aria-label="Okno výpočtu">${WINDOWS.map(([k, label]) => `<button type="button" class="tab" role="tab" data-window="${k}">${label}</button>`).join("")}</div></div>
+        <div class="stat-window-row"><span class="field-label">Okno výpočtu${infoTip(TIPS.window)}</span><div class="tabs stat-windows" id="statWindows" role="tablist" aria-label="Okno výpočtu">${WINDOWS.map(([k, label]) => `<button type="button" class="tab" role="tab" data-window="${k}">${label}</button>`).join("")}</div>
+          <button class="secondary-button stat-pdf" type="button" id="statPdf" disabled title="Souhrn, grafy a zarybnění tak, jak jsou nastavené, jako PDF">⤓ Stáhnout PDF</button></div>
         <p class="stat-window-help" id="statWindowHelp"></p>
         <p class="stat-date-note hidden" id="statDateNote" role="status"></p>
         <div id="statOut"><p class="muted">Načítám…</p></div>`;
@@ -72,6 +74,7 @@
       qs("#statFull").addEventListener("click", () => { Object.assign(state, { from: "", to: "" }); note(""); refresh(); });
       qs("#statRevir").addEventListener("change", (e) => { state.revirId = e.target.value; refresh(); });
       qs("#statSpecies").addEventListener("change", (e) => { state.species = e.target.value; refresh(); });
+      qs("#statPdf").addEventListener("click", exportPdf);
       markWindow();
     }
     refresh();
@@ -134,6 +137,7 @@
   async function refresh() {
     const out = qs("#statOut");
     const id = ++request;
+    qs("#statPdf").disabled = true;
     try {
       const data = await api("/manage/stats/timeline", { query: query() });
       if (id !== request) return; // mezitím jiný výběr
@@ -142,6 +146,8 @@
       windowHelp(data.points.at(-1));
       fillSpecies(data.speciesList);
       render(data);
+      shown = data;
+      qs("#statPdf").disabled = false;
     } catch (error) { if (id === request) out.innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }
   }
   function fillSpecies(list) {
@@ -150,13 +156,33 @@
     select.innerHTML = `<option value="">Všechny druhy</option>${all.map((s) => `<option value="${esc(s)}"${s === state.species ? " selected" : ""}>${esc(s)}</option>`).join("")}`;
   }
 
-  function render(data) {
-    const out = qs("#statOut");
+  // Osa po dnech: „3. 8.“, u víc než roku „3. 8. 26“; tooltip „po 3. 8. 2026“.
+  function labelsOf(points) {
+    const long = points.length > 400;
+    return points.map((p) => { const [y, m, d] = p.date.split("-"); return { short: `${Number(d)}. ${Number(m)}.${long ? ` ${y.slice(2)}` : ""}`, full: `${weekday(p.date)} ${formatCzDate(p.date)}` }; });
+  }
+  const windowName = (win) => WINDOWS.find(([k]) => k === win)[1].toLowerCase();
+  const speciesNote = () => (state.species ? ` · ${state.species}` : "");
+
+  // Dlaždice souhrnu (na stránce i v PDF): název, hodnota, podtext.
+  function tilesOf(data) {
+    const t = data.totals;
+    return [
+      ["Místenky", `${t.tickets}`, `Ø ${num(t.tickets / Math.max(1, t.openDays))} za otevřený den`],
+      ["Rybářský tlak", pct(t.pressure), t.capacity ? `${t.tickets} z ${t.capacity} míst` : "revír zavřený"],
+      [`Úlovky${speciesNote()}`, `${t.catches} ks`, t.returned ? `Ø ${num(t.catches / t.returned)} na odevzdanou místenku` : ""],
+      ["Hmotnost", kg(t.weightKg), t.weighed < t.catches ? `z ${t.weighed} vážených ks` : ""],
+      ["Průměrná délka", cm(t.avgLength), t.maxLength ? `max. ${num(t.maxLength)} cm` : ""],
+      ["Úspěšnost", pct(t.successRate), t.returned ? `${t.withCatch} z ${t.returned} odevzdaných s úlovkem` : "nic neodevzdáno"],
+      ["Zarybnění", `${t.stockingEvents}×`, amount(t.stockingKg, t.stockingPieces)]
+    ];
+  }
+
+  // Nastavení čtyř grafů (key = místo na stránce); stejné pro stránku i PDF.
+  function chartDefs(data) {
     const { points, window: win } = data;
     const n = points.length;
-    const long = n > 400;
-    // Osa po dnech: „3. 8.“, u víc než roku „3. 8. 26“; tooltip „po 3. 8. 2026“.
-    const labels = points.map((p) => { const [y, m, d] = p.date.split("-"); return { short: `${Number(d)}. ${Number(m)}.${long ? ` ${y.slice(2)}` : ""}`, full: `${weekday(p.date)} ${formatCzDate(p.date)}` }; });
+    const labels = labelsOf(points);
     const stockOf = new Map();
     for (const s of data.stocking) stockOf.set(s.date, [...(stockOf.get(s.date) || []), s]);
     const markers = points.map((p, index) => (stockOf.has(p.date) ? { index } : null)).filter(Boolean);
@@ -169,23 +195,42 @@
       const head = `<b>${esc(labels[i].full)}</b>${windowText(p) ? `<br><small>${esc(windowText(p))}</small>` : ""}`;
       return `${head}${lines(p).map((l) => `<br>${l}`).join("")}${stockTip(p)}`;
     };
-    const speciesNote = state.species ? ` · ${state.species}` : "";
-    const windowName = WINDOWS.find(([k]) => k === win)[1].toLowerCase();
-
-    const t = data.totals;
-    const tiles = [
-      ["Místenky", `${t.tickets}`, `Ø ${num(t.tickets / Math.max(1, t.openDays))} za otevřený den`],
-      ["Rybářský tlak", pct(t.pressure), t.capacity ? `${t.tickets} z ${t.capacity} míst` : "revír zavřený"],
-      [`Úlovky${speciesNote}`, `${t.catches} ks`, t.returned ? `Ø ${num(t.catches / t.returned)} na odevzdanou místenku` : ""],
-      ["Hmotnost", kg(t.weightKg), t.weighed < t.catches ? `z ${t.weighed} vážených ks` : ""],
-      ["Průměrná délka", cm(t.avgLength), t.maxLength ? `max. ${num(t.maxLength)} cm` : ""],
-      ["Úspěšnost", pct(t.successRate), t.returned ? `${t.withCatch} z ${t.returned} odevzdaných s úlovkem` : "nic neodevzdáno"],
-      ["Zarybnění", `${t.stockingEvents}×`, amount(t.stockingKg, t.stockingPieces)]
+    const common = { labels, markers, labelGap: n > 400 ? 64 : 50 };
+    const title = (text, bySpecies = true) => `${text}${bySpecies ? speciesNote() : ""}${isDay ? "" : ` – okno ${windowName(win)}`}`; // tlak druh nefiltruje
+    const pressureMax = Math.max(100, ...points.map((p) => p.pressure || 0));
+    return [
+      { key: "catches", ...common, title: title("Úlovky a hmotnost"), info: `Počet úlovků (modře, levá osa v ks) a jejich hmotnost (oranžově, pravá osa v kg) ${isDay ? "v daný den" : "sečtené za okno"}. Hmotnost jen z vyplněných nebo dopočtených hodnot.`,
+        series: [{ name: "Úlovky (ks)", kind: isDay ? "bar" : "line", axis: "left", color: "--series-1", values: points.map((p) => p.catches) },
+          { name: "Hmotnost (kg)", kind: "line", axis: "right", color: "--series-2", values: points.map((p) => (isDay && !p.catches ? null : p.weightKg)) }],
+        axes: { left: { unit: "ks", format: (v) => num(v, 0) }, right: { unit: "kg", format: (v) => num(v) } },
+        tip: tipFor((p) => [`<i class="viz-swatch" style="background:var(--series-1)"></i>Úlovky: ${p.catches} ks`, `<i class="viz-swatch" style="background:var(--series-2)"></i>Hmotnost: ${kg(p.weightKg)}${p.weighed < p.catches ? ` <small>(${p.weighed} vážených)</small>` : ""}`]),
+        emptyText: "V období nejsou žádné úlovky ani zarybnění." },
+      { key: "length", ...common, title: title(`Průměrná délka úlovku${state.species ? "" : " (všechny druhy)"}`), info: `Součet délek / počet úlovků ${isDay ? "v daný den" : "za okno"}.${state.species ? "" : " Míchá všechny druhy – pro smysluplné srovnání vyberte druh."}${sparse ? " U dlouhé řady po dnech jen body (z pár úlovků za den hodně kolísá) – pro trend zvolte okno Měsíc." : ""}`,
+        series: [{ name: "Průměrná délka", kind: sparse ? "dots" : "line", axis: "left", color: "--series-1", values: points.map((p) => p.avgLength) }],
+        axes: { left: { unit: "cm", format: (v) => num(v, 0) } },
+        tip: tipFor((p) => (p.catches ? [`Průměrná délka: ${cm(p.avgLength)}`, `Nejdelší: ${cm(p.maxLength)}`, `Úlovků: ${p.catches}`] : ["Bez úlovků"])),
+        emptyText: "V období nejsou žádné úlovky." },
+      { key: "pressure", ...common, title: title("Rybářský tlak (obsazenost míst)", false), info: `Vystavené místenky / místa na revírech otevřených ${isDay ? "v daný den" : "ve dnech okna"}, v %. 100 % = všechna místa obsazená. Zavřené dny (mimo sezonu, uzavření) místa nemají.`,
+        series: [{ name: "Rybářský tlak", kind: isDay ? "bar" : "line", axis: "left", color: "--series-1", values: points.map((p) => p.pressure) }],
+        axes: { left: { unit: "%", format: (v) => num(v, 0), max: pressureMax === 100 ? 100 : undefined, ticks: pressureMax === 100 ? [0, 25, 50, 75, 100] : undefined } },
+        tip: tipFor((p) => [`Rybářský tlak: ${pct(p.pressure)}`, p.capacity ? `Místenky: ${p.tickets} z ${p.capacity} míst` : `Místenky: ${p.tickets} · revír zavřený`]),
+        emptyText: "V období nejsou žádné místenky." },
+      { key: "success", ...common, title: title("Úspěšnost (odevzdané místenky s úlovkem)"), info: `Podíl odevzdaných místenek s aspoň jedním úlovkem${state.species ? " zvoleného druhu" : ""} ${isDay ? "v daný den" : "za okno"}, v %. Neodevzdané místenky se nepočítají.${sparse ? " U dlouhé řady po dnech jen body – pro trend zvolte okno Měsíc." : ""}`,
+        series: [{ name: "Úspěšnost", kind: sparse ? "dots" : "line", axis: "left", color: "--series-1", values: points.map((p) => p.successRate) }],
+        axes: { left: { unit: "%", format: (v) => num(v, 0), max: 100, ticks: [0, 25, 50, 75, 100] } },
+        tip: tipFor((p) => (p.returned ? [`Úspěšnost: ${pct(p.successRate)}`, `S úlovkem ${p.withCatch} z ${p.returned} odevzdaných`, `Ø ${num(p.catches / p.returned)} úlovku na místenku`] : [p.tickets ? `Odevzdáno 0 z ${p.tickets} místenek` : "Bez místenek"])),
+        emptyText: "V období nejsou žádné odevzdané místenky." }
     ];
+  }
+
+  function render(data) {
+    const out = qs("#statOut");
+    const { points, window: win } = data;
+    const isDay = win === "day";
     out.innerHTML = `
-      <h2 class="manage-h2 stat-h2">Souhrn za ${esc(formatCzDate(data.from))} – ${esc(formatCzDate(data.to))} <small class="muted-inline">${esc(`${data.revir}${speciesNote} · ${dayCount(data.from, data.to)} dní`)}</small></h2>
-      <div class="kpi-grid stat-kpis">${tiles.map(([label, value, hint]) => `<div class="kpi"><small>${esc(label)}</small><b>${esc(value)}</b>${hint ? `<em>${esc(hint)}</em>` : ""}</div>`).join("")}</div>
-      <h2 class="manage-h2 stat-h2">Vývoj v čase <small class="muted-inline">okno ${esc(windowName)}</small></h2>
+      <h2 class="manage-h2 stat-h2">Souhrn za ${esc(formatCzDate(data.from))} – ${esc(formatCzDate(data.to))} <small class="muted-inline">${esc(`${data.revir}${speciesNote()} · ${dayCount(data.from, data.to)} dní`)}</small></h2>
+      <div class="kpi-grid stat-kpis">${tilesOf(data).map(([label, value, hint]) => `<div class="kpi"><small>${esc(label)}</small><b>${esc(value)}</b>${hint ? `<em>${esc(hint)}</em>` : ""}</div>`).join("")}</div>
+      <h2 class="manage-h2 stat-h2">Vývoj v čase <small class="muted-inline">okno ${esc(windowName(win))}</small></h2>
       <div class="viz-root viz-stack">
         <div class="viz-card" data-chart="catches"></div>
         <div class="viz-card" data-chart="length"></div>
@@ -195,40 +240,7 @@
       <p class="field-help">Najetím na graf uvidíte hodnoty dne a za jaké dny se počítají. Čárkovaná ryska ▼ = skutečné zarybnění${state.species ? " zvoleného druhu" : ""} (ne plán); v tooltipu je, co se nasadilo.</p>
       ${data.stocking.length ? `<h2 class="manage-h2">Zarybnění v období</h2><div id="statStocking"></div>` : ""}
       <details class="invite-box stat-table"><summary>Tabulka po dnech (hodnoty okna)</summary><div id="statTable"></div></details>`;
-
-    const el = (name) => qs(`[data-chart="${name}"]`, out);
-    const common = { labels, markers, labelGap: long ? 64 : 50 };
-    const title = (text) => `${text}${speciesNote}${isDay ? "" : ` – okno ${windowName}`}`;
-    charts.timeline(el("catches"), {
-      ...common, title: title("Úlovky a hmotnost"), info: `Počet úlovků (modře, levá osa v ks) a jejich hmotnost (oranžově, pravá osa v kg) ${isDay ? "v daný den" : "sečtené za okno"}. Hmotnost jen z vyplněných nebo dopočtených hodnot.`,
-      series: [{ name: "Úlovky (ks)", kind: isDay ? "bar" : "line", axis: "left", color: "--series-1", values: points.map((p) => p.catches) },
-        { name: "Hmotnost (kg)", kind: "line", axis: "right", color: "--series-2", values: points.map((p) => (isDay && !p.catches ? null : p.weightKg)) }],
-      axes: { left: { unit: "ks", format: (v) => num(v, 0) }, right: { unit: "kg", format: (v) => num(v) } },
-      tip: tipFor((p) => [`<i class="viz-swatch" style="background:var(--series-1)"></i>Úlovky: ${p.catches} ks`, `<i class="viz-swatch" style="background:var(--series-2)"></i>Hmotnost: ${kg(p.weightKg)}${p.weighed < p.catches ? ` <small>(${p.weighed} vážených)</small>` : ""}`]),
-      emptyText: "V období nejsou žádné úlovky ani zarybnění."
-    });
-    charts.timeline(el("length"), {
-      ...common, title: title(`Průměrná délka úlovku${state.species ? "" : " (všechny druhy)"}`), info: `Součet délek / počet úlovků ${isDay ? "v daný den" : "za okno"}.${state.species ? "" : " Míchá všechny druhy – pro smysluplné srovnání vyberte druh."}${sparse ? " U dlouhé řady po dnech jen body (z pár úlovků za den hodně kolísá) – pro trend zvolte okno Měsíc." : ""}`,
-      series: [{ name: "Průměrná délka", kind: sparse ? "dots" : "line", axis: "left", color: "--series-1", values: points.map((p) => p.avgLength) }],
-      axes: { left: { unit: "cm", format: (v) => num(v, 0) } },
-      tip: tipFor((p) => (p.catches ? [`Průměrná délka: ${cm(p.avgLength)}`, `Nejdelší: ${cm(p.maxLength)}`, `Úlovků: ${p.catches}`] : ["Bez úlovků"])),
-      emptyText: "V období nejsou žádné úlovky."
-    });
-    const pressureMax = Math.max(100, ...points.map((p) => p.pressure || 0));
-    charts.timeline(el("pressure"), {
-      ...common, title: title("Rybářský tlak (obsazenost míst)"), info: `Vystavené místenky / místa na revírech otevřených ${isDay ? "v daný den" : "ve dnech okna"}, v %. 100 % = všechna místa obsazená. Zavřené dny (mimo sezonu, uzavření) místa nemají.`,
-      series: [{ name: "Rybářský tlak", kind: isDay ? "bar" : "line", axis: "left", color: "--series-1", values: points.map((p) => p.pressure) }],
-      axes: { left: { unit: "%", format: (v) => num(v, 0), max: pressureMax === 100 ? 100 : undefined, ticks: pressureMax === 100 ? [0, 25, 50, 75, 100] : undefined } },
-      tip: tipFor((p) => [`Rybářský tlak: ${pct(p.pressure)}`, p.capacity ? `Místenky: ${p.tickets} z ${p.capacity} míst` : `Místenky: ${p.tickets} · revír zavřený`]),
-      emptyText: "V období nejsou žádné místenky."
-    });
-    charts.timeline(el("success"), {
-      ...common, title: title("Úspěšnost (odevzdané místenky s úlovkem)"), info: `Podíl odevzdaných místenek s aspoň jedním úlovkem${state.species ? " zvoleného druhu" : ""} ${isDay ? "v daný den" : "za okno"}, v %. Neodevzdané místenky se nepočítají.${sparse ? " U dlouhé řady po dnech jen body – pro trend zvolte okno Měsíc." : ""}`,
-      series: [{ name: "Úspěšnost", kind: sparse ? "dots" : "line", axis: "left", color: "--series-1", values: points.map((p) => p.successRate) }],
-      axes: { left: { unit: "%", format: (v) => num(v, 0), max: 100, ticks: [0, 25, 50, 75, 100] } },
-      tip: tipFor((p) => (p.returned ? [`Úspěšnost: ${pct(p.successRate)}`, `S úlovkem ${p.withCatch} z ${p.returned} odevzdaných`, `Ø ${num(p.catches / p.returned)} úlovku na místenku`] : [p.tickets ? `Odevzdáno 0 z ${p.tickets} místenek` : "Bez místenek"])),
-      emptyText: "V období nejsou žádné odevzdané místenky."
-    });
+    for (const def of chartDefs(data)) charts.timeline(qs(`[data-chart="${def.key}"]`, out), def);
 
     if (data.stocking.length) {
       const box = qs("#statStocking");
@@ -239,6 +251,7 @@
       draw();
     }
     // Tabulkové zobrazení grafů: hodnoty okna ve dnech, kdy okno něco obsahuje (nejnovější nahoře).
+    const labels = labelsOf(points);
     const rows = points.map((p, i) => ({ p, label: labels[i].full })).filter(({ p }) => p.tickets || p.catches || p.stockingEvents).reverse();
     const table = qs("#statTable");
     const drawTable = () => {
@@ -247,6 +260,158 @@
         <td data-label="Úlovky">${p.catches}</td><td data-label="Hmotnost">${esc(kg(p.weightKg))}</td><td data-label="Ø délka">${esc(cm(p.avgLength))}</td><td data-label="Zarybnění">${p.stockingEvents ? esc(amount(p.stockingKg, p.stockingPieces) || `${p.stockingEvents}×`) : ""}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">Žádná data.</p>';
     };
     drawTable();
+  }
+
+  // ---------- export do PDF ----------
+  // Stejný obsah jako na stránce (souhrn, grafy, zarybnění) pro zobrazená data; grafy se pro PDF vykreslí mimo obrazovku
+  // v pevné šířce, takže PDF vypadá stejně na mobilu i na širokém monitoru. Vše v prohlížeči (js/pdf.js).
+  const MUTED = "#5f5e5a";
+  const LINE = "#dedbd5";
+  async function exportPdf() {
+    const data = shown;
+    if (!data) return;
+    const button = qs("#statPdf");
+    const label = button.textContent;
+    Object.assign(button, { disabled: true, textContent: "Připravuji PDF…" });
+    const stage = document.body.appendChild(Object.assign(document.createElement("div"), { className: "viz-root viz-stack stat-pdf-stage" }));
+    stage.setAttribute("aria-hidden", "true");
+    try {
+      const pdf = window.MistenkaPdf;
+      const org = config.organization?.name || "";
+      const now = new Date();
+      const doc = pdf.layout({ footer: `${org ? `${org} · ` : ""}Místenka · vytvořeno ${formatCzDate(todayIso())} ${now.toLocaleTimeString("cs-CZ", { hour: "2-digit", minute: "2-digit" })}` });
+
+      // Hlavička: co je v PDF a jak je to nastavené.
+      if (org) doc.text(org.toUpperCase(), { size: 8, weight: 700, color: "#1f6fd6", after: 2 });
+      doc.text("Statistiky", { size: 22, weight: 700, after: 3 });
+      doc.text(`${formatCzDate(data.from)} – ${formatCzDate(data.to)} · ${dayCount(data.from, data.to)} dní`, { size: 12, weight: 600, after: 4 });
+      const range = qs("#statRange")?.selectedOptions[0]?.textContent || "Celá historie";
+      doc.text(`Rozsah: ${range} · Revír: ${data.revir} · Druh: ${state.species || "všechny druhy"}`, { size: 9, color: MUTED, after: 1 });
+      const [, windowLabel, windowText] = WINDOWS.find(([k]) => k === data.window);
+      doc.text(`Okno výpočtu grafů: ${windowLabel} – ${windowText}`, { size: 9, color: MUTED, after: 12 });
+
+      // Dlaždice po čtyřech.
+      const cols = 4;
+      const gap = 8;
+      const tileW = (doc.width - gap * (cols - 1)) / cols;
+      const tiles = tilesOf(data);
+      for (let r = 0; r < tiles.length; r += cols) {
+        const row = tiles.slice(r, r + cols);
+        const hints = row.map(([, , hint]) => (hint ? doc.wrap(hint, 7.5, 400, tileW - 16) : []));
+        const tileH = 42 + Math.max(0, ...hints.map((h) => h.length)) * 9.5;
+        doc.ensure(tileH);
+        row.forEach(([name, value], i) => {
+          const x = doc.left + i * (tileW + gap);
+          doc.roundRect(x, doc.y, tileW, tileH, 5, { fill: "#fbfbfa", stroke: LINE });
+          doc.label(name.toUpperCase(), x + 8, doc.y + 8, { size: 7, color: MUTED });
+          doc.label(value, x + 8, doc.y + 19, { size: 14, weight: 700 });
+          hints[i].forEach((line, k) => doc.label(line, x + 8, doc.y + 38 + k * 9.5, { size: 7.5, color: MUTED }));
+        });
+        doc.y += tileH + gap;
+      }
+
+      // Grafy.
+      doc.y += 8;
+      doc.ensure(40);
+      doc.text(`Vývoj v čase – okno ${windowName(data.window)}`, { size: 13, weight: 700, after: 8 });
+      const css = getComputedStyle(stage);
+      const color = (name) => css.getPropertyValue(name).trim();
+      for (const def of chartDefs(data)) {
+        const card = stage.appendChild(Object.assign(document.createElement("div"), { className: "viz-card" }));
+        charts.timeline(card, def);
+        await chartCard(doc, pdf, card.querySelector("svg"), def, color);
+      }
+      doc.text(`Čárkovaná ryska ▼ = skutečné zarybnění${state.species ? " zvoleného druhu" : ""} (ne plán).`, { size: 8, color: MUTED, after: 10 });
+
+      if (data.stocking.length) stockingTable(doc, data.stocking);
+
+      const blob = await doc.finish({ title: `Statistiky ${formatCzDate(data.from)} – ${formatCzDate(data.to)}` });
+      pdf.download(blob, `statistiky-${data.from}-${data.to}.pdf`);
+    } catch (error) {
+      window.Mistenka.showToast(`PDF se nepodařilo vytvořit: ${error.message}`, "error");
+    } finally {
+      stage.remove();
+      Object.assign(button, { disabled: !shown, textContent: label });
+    }
+  }
+
+  // Jeden graf jako karta: název, legenda (vpravo, nebo pod názvem, když se nevejde) a SVG převedené na obrázek.
+  async function chartCard(doc, pdf, svg, def, color) {
+    const pad = 9;
+    const inner = doc.width - 2 * pad;
+    const legend = [...(def.series.length > 1 ? def.series.map((s) => ({ name: s.name, kind: s.kind, color: color(s.color) })) : []),
+      ...(def.markers.length ? [{ name: "Zarybnění", kind: "stock", color: color("--stock") }] : [])];
+    const ctx = doc.ctx;
+    ctx.font = doc.font(8);
+    const legendW = legend.reduce((w, l) => w + 16 + ctx.measureText(l.name).width + 10, 0) - (legend.length ? 10 : 0);
+    ctx.font = doc.font(10, 700);
+    const below = legend.length && ctx.measureText(def.title).width + legendW + 16 > inner;
+    const headH = below ? 30 : 19;
+    const box = svg?.viewBox.baseVal;
+    const imageH = box ? (inner * box.height) / box.width : 14;
+    const cardH = pad + headH + imageH + pad;
+    doc.ensure(cardH);
+    const x0 = doc.left;
+    const y0 = doc.y;
+    doc.roundRect(x0, y0, doc.width, cardH, 6, { fill: color("--surface-1") || "#fcfcfb", stroke: LINE });
+    doc.label(def.title, x0 + pad, y0 + pad, { size: 10, weight: 700 });
+    let lx = below ? x0 + pad : x0 + doc.width - pad - legendW;
+    const ly = y0 + pad + (below ? 14 : 1.5);
+    for (const l of legend) {
+      const c = doc.ctx;
+      const my = ly + 4.5;
+      c.fillStyle = l.color;
+      c.strokeStyle = l.color;
+      if (l.kind === "line") c.fillRect(lx, my - 1.25, 12, 2.5);
+      else if (l.kind === "dots") { c.globalAlpha = 0.55; c.beginPath(); c.arc(lx + 6, my, 2.5, 0, Math.PI * 2); c.fill(); c.globalAlpha = 1; }
+      else if (l.kind === "stock") { c.lineWidth = 1.2; c.setLineDash([2, 1.5]); c.beginPath(); c.moveTo(lx + 6, my - 5); c.lineTo(lx + 6, my + 5); c.stroke(); c.setLineDash([]); }
+      else c.fillRect(lx + 2.5, my - 3.5, 7, 7);
+      lx += 16;
+      lx += doc.label(l.name, lx, ly, { size: 8, color: MUTED }) + 10;
+    }
+    if (box) {
+      const img = await pdf.svgImage(svg, Math.round(inner * doc.scale), Math.round(imageH * doc.scale));
+      doc.ctx.drawImage(img, x0 + pad, y0 + pad + headH, inner, imageH);
+    } else doc.label(def.emptyText, x0 + pad, y0 + pad + headH, { size: 9, color: MUTED });
+    doc.y = y0 + cardH + 10;
+  }
+
+  // Tabulka zarybnění (celá, ne po stránkách); na nové stránce se zopakuje záhlaví.
+  function stockingTable(doc, stocking) {
+    const cols = [["Datum", 0.14], ["Revír", 0.32], ["Druh", 0.22], ["Kat.", 0.08], ["Množství", 0.24]];
+    const rowH = 16;
+    const rule = () => { const c = doc.ctx; c.strokeStyle = LINE; c.lineWidth = 0.6; c.beginPath(); c.moveTo(doc.left, doc.y); c.lineTo(doc.left + doc.width, doc.y); c.stroke(); };
+    const fit = (text, maxWidth, size, weight) => {
+      doc.ctx.font = doc.font(size, weight);
+      if (doc.ctx.measureText(text).width <= maxWidth) return text;
+      let t = text;
+      while (t.length > 1 && doc.ctx.measureText(`${t}…`).width > maxWidth) t = t.slice(0, -1);
+      return `${t}…`;
+    };
+    const head = () => {
+      let x = doc.left;
+      for (const [name, share] of cols) { doc.label(name, x + 4, doc.y, { size: 8, weight: 700, color: MUTED }); x += share * doc.width; }
+      doc.y += 12;
+      rule();
+    };
+    doc.y += 4;
+    doc.ensure(24 + rowH * 2);
+    doc.text("Zarybnění v období", { size: 13, weight: 700, after: 8 });
+    head();
+    for (const s of stocking) {
+      const page = doc.ctx;
+      doc.ensure(rowH);
+      if (doc.ctx !== page) head();
+      const cells = [formatCzDate(s.date), `${s.revir}${s.subdistrict ? ` · ${s.subdistrict}` : ""}`, s.species, s.ageClass || "", amount(s.kg, s.pieces)];
+      let x = doc.left;
+      cells.forEach((value, i) => {
+        const weight = i === 2 ? 700 : 400;
+        doc.label(fit(String(value), cols[i][1] * doc.width - 8, 8.5, weight), x + 4, doc.y + 4, { size: 8.5, weight });
+        x += cols[i][1] * doc.width;
+      });
+      doc.y += rowH;
+      rule();
+    }
   }
 
   window.MistenkaStatistics = { load };
