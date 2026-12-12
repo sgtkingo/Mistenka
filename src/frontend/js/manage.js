@@ -28,6 +28,7 @@ qsa(".manage-nav-item").forEach((item) => item.addEventListener("click", () => {
   if (section === "audit") loadAudit();
   if (section === "testing") loadTesting();
   if (section === "stocking") window.MistenkaReports.loadStocking();
+  if (section === "statistics") window.MistenkaStatistics.load();
   if (section === "reports") window.MistenkaReports.loadReports(location.hash.startsWith("#reports/") ? location.hash.split("/")[1] : "");
   if (section === "settings") window.MistenkaSettings.load(decodeURIComponent(location.hash.split("/")[1] || ""), "settings");
   if (section === "species") window.MistenkaSettings.load("species", "species");

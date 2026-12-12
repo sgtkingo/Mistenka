@@ -502,6 +502,27 @@ Pro `manager`/`admin` (🛠).
 
 Hmotnost úlovků se sčítá jen z vyplněných nebo dopočtených hodnot (`weighed` z `count`). Neodevzdané místenky po dni lovu se dělí: `awaitingReturn` = lhůta pro odevzdání ještě běží (lze je odevzdat nejpozději `returnDeadline`, poslední den nejzazší lhůty; jinak `null`), `unreturned` = uzavřené po lhůtě jako neodevzdané. `upcoming` = den lovu dnes nebo později. Platí `sold = returned + awaitingReturn + unreturned + upcoming`. Dokud je `awaitingReturn > 0`, statistika není konečná (portál to u přehledu i uložené uzávěrky upozorní).
 
+**Statistiky v čase** (portál → Hospodaření → Statistiky) – `GET /manage/stats/timeline?from=&to=&revirId=&species=&window=`. Body jsou **vždy po dnech** období `from`–`to` (bez nich celá historie: od první vystavené místenky nebo skutečného zarybnění revíru do dneška, případně do posledního prodaného dne; nejvýš 10 let, jinak `400 invalid_date`). `window` je okenní funkce – za jakou dobu se hodnota každého dne počítá:
+
+- `day` (výchozí) – jen ten den,
+- `month` – klouzavých 30 dní do toho dne (u prvních dnů období sahá před něj),
+- `season` – od otevření sezony, ve které den leží (u více platných sezon ta naposledy otevřená; sezony revíru i celé MO), s novou sezonou začíná znovu; den mimo sezonu má `windowFrom: null` a hodnoty `null`,
+- `total` – od začátku historie (kumulativně).
+
+Součty (místenky, úlovky, hmotnost …) se přes okno sčítají; podíly a průměry jsou vážené přes celé okno. `species` = kanonický název druhu (nabídka `speciesList`): filtruje úlovky, úspěšnost i zarybnění; místenky a tlak ne. `totals` = souhrn za celé období bez okna. Neznámý revír `400 unknown_revir`.
+
+```jsonc
+{ "from": "2026-08-01", "to": "2026-08-31", "window": "month", "revirId": null, "revir": "Všechny revíry", "species": null, "generatedAt": "…",
+  "points": [{ "date": "2026-08-03", "windowFrom": "2026-07-05", "capacity": 900, "tickets": 96, "pressure": 10.7 /* % = tickets / capacity, null když bylo vše zavřené */,
+               "returned": 90, "withCatch": 55, "successRate": 61.1 /* % odevzdaných s úlovkem */, "catches": 80, "weightKg": 130.4, "weighed": 61, "avgLength": 44.1, "maxLength": 71,
+               "stockingKg": 0, "stockingPieces": 0, "stockingEvents": 0 /* zarybnění přesně ten den (bez okna) */, "open": true }],
+  "totals": { "from": "2026-08-01", "to": "2026-08-31", "days": 31, "openDays": 31, "capacity": 930, "tickets": 120, "pressure": 12.9, "…": "…", "stockingEvents": 1 },
+  "stocking": [{ "date": "2026-08-01", "revirId": "…", "revir": "…", "subdistrict": null, "species": "kapr obecný", "ageClass": "2", "kg": 100, "pieces": 200 }],   // jen skutečná (ne plán), v období
+  "speciesList": ["kapr obecný", "lín obecný"] }
+```
+
+Rybářský tlak = vystavené místenky vůči místům (denní kapacita revíru, u podrevírů v prodeji jejich součet) na revírech otevřených v daný den (sezona, bez mimořádného uzavření) – stejně jako v komunitních statistikách; kapacity jsou současné, ne historické. Úspěšnost = odevzdané místenky s aspoň jedním úlovkem (zvoleného druhu) / odevzdané místenky. Hmotnost jen z vyplněných nebo dopočtených hodnot.
+
 **Uzávěrky** – uložená statistika za období. Automatická (`kind: "season"`) vznikne plánovanou úlohou (jednou) až po lhůtě pro odevzdání posledního dne sezony – den po `closesOn + lateReturnDays`, takže je konečná se všemi odevzdanými úlovky; příjemci upozornění dostanou e-mail `season_report` a vznikne trvalá záloha; ruční (`kind: "manual"`) za libovolné období.
 
 | Endpoint | Tělo | Odpověď |

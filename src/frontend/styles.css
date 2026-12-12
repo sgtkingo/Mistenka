@@ -144,6 +144,23 @@ tr.clickable{cursor:pointer}tr.clickable:hover td{background:#f6fbff}#csvLink{te
 @media(max-width:900px){.viz-grid-2{grid-template-columns:1fr}}
 @media print{.viz-grid-2{grid-template-columns:1fr 1fr}.viz-card{break-inside:avoid}}
 .viz-grid-2{align-items:start}
+/* Statistiky v čase: čáry, body, zarybnění (čárkovaná ryska ▼), zvýrazněný den */
+.viz-root{--stock:#0f766e}
+.viz-stack{display:grid;gap:14px;margin:16px 0}
+.viz-line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}.viz-dot{stroke:var(--surface-1);stroke-width:1.5}
+.viz-stock{stroke:var(--stock);stroke-width:1.5;stroke-dasharray:4 3}.viz-stock-mark{fill:var(--stock)}
+.viz-highlight{fill:rgba(42,120,214,.1)}.viz-axis-strong{font-weight:700;fill:var(--text-primary)}.viz-unit{font-weight:600}
+.viz-legend i.viz-key-line{height:3px;width:14px;border-radius:2px;vertical-align:3px}
+.viz-dot-faint{opacity:.4}.viz-legend i.viz-key-dot{width:7px;height:7px;border-radius:50%;opacity:.55;vertical-align:1px}
+.viz-legend i.viz-key-stock,.viz-swatch-stock{width:0;height:11px;border-left:2px dashed #0f766e;border-radius:0;margin:0 7px 0 4px;background:none;vertical-align:-1px}
+.stat-filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}.stat-filters select{width:auto;max-width:100%}.stat-filters #statRange{max-width:540px}
+.stat-custom{display:flex;align-items:center;gap:6px}.stat-custom.hidden{display:none}.stat-custom .date-wrap{width:150px}
+.stat-window-row{display:flex;align-items:center;gap:14px}.stat-window-row .tabs{margin-bottom:0;flex:1}
+.stat-window-help{margin:8px 0 14px}
+.stat-meta{color:var(--muted);font-size:13px;margin:0 0 10px}
+.stat-kpis{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))!important}
+.stat-table{margin-top:14px}
+@media print{.viz-stack .viz-card{break-inside:avoid}}
 
 .penalty-table td{vertical-align:top}.penalty-input{max-width:120px;margin-bottom:0!important;padding:7px 8px!important}.penalty-check{margin-top:6px;font-size:12px}#penaltyForm .primary-button{margin-top:4px}
 .manage-nav .manage-nav-group:first-of-type{margin-top:4px}

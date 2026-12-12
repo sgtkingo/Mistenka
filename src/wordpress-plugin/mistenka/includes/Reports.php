@@ -395,6 +395,153 @@ final class Reports
         ]);
     }
 
+    // ---------- statistiky v čase ----------
+    // Okenní funkce po dnech (src/node/lib/reports.js → timeline): hodnota dne se počítá za okno, které v ten den
+    // končí – day, month (klouzavých 30 dní), season (od otevření sezony dne; mimo sezonu null), total (od začátku).
+    private const WINDOWS = ['day', 'month', 'season', 'total'];
+    private const MAX_DAYS = 3700;
+    private const SUM_KEYS = ['capacity', 'tickets', 'returned', 'withCatch', 'catches', 'weightKg', 'weighed', 'lengthSum'];
+
+    private static function capacityOf(array $r): int
+    {
+        $subs = $r['saleSubdistricts'] ?? [];
+        if ($subs) return array_sum(array_map(fn($s) => (int) ($s['dailyCapacity'] ?? 0), $subs));
+        return (int) ($r['dailyCapacity'] ?? 0);
+    }
+
+    private static function daysBetween(string $a, string $b): int
+    {
+        return (int) round((strtotime($b . 'T00:00:00Z') - strtotime($a . 'T00:00:00Z')) / 86400);
+    }
+
+    public function timeline($from, $to, $revirId, $species, $window): array
+    {
+        $config = $this->app->config;
+        $revir = $this->validRevir($revirId);
+        $kind = in_array(Js::s($window), self::WINDOWS, true) ? Js::s($window) : 'day';
+        $speciesName = Js::slice(trim(Js::s($species)), 0, 60);
+        $speciesName = $speciesName === '' ? null : $speciesName;
+        $scope = '(? IS NULL OR revir_id = ?)';
+        $today = Time::pragueToday();
+        $edge = fn(string $fn) => Db::val("SELECT {$fn}(d) AS d FROM (SELECT {$fn}(fishing_date) AS d FROM {p}tickets WHERE status = 'issued' AND {$scope} UNION ALL SELECT {$fn}(date) AS d FROM {p}stocking_events WHERE deleted_at IS NULL AND planned = 0 AND {$scope}) x", $revir, $revir, $revir, $revir);
+        $first = $edge('MIN');
+        $from = Js::s($from);
+        $to = Js::s($to);
+        if ($from === '') $from = $first ?: $today;
+        if ($to === '') { $last = $edge('MAX'); $to = $last && $last > $today ? $last : $today; }
+        $range = self::validRange($from, $to);
+        if (self::daysBetween($range['from'], $range['to']) + 1 > self::MAX_DAYS) throw new ApiError(400, 'invalid_date', 'Období může mít nejvýš 10 let.');
+        // Sezony a uzavření revíru (nebo všech revírů); sezona dne = naposledy otevřená, která ten den platí.
+        $allSeasons = Db::all('SELECT revir_id, opens_on, closes_on FROM {p}seasons WHERE deleted_at IS NULL ORDER BY opens_on');
+        $applies = fn(array $row, string $id) => !$row['revir_id'] || $row['revir_id'] === $id;
+        $covers = fn(array $s, string $date) => $s['opens_on'] <= $date && (!$s['closes_on'] || $date <= $s['closes_on']);
+        $scopedSeasons = array_values(array_filter($allSeasons, fn($s) => !$revir || $applies($s, $revir)));
+        $seasonStart = function (string $date) use ($scopedSeasons, $covers): ?string {
+            $best = null;
+            foreach ($scopedSeasons as $s) if ($covers($s, $date) && ($best === null || $s['opens_on'] > $best)) $best = $s['opens_on'];
+            return $best;
+        };
+        // Začátek dat: okno prvního dne sahá před období.
+        $start = $range['from'];
+        if ($kind === 'month') $start = Time::addDays($range['from'], -29);
+        if ($kind === 'season') $start = $seasonStart($range['from']) ?? $range['from'];
+        if ($kind === 'total' && $first && $first < $start) $start = $first;
+        $reviry = $revir ? [Config::getRevir($config, $revir)] : $config['reviry'];
+        $closures = Db::all('SELECT revir_id, date_from, date_to FROM {p}closures WHERE deleted_at IS NULL AND date_to >= ? AND date_from <= ?', $start, $range['to']);
+        $isOpen = function (string $id, string $date) use ($allSeasons, $closures, $applies, $covers): bool {
+            foreach ($closures as $c) if ($applies($c, $id) && $c['date_from'] <= $date && $date <= $c['date_to']) return false;
+            foreach ($allSeasons as $s) if ($applies($s, $id) && $covers($s, $date)) return true;
+            return false;
+        };
+        // Denní řada od začátku dat do konce období.
+        $days = [];
+        $index = [];
+        for ($date = $start; $date <= $range['to']; $date = Time::addDays($date, 1)) {
+            $capacity = 0;
+            $open = false;
+            foreach ($reviry as $r) if ($isOpen($r['id'], $date)) { $open = true; $capacity += self::capacityOf($r); }
+            $index[$date] = count($days);
+            $days[] = ['date' => $date, 'open' => $open, 'capacity' => $capacity, 'tickets' => 0, 'returned' => 0, 'withCatch' => 0, 'catches' => 0, 'weightKg' => 0.0, 'weighed' => 0, 'lengthSum' => 0.0, 'maxLength' => null, 'stockingKg' => 0.0, 'stockingPieces' => 0, 'stockingEvents' => 0];
+        }
+        foreach (Db::all("SELECT fishing_date, returned_at FROM {p}tickets WHERE status = 'issued' AND fishing_date BETWEEN ? AND ? AND {$scope}", $start, $range['to'], $revir, $revir) as $t) {
+            $k = $index[$t['fishing_date']];
+            $days[$k]['tickets']++;
+            if ($t['returned_at']) $days[$k]['returned']++;
+        }
+        $lucky = []; // odevzdané místenky s aspoň jedním úlovkem (zvoleného druhu)
+        $catches = Db::all("SELECT c.ticket_id, c.length_cm, c.weight_kg, t.fishing_date, t.returned_at FROM {p}catches c JOIN {p}tickets t ON t.id = c.ticket_id
+            WHERE t.status = 'issued' AND t.fishing_date BETWEEN ? AND ? AND (? IS NULL OR t.revir_id = ?) AND (? IS NULL OR c.species = ?)", $start, $range['to'], $revir, $revir, $speciesName, $speciesName);
+        foreach ($catches as $c) {
+            $k = $index[$c['fishing_date']];
+            $days[$k]['catches']++;
+            $days[$k]['lengthSum'] += (float) $c['length_cm'];
+            $days[$k]['maxLength'] = max($days[$k]['maxLength'] ?? 0, (float) $c['length_cm']);
+            if ($c['weight_kg']) { $days[$k]['weightKg'] += (float) $c['weight_kg']; $days[$k]['weighed']++; }
+            if ($c['returned_at'] && !isset($lucky[$c['ticket_id']])) { $lucky[$c['ticket_id']] = true; $days[$k]['withCatch']++; }
+        }
+        $stocking = [];
+        foreach (Db::all("SELECT * FROM {p}stocking_events WHERE deleted_at IS NULL AND planned = 0 AND date BETWEEN ? AND ? AND {$scope} AND (? IS NULL OR species_name = ?) ORDER BY date, id", $range['from'], $range['to'], $revir, $revir, $speciesName, $speciesName) as $s) {
+            $k = $index[$s['date']];
+            $days[$k]['stockingKg'] += (float) ($s['kg'] ?? 0);
+            $days[$k]['stockingPieces'] += (int) ($s['pieces'] ?? 0);
+            $days[$k]['stockingEvents']++;
+            $stocking[] = ['date' => $s['date'], 'revirId' => $s['revir_id'], 'revir' => $this->revirName($s['revir_id']),
+                'subdistrict' => $s['subdistrict'] ? Config::subdistrictName(Config::getRevir($config, $s['revir_id']), $s['subdistrict']) : null,
+                'species' => $s['species_name'], 'ageClass' => $s['age_class'], 'kg' => $s['kg'], 'pieces' => $s['pieces']];
+        }
+        // Prefixové součty: okno [s, i] = P[i + 1] − P[s].
+        $prefix = [];
+        foreach (self::SUM_KEYS as $key) { $prefix[$key] = [0]; foreach ($days as $n => $d) $prefix[$key][] = $prefix[$key][$n] + $d[$key]; }
+        $windowValues = function (int $s, int $i, $knownMax = false) use ($prefix, $days): array {
+            $sum = [];
+            foreach (self::SUM_KEYS as $key) $sum[$key] = $prefix[$key][$i + 1] - $prefix[$key][$s];
+            $maxLength = $knownMax;
+            if ($knownMax === false) { $maxLength = null; for ($k = $s; $k <= $i; $k++) if ($days[$k]['maxLength'] !== null) $maxLength = max($maxLength ?? 0, $days[$k]['maxLength']); }
+            $lengthSum = $sum['lengthSum'];
+            unset($sum['lengthSum']);
+            return array_merge($sum, ['weightKg' => Js::round2($sum['weightKg']), 'maxLength' => $maxLength,
+                'pressure' => $sum['capacity'] ? Js::round1($sum['tickets'] / $sum['capacity'] * 100) : null,
+                'successRate' => $sum['returned'] ? Js::round1($sum['withCatch'] / $sum['returned'] * 100) : null,
+                'avgLength' => $sum['catches'] ? Js::round1($lengthSum / $sum['catches']) : null]);
+        };
+        $nulls = array_fill_keys(array_merge(array_diff(self::SUM_KEYS, ['lengthSum']), ['maxLength', 'pressure', 'successRate', 'avgLength']), null);
+        $points = [];
+        $cache = ['s' => -1, 'i' => -1, 'value' => null]; // průběžné maximum pro rostoucí okna (sezona, celkem)
+        for ($i = $index[$range['from']]; $i < count($days); $i++) {
+            $d = $days[$i];
+            $s = $i;
+            if ($kind === 'month') $s = max(0, $i - 29);
+            if ($kind === 'season') { $opens = $seasonStart($d['date']); $s = $opens !== null ? ($index[$opens] ?? 0) : null; }
+            if ($kind === 'total') $s = 0;
+            $raw = ['stockingKg' => Js::round2($d['stockingKg']), 'stockingPieces' => $d['stockingPieces'], 'stockingEvents' => $d['stockingEvents'], 'open' => $d['open']];
+            if ($s === null) { $points[] = array_merge(['date' => $d['date'], 'windowFrom' => null], $nulls, $raw); continue; }
+            $value = false; // false = maximum spočítat v okně
+            if ($kind === 'season' || $kind === 'total') {
+                // Okno se jen prodlužuje (stejný začátek) – maximum stačí doplnit o nový den.
+                if ($cache['s'] === $s && $cache['i'] === $i - 1) $value = $d['maxLength'] === null ? $cache['value'] : max($cache['value'] ?? 0, $d['maxLength']);
+                else { $value = null; for ($k = $s; $k <= $i; $k++) if ($days[$k]['maxLength'] !== null) $value = max($value ?? 0, $days[$k]['maxLength']); }
+                $cache = ['s' => $s, 'i' => $i, 'value' => $value];
+            }
+            $points[] = array_merge(['date' => $d['date'], 'windowFrom' => $days[$s]['date']], $windowValues($s, $i, $value), $raw);
+        }
+        // Souhrn za období (bez okna).
+        $s0 = $index[$range['from']];
+        $span = array_slice($days, $s0);
+        $totals = array_merge(['from' => $range['from'], 'to' => $range['to'], 'days' => count($span), 'openDays' => count(array_filter($span, fn($d) => $d['open']))], $windowValues($s0, count($days) - 1), [
+            'stockingKg' => Js::round2(array_sum(array_column($span, 'stockingKg'))), 'stockingPieces' => array_sum(array_column($span, 'stockingPieces')), 'stockingEvents' => count($stocking)]);
+        // Druhy pro výběr: z úlovků a zarybnění revíru (celá historie).
+        $speciesList = array_merge(
+            array_column(Db::all("SELECT DISTINCT c.species AS species_name FROM {p}catches c JOIN {p}tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND (? IS NULL OR t.revir_id = ?)", $revir, $revir), 'species_name'),
+            array_column(Db::all("SELECT DISTINCT species_name FROM {p}stocking_events WHERE deleted_at IS NULL AND planned = 0 AND {$scope}", $revir, $revir), 'species_name')
+        );
+        $speciesList = array_values(array_unique($speciesList));
+        sort($speciesList, SORT_STRING);
+        return array_merge($range, [
+            'window' => $kind, 'revirId' => $revir, 'revir' => $this->revirName($revir), 'species' => $speciesName, 'generatedAt' => Time::nowIso(),
+            'points' => $points, 'totals' => $totals, 'stocking' => $stocking, 'speciesList' => $speciesList,
+        ]);
+    }
+
     // ---------- uzávěrky ----------
     private function reportMeta(array $r): array
     {

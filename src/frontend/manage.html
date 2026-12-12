@@ -38,6 +38,7 @@
         <span class="manage-nav-group">Hospodaření</span>
         <button class="manage-nav-item" type="button" data-section="stocking">Zarybnění</button>
         <button class="manage-nav-item" type="button" data-section="reports">Přehledy a uzávěrky</button>
+        <button class="manage-nav-item" type="button" data-section="statistics">Statistiky</button>
         <span class="manage-nav-group">Organizace</span>
         <button class="manage-nav-item" type="button" data-section="users">Uživatelé a role</button>
         <button class="manage-nav-item" type="button" data-section="settings">Nastavení</button>
@@ -276,6 +277,12 @@
         <div id="reportsPanel"></div>
       </section>
 
+      <section class="panel-card manage-section hidden" id="section-statistics">
+        <div class="panel-heading"><div><span class="section-kicker">Hospodaření</span><h1>Statistiky</h1></div></div>
+        <p class="panel-intro">Vývoj v čase po dnech: úlovky a jejich hmotnost, průměrná délka, rybářský tlak a úspěšnost. <b>Období</b> určuje, jaké dny graf ukazuje (celá historie, sezona, vlastní od–do). <b>Okno</b> určuje, za jakou dobu se hodnota každého dne počítá: jen ten den, klouzavých 30 dní, od otevření sezony, nebo celkem od začátku. Ve všech grafech je vyznačené zarybnění.</p>
+        <div id="statisticsPanel"></div>
+      </section>
+
       <section class="panel-card manage-section hidden" id="section-email" data-health-banner="off">
         <div class="panel-heading"><div><span class="section-kicker">Admin</span><h1>Emailoví klienti</h1></div></div>
         <p class="panel-intro">Všechny automatické e-maily Místenky odcházejí přes poštovní účty (SMTP) nastavené tady – žádné výchozí odesílání neexistuje. Účet nejdřív ověřte testovacím e-mailem, pak ho vyberte jako odesílatele skupiny e-mailů a nastavte příjemce upozornění správcům. Bez toho nejde otevřít první sezonu.</p>
@@ -334,6 +341,7 @@
   <script src="js/charts.js"></script>
   <script src="js/manage-settings.js"></script>
   <script src="js/manage-reports.js"></script>
+  <script src="js/manage-statistics.js"></script>
   <script src="js/manage-transfer.js"></script>
   <script src="vendor/leaflet.js"></script>
   <script src="js/map.js"></script>

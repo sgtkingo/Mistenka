@@ -282,6 +282,122 @@ function createReports({ db, config, appUrl }) {
     };
   }
 
+  // ---------- statistiky v čase ----------
+  // Okenní funkce po dnech: pro každý den období se hodnota počítá za okno, které v ten den končí –
+  // day (jen ten den), month (klouzavých 30 dní), season (od otevření sezony, ve které den leží; mimo sezonu null),
+  // total (od začátku historie). Okno sahá i před začátek období. Součty se sčítají, podíly a průměry jsou vážené
+  // přes okno: rybářský tlak = místenky / místa na otevřených revírech (stejně jako v komunitních statistikách),
+  // úspěšnost = odevzdané místenky s úlovkem / odevzdané, průměrná délka = součet délek / počet úlovků.
+  // Bez from/to = celá historie. Zarybnění (jen skutečná) jsou značky v den nasazení. Volitelně revír a druh.
+  const WINDOWS = ["day", "month", "season", "total"];
+  const MAX_DAYS = 3700;
+  const SUM_KEYS = ["capacity", "tickets", "returned", "withCatch", "catches", "weightKg", "weighed", "lengthSum"];
+  const capacityOf = (r) => ((r.saleSubdistricts || []).length ? r.saleSubdistricts.reduce((sum, s) => sum + (Number(s.dailyCapacity) || 0), 0) : Number(r.dailyCapacity) || 0);
+  const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
+  function timeline({ from, to, revirId, species, window: win } = {}) {
+    const revir = validRevir(revirId);
+    const kind = WINDOWS.includes(win) ? win : "day";
+    const speciesName = String(species || "").trim().slice(0, 60) || null;
+    const scope = "(? IS NULL OR revir_id = ?)";
+    const today = time.pragueToday();
+    const edge = (fn) => db.prepare(`SELECT ${fn}(d) AS d FROM (SELECT ${fn}(fishing_date) AS d FROM tickets WHERE status = 'issued' AND ${scope} UNION ALL SELECT ${fn}(date) AS d FROM stocking_events WHERE deleted_at IS NULL AND planned = 0 AND ${scope}) x`).get(revir, revir, revir, revir).d;
+    const first = edge("MIN");
+    if (!from) from = first || today;
+    if (!to) to = [edge("MAX"), today].filter(Boolean).sort().at(-1);
+    const range = validRange(from, to);
+    if (daysBetween(range.from, range.to) + 1 > MAX_DAYS) throw new ApiError(400, "invalid_date", "Období může mít nejvýš 10 let.");
+    // Sezony a uzavření revíru (nebo všech revírů); sezona dne = naposledy otevřená, která ten den platí.
+    const allSeasons = db.prepare("SELECT revir_id, opens_on, closes_on FROM seasons WHERE deleted_at IS NULL ORDER BY opens_on").all();
+    const applies = (row, id) => !row.revir_id || row.revir_id === id;
+    const covers = (s, date) => s.opens_on <= date && (!s.closes_on || date <= s.closes_on);
+    const scopedSeasons = allSeasons.filter((s) => !revir || applies(s, revir));
+    const seasonStart = (date) => scopedSeasons.filter((s) => covers(s, date)).map((s) => s.opens_on).sort().at(-1) || null;
+    // Začátek dat: okno prvního dne sahá před období.
+    let start = range.from;
+    if (kind === "month") start = time.addDays(range.from, -29);
+    if (kind === "season") start = seasonStart(range.from) || range.from;
+    if (kind === "total" && first && first < start) start = first;
+    const reviry = revir ? [getRevir(config, revir)] : config.reviry;
+    const closures = db.prepare("SELECT revir_id, date_from, date_to FROM closures WHERE deleted_at IS NULL AND date_to >= ? AND date_from <= ?").all(start, range.to);
+    const isOpen = (id, date) => !closures.some((c) => applies(c, id) && c.date_from <= date && date <= c.date_to) && allSeasons.some((s) => applies(s, id) && covers(s, date));
+    // Denní řada od začátku dat do konce období.
+    const days = [];
+    const index = new Map();
+    for (let date = start; date <= range.to; date = time.addDays(date, 1)) {
+      const open = reviry.filter((r) => isOpen(r.id, date));
+      index.set(date, days.length);
+      days.push({ date, open: open.length > 0, capacity: open.reduce((sum, r) => sum + capacityOf(r), 0), tickets: 0, returned: 0, withCatch: 0, catches: 0, weightKg: 0, weighed: 0, lengthSum: 0, maxLength: null, stockingKg: 0, stockingPieces: 0, stockingEvents: 0 });
+    }
+    for (const t of db.prepare(`SELECT fishing_date, returned_at FROM tickets WHERE status = 'issued' AND fishing_date BETWEEN ? AND ? AND ${scope}`).all(start, range.to, revir, revir)) {
+      const d = days[index.get(t.fishing_date)];
+      d.tickets += 1;
+      if (t.returned_at) d.returned += 1;
+    }
+    const lucky = new Set(); // odevzdané místenky s aspoň jedním úlovkem (zvoleného druhu)
+    for (const c of db.prepare(`SELECT c.ticket_id, c.length_cm, c.weight_kg, t.fishing_date, t.returned_at FROM catches c JOIN tickets t ON t.id = c.ticket_id
+      WHERE t.status = 'issued' AND t.fishing_date BETWEEN ? AND ? AND (? IS NULL OR t.revir_id = ?) AND (? IS NULL OR c.species = ?)`).all(start, range.to, revir, revir, speciesName, speciesName)) {
+      const d = days[index.get(c.fishing_date)];
+      d.catches += 1;
+      d.lengthSum += c.length_cm;
+      d.maxLength = Math.max(d.maxLength ?? 0, c.length_cm);
+      if (c.weight_kg) { d.weightKg += c.weight_kg; d.weighed += 1; }
+      if (c.returned_at && !lucky.has(c.ticket_id)) { lucky.add(c.ticket_id); d.withCatch += 1; }
+    }
+    const stocking = db.prepare(`SELECT * FROM stocking_events WHERE deleted_at IS NULL AND planned = 0 AND date BETWEEN ? AND ? AND ${scope} AND (? IS NULL OR species_name = ?) ORDER BY date, id`)
+      .all(range.from, range.to, revir, revir, speciesName, speciesName).map((s) => {
+        const d = days[index.get(s.date)];
+        d.stockingKg += s.kg || 0;
+        d.stockingPieces += s.pieces || 0;
+        d.stockingEvents += 1;
+        return { date: s.date, revirId: s.revir_id, revir: revirName(s.revir_id), subdistrict: s.subdistrict ? subdistrictName(getRevir(config, s.revir_id), s.subdistrict) : null, species: s.species_name, ageClass: s.age_class, kg: s.kg, pieces: s.pieces };
+      });
+    // Prefixové součty: okno [s, i] = P[i + 1] − P[s].
+    const prefix = Object.fromEntries(SUM_KEYS.map((k) => [k, [0]]));
+    days.forEach((d) => SUM_KEYS.forEach((k) => prefix[k].push(prefix[k].at(-1) + d[k])));
+    const round1 = (n) => Math.round(n * 10) / 10;
+    const round2 = (n) => Math.round(n * 100) / 100;
+    const NULLS = Object.fromEntries([...SUM_KEYS, "maxLength", "pressure", "successRate", "avgLength"].map((k) => [k, null]));
+    const points = [];
+    let maxCache = { s: -1, i: -1, value: null }; // průběžné maximum pro rostoucí okna (sezona, celkem)
+    for (let i = index.get(range.from); i < days.length; i += 1) {
+      const d = days[i];
+      let s = i;
+      if (kind === "month") s = Math.max(0, i - 29);
+      if (kind === "season") { const opens = seasonStart(d.date); s = opens ? Math.max(0, index.get(opens) ?? 0) : null; }
+      if (kind === "total") s = 0;
+      const raw = { stockingKg: round2(d.stockingKg), stockingPieces: d.stockingPieces, stockingEvents: d.stockingEvents, open: d.open };
+      if (s === null) { points.push({ date: d.date, windowFrom: null, ...NULLS, ...raw }); continue; }
+      let value; // undefined = maximum spočítat v okně
+      if (kind === "season" || kind === "total") {
+        // Okno se jen prodlužuje (stejný začátek) – maximum stačí doplnit o nový den.
+        if (maxCache.s === s && maxCache.i === i - 1) value = days[i].maxLength === null ? maxCache.value : Math.max(maxCache.value ?? 0, days[i].maxLength);
+        else { value = null; for (let k = s; k <= i; k += 1) if (days[k].maxLength !== null) value = Math.max(value ?? 0, days[k].maxLength); }
+        maxCache = { s, i, value };
+      }
+      const w = windowValues(s, i, value);
+      points.push({ date: d.date, windowFrom: days[s].date, ...w, ...raw });
+    }
+    function windowValues(s, i, knownMax) {
+      const sum = Object.fromEntries(SUM_KEYS.map((k) => [k, prefix[k][i + 1] - prefix[k][s]]));
+      let maxLength = knownMax;
+      if (knownMax === undefined) { maxLength = null; for (let k = s; k <= i; k += 1) if (days[k].maxLength !== null) maxLength = Math.max(maxLength ?? 0, days[k].maxLength); }
+      const { lengthSum, ...rest } = sum;
+      return { ...rest, weightKg: round2(sum.weightKg), maxLength,
+        pressure: sum.capacity ? round1((sum.tickets / sum.capacity) * 100) : null, successRate: sum.returned ? round1((sum.withCatch / sum.returned) * 100) : null, avgLength: sum.catches ? round1(lengthSum / sum.catches) : null };
+    }
+    // Souhrn za období (bez okna).
+    const s0 = index.get(range.from);
+    const span = days.slice(s0);
+    const totals = { from: range.from, to: range.to, days: span.length, openDays: span.filter((d) => d.open).length, ...windowValues(s0, days.length - 1),
+      stockingKg: round2(span.reduce((n, d) => n + d.stockingKg, 0)), stockingPieces: span.reduce((n, d) => n + d.stockingPieces, 0), stockingEvents: stocking.length };
+    // Druhy pro výběr: z úlovků a zarybnění revíru (celá historie).
+    const speciesList = [...new Set([
+      ...db.prepare("SELECT DISTINCT c.species AS species_name FROM catches c JOIN tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND (? IS NULL OR t.revir_id = ?)").all(revir, revir),
+      ...db.prepare(`SELECT DISTINCT species_name FROM stocking_events WHERE deleted_at IS NULL AND planned = 0 AND ${scope}`).all(revir, revir)
+    ].map((r) => r.species_name))].sort();
+    return { ...range, window: kind, revirId: revir, revir: revirName(revir), species: speciesName, generatedAt: iso(time.now()), points, totals, stocking, speciesList };
+  }
+
   // ---------- uzávěrky ----------
   const reportMeta = (r) => ({ id: r.id, name: r.name, kind: r.kind, seasonId: r.season_id, season: r.season_id ? db.prepare("SELECT name FROM seasons WHERE id = ?").get(r.season_id)?.name || null : null, revirId: r.revir_id, revir: revirName(r.revir_id), from: r.date_from, to: r.date_to, createdAt: r.created_at });
   function listReports() {
@@ -337,7 +453,7 @@ function createReports({ db, config, appUrl }) {
   }
   const onSeasonReport = (fn) => onReportHooks.push(fn); // např. záloha po uzávěrce (B7)
 
-  return { listStocking, saveStocking, deleteStocking, notifyStocking, getBudget, setBudget, stats, listReports, getReport, createReport, closeSeasons, onSeasonReport };
+  return { listStocking, saveStocking, deleteStocking, notifyStocking, getBudget, setBudget, stats, timeline, listReports, getReport, createReport, closeSeasons, onSeasonReport };
 }
 
 module.exports = { createReports, AGE_CLASSES };

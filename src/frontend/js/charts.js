@@ -57,7 +57,7 @@
   function frame(container, title, legend, draw) {
     const render = () => {
       const width = Math.max(260, container.clientWidth || 600);
-      container.innerHTML = `<div class="viz-head"><b>${esc(title)}</b>${legend ? `<div class="viz-legend">${legend.map((l) => `<span><i style="background:var(${l.color})"></i>${esc(l.name)}</span>`).join("")}</div>` : ""}</div>`;
+      container.innerHTML = `<div class="viz-head"><b>${esc(title)}</b>${legend ? `<div class="viz-legend">${legend.map((l) => `<span>${l.stock ? '<i class="viz-key-stock"></i>' : l.dot ? `<i class="viz-key-dot" style="background:var(${l.color})"></i>` : l.line ? `<i class="viz-key-line" style="background:var(${l.color})"></i>` : `<i style="background:var(${l.color})"></i>`}${esc(l.name)}</span>`).join("")}</div>` : ""}</div>`;
       container.append(draw(width));
       // Tooltip: zásah je celý řádek/sloupec, ne jen tenká značka.
       container.querySelectorAll("[data-tip]").forEach((el) => {
@@ -183,5 +183,85 @@
     });
   }
 
-  window.MistenkaCharts = { bars, grouped, budget };
+  // ---------- časová řada: sloupce a/nebo čáry, volitelně druhá osa y, značky zarybnění ----------
+  // labels: [{ short, full }] (bod = den nebo měsíc); series: [{ name, kind: "bar"|"line"|"dots", axis: "left"|"right", color,
+  // values (null = bez dat → mezera v čáře) }]; axes: { left: { format, max?, unit }, right?: {…} };
+  // markers: [{ index, html }] (zarybnění: svislá čárkovaná ryska se značkou nahoře); highlight: index zvýrazněného bodu;
+  // tip(i): HTML tooltipu celého bodu (zásah je celý sloupec, ne jen tenká značka).
+  function niceStepUp(value) { // nejmenší 1/2/5 × 10^n ≥ value
+    if (value <= 0) return 1;
+    const exp = 10 ** Math.floor(Math.log10(value));
+    const f = value / exp;
+    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * exp;
+  }
+  function timeline(container, { title, labels, series, axes, markers = [], highlight = null, tip, labelGap = 50, emptyText = "Žádná data." }) {
+    const hasData = series.some((s) => s.values.some((v) => v !== null && v !== 0));
+    if (!labels.length || (!hasData && !markers.length)) return empty(container, title, emptyText);
+    const legend = [...(series.length > 1 ? series.map((s) => ({ name: s.name, color: s.color, line: s.kind === "line", dot: s.kind === "dots" })) : []), ...(markers.length ? [{ name: "Zarybnění", stock: true }] : [])];
+    frame(container, title, legend.length ? legend : null, (width) => {
+      const dual = Boolean(axes.right);
+      const height = 230;
+      const top = 22;
+      const bottom = 26;
+      const left = 46;
+      const right = dual ? 46 : 10;
+      const plotW = width - left - right;
+      const plotH = height - top - bottom;
+      const n = labels.length;
+      const slot = plotW / n;
+      const cx = (i) => left + slot * (i + 0.5);
+      const maxOf = (axis) => Math.max(0, ...series.filter((s) => s.axis === axis).flatMap((s) => s.values.filter((v) => v !== null)));
+      const leftMax = axes.left.max ?? niceMax(maxOf("left"));
+      const leftTicks = axes.left.ticks || ticks(leftMax);
+      // Druhá osa: stejné dílky jako levá (mřížka jen jedna), krok zaokrouhlený nahoru na 1/2/5 × 10^n.
+      const steps = leftTicks.length - 1;
+      const rightMax = dual ? (axes.right.max ?? niceStepUp(Math.max(maxOf("right"), 1e-9) / steps) * steps) : 1;
+      const yOf = (value, axis) => top + plotH - (value / (axis === "right" ? rightMax : leftMax)) * plotH;
+      const svg = svgEl(width, height, title);
+      let html = "";
+      if (highlight !== null && highlight >= 0) html += `<rect class="viz-highlight" x="${left + slot * highlight}" y="${top}" width="${slot}" height="${plotH}"/>`;
+      html += leftTicks.map((t, k) => {
+        const y = top + plotH - (t / leftMax) * plotH;
+        return `<line class="viz-grid" x1="${left}" x2="${left + plotW}" y1="${y}" y2="${y}"/><text class="viz-axis" x="${left - 6}" y="${y + 4}" text-anchor="end">${esc(axes.left.format(t, true))}</text>`
+          + (dual ? `<text class="viz-axis" x="${left + plotW + 6}" y="${y + 4}">${esc(axes.right.format((rightMax / steps) * k, true))}</text>` : "");
+      }).join("");
+      // Jednotky os nahoře; u dvou os s barvou řady (identita i bez barvy: název jednotky).
+      const unitSeries = (axis) => series.find((s) => s.axis === axis);
+      html += `<text class="viz-axis viz-unit" x="${left - 6}" y="${top - 10}" text-anchor="end">${dual ? `<tspan class="viz-unit-dot" fill="var(${unitSeries("left").color})">■ </tspan>` : ""}${esc(axes.left.unit || "")}</text>`;
+      if (dual) html += `<text class="viz-axis viz-unit" x="${left + plotW + 6}" y="${top - 10}"><tspan class="viz-unit-dot" fill="var(${unitSeries("right").color})">■ </tspan>${esc(axes.right.unit || "")}</text>`;
+      // Zarybnění pod daty: ryska přes celou výšku, trojúhelník nad grafem.
+      const stockIdx = new Set(markers.map((m) => m.index));
+      html += [...stockIdx].map((i) => `<line class="viz-stock" x1="${cx(i)}" x2="${cx(i)}" y1="${top - 4}" y2="${top + plotH}"/><path class="viz-stock-mark" d="M${cx(i) - 5},${top - 11}h10l-5,7Z"/>`).join("");
+      // Sloupce (jedna sloupcová řada na graf), pak čáry s body.
+      const barW = Math.max(1, Math.min(28, slot * 0.66));
+      for (const s of series.filter((x) => x.kind === "bar")) {
+        s.values.forEach((v, i) => { if (v) { const y = yOf(v, s.axis); html += `<path d="${barPath(cx(i) - barW / 2, y, barW, top + plotH - y, false)}" fill="var(${s.color})"/>`; } });
+      }
+      // Jen body (např. denní hodnoty pod klouzavým průměrem): slabší, bez čáry.
+      for (const s of series.filter((x) => x.kind === "dots")) {
+        s.values.forEach((v, i) => { if (v !== null) html += `<circle class="viz-dot-faint" cx="${cx(i)}" cy="${yOf(v, s.axis)}" r="2.5" fill="var(${s.color})"/>`; });
+      }
+      for (const s of series.filter((x) => x.kind === "line")) {
+        let d = "";
+        s.values.forEach((v, i) => { if (v === null) return; d += `${i && s.values[i - 1] !== null ? "L" : "M"}${cx(i)},${yOf(v, s.axis)}`; });
+        html += `<path class="viz-line" d="${d}" stroke="var(${s.color})"/>`;
+        // Body: u krátkých řad všude, u dlouhých jen osamocené (jinak by byly neviditelné).
+        s.values.forEach((v, i) => {
+          if (v === null) return;
+          const lonely = (i === 0 || s.values[i - 1] === null) && (i === n - 1 || s.values[i + 1] === null);
+          if (n <= 62 || lonely) html += `<circle class="viz-dot" cx="${cx(i)}" cy="${yOf(v, s.axis)}" r="${n <= 62 ? 3.5 : 2.5}" fill="var(${s.color})"/>`;
+        });
+      }
+      html += `<line class="viz-base" x1="${left}" x2="${left + plotW}" y1="${top + plotH}" y2="${top + plotH}"/>`;
+      const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(plotW / labelGap)))); // popisky osy jen tolik, kolik se vejde
+      labels.forEach((l, i) => {
+        const label = i % every === 0 || i === highlight ? `<text class="viz-axis${i === highlight ? " viz-axis-strong" : ""}" x="${cx(i)}" y="${height - 8}" text-anchor="middle">${esc(l.short)}</text>` : "";
+        html += `<g data-tip="${esc(tip(i))}"><rect class="viz-hit" x="${left + slot * i}" y="0" width="${slot}" height="${height}"/>${label}</g>`;
+      });
+      svg.innerHTML = html;
+      return svg;
+    });
+  }
+
+  window.MistenkaCharts = { bars, grouped, budget, timeline };
 })();
