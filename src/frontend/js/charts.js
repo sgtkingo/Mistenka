@@ -1,7 +1,7 @@
 // Přehledové grafy (inline SVG, bez knihovny). Barvy podle role (CSS proměnné .viz-root), jedna osa,
 // tenké značky se zaobleným koncem, tooltip při najetí; pod grafy zůstávají tabulky (tabulkové zobrazení).
 (function () {
-  const { esc } = window.Mistenka;
+  const { esc, infoTip } = window.Mistenka;
   const SVG = "http://www.w3.org/2000/svg";
   const renderers = new Map(); // kontejner -> funkce pro překreslení při změně šířky
 
@@ -54,13 +54,13 @@
     svg.setAttribute("aria-label", label);
     return svg;
   }
-  function frame(container, title, legend, draw) {
+  function frame(container, title, legend, draw, info = "") {
     const render = () => {
       const width = Math.max(260, container.clientWidth || 600);
-      container.innerHTML = `<div class="viz-head"><b>${esc(title)}</b>${legend ? `<div class="viz-legend">${legend.map((l) => `<span>${l.stock ? '<i class="viz-key-stock"></i>' : l.dot ? `<i class="viz-key-dot" style="background:var(${l.color})"></i>` : l.line ? `<i class="viz-key-line" style="background:var(${l.color})"></i>` : `<i style="background:var(${l.color})"></i>`}${esc(l.name)}</span>`).join("")}</div>` : ""}</div>`;
+      container.innerHTML = `<div class="viz-head"><b>${esc(title)}${info ? infoTip(info) : ""}</b>${legend ? `<div class="viz-legend">${legend.map((l) => `<span>${l.stock ? '<i class="viz-key-stock"></i>' : l.dot ? `<i class="viz-key-dot" style="background:var(${l.color})"></i>` : l.line ? `<i class="viz-key-line" style="background:var(${l.color})"></i>` : `<i style="background:var(${l.color})"></i>`}${esc(l.name)}</span>`).join("")}</div>` : ""}</div>`;
       container.append(draw(width));
       // Tooltip: zásah je celý řádek/sloupec, ne jen tenká značka.
-      container.querySelectorAll("[data-tip]").forEach((el) => {
+      container.querySelectorAll("g[data-tip]").forEach((el) => { // jen body grafu, ne info-tipy
         el.addEventListener("mousemove", (e) => showTip(e, el.dataset.tip));
         el.addEventListener("mouseleave", hideTip);
       });
@@ -73,9 +73,9 @@
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => renderers.forEach((render, el) => (el.isConnected ? render() : renderers.delete(el))), 150);
   });
-  function empty(container, title, text) {
+  function empty(container, title, text, info = "") {
     renderers.delete(container);
-    container.innerHTML = `<div class="viz-head"><b>${esc(title)}</b></div><p class="muted">${esc(text)}</p>`;
+    container.innerHTML = `<div class="viz-head"><b>${esc(title)}${info ? infoTip(info) : ""}</b></div><p class="muted">${esc(text)}</p>`;
   }
 
   // ---------- jedna řada: sloupce (čas) nebo vodorovné pruhy (kategorie) ----------
@@ -194,9 +194,9 @@
     const f = value / exp;
     return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * exp;
   }
-  function timeline(container, { title, labels, series, axes, markers = [], highlight = null, tip, labelGap = 50, emptyText = "Žádná data." }) {
+  function timeline(container, { title, info = "", labels, series, axes, markers = [], highlight = null, tip, labelGap = 50, emptyText = "Žádná data." }) {
     const hasData = series.some((s) => s.values.some((v) => v !== null && v !== 0));
-    if (!labels.length || (!hasData && !markers.length)) return empty(container, title, emptyText);
+    if (!labels.length || (!hasData && !markers.length)) return empty(container, title, emptyText, info);
     const legend = [...(series.length > 1 ? series.map((s) => ({ name: s.name, color: s.color, line: s.kind === "line", dot: s.kind === "dots" })) : []), ...(markers.length ? [{ name: "Zarybnění", stock: true }] : [])];
     frame(container, title, legend.length ? legend : null, (width) => {
       const dual = Boolean(axes.right);
@@ -260,7 +260,7 @@
       });
       svg.innerHTML = html;
       return svg;
-    });
+    }, info);
   }
 
   window.MistenkaCharts = { bars, grouped, budget, timeline };

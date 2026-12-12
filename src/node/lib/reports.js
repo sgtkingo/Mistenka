@@ -301,9 +301,12 @@ function createReports({ db, config, appUrl }) {
     const scope = "(? IS NULL OR revir_id = ?)";
     const today = time.pragueToday();
     const edge = (fn) => db.prepare(`SELECT ${fn}(d) AS d FROM (SELECT ${fn}(fishing_date) AS d FROM tickets WHERE status = 'issued' AND ${scope} UNION ALL SELECT ${fn}(date) AS d FROM stocking_events WHERE deleted_at IS NULL AND planned = 0 AND ${scope}) x`).get(revir, revir, revir, revir).d;
+    // Rozsah historie (pro výběr dnů v portálu): od první místenky nebo zarybnění do dneška / posledního prodaného dne.
     const first = edge("MIN");
-    if (!from) from = first || today;
-    if (!to) to = [edge("MAX"), today].filter(Boolean).sort().at(-1);
+    const last = edge("MAX");
+    const history = { from: first || today, to: last && last > today ? last : today };
+    if (!from) from = history.from;
+    if (!to) to = history.to;
     const range = validRange(from, to);
     if (daysBetween(range.from, range.to) + 1 > MAX_DAYS) throw new ApiError(400, "invalid_date", "Období může mít nejvýš 10 let.");
     // Sezony a uzavření (otevřené dny revírů pro rybářský tlak).
@@ -389,7 +392,7 @@ function createReports({ db, config, appUrl }) {
       ...db.prepare("SELECT DISTINCT c.species AS species_name FROM catches c JOIN tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND (? IS NULL OR t.revir_id = ?)").all(revir, revir),
       ...db.prepare(`SELECT DISTINCT species_name FROM stocking_events WHERE deleted_at IS NULL AND planned = 0 AND ${scope}`).all(revir, revir)
     ].map((r) => r.species_name))].sort();
-    return { ...range, window: kind, revirId: revir, revir: revirName(revir), species: speciesName, generatedAt: iso(time.now()), points, totals, stocking, speciesList };
+    return { ...range, window: kind, history, revirId: revir, revir: revirName(revir), species: speciesName, generatedAt: iso(time.now()), points, totals, stocking, speciesList };
   }
 
   // ---------- uzávěrky ----------

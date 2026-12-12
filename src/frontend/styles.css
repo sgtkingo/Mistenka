@@ -153,11 +153,15 @@ tr.clickable{cursor:pointer}tr.clickable:hover td{background:#f6fbff}#csvLink{te
 .viz-legend i.viz-key-line{height:3px;width:14px;border-radius:2px;vertical-align:3px}
 .viz-dot-faint{opacity:.4}.viz-legend i.viz-key-dot{width:7px;height:7px;border-radius:50%;opacity:.55;vertical-align:1px}
 .viz-legend i.viz-key-stock,.viz-swatch-stock{width:0;height:11px;border-left:2px dashed #0f766e;border-radius:0;margin:0 7px 0 4px;background:none;vertical-align:-1px}
-.stat-filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}.stat-filters select{width:auto;max-width:100%}.stat-filters #statRange{max-width:540px}
-.stat-custom{display:flex;align-items:center;gap:6px}.stat-custom.hidden{display:none}.stat-custom .date-wrap{width:150px}
-.stat-window-row{display:flex;align-items:center;gap:14px}.stat-window-row .tabs{margin-bottom:0;flex:1}
-.stat-window-help{margin:8px 0 14px}
-.stat-meta{color:var(--muted);font-size:13px;margin:0 0 10px}
+.stat-controls{display:flex;flex-wrap:wrap;gap:12px 14px;align-items:flex-end;margin-bottom:14px}
+.stat-field{display:flex;flex-direction:column;gap:5px;min-width:0}.stat-field .field-label{display:flex;align-items:center;margin:0}
+.stat-field select{width:auto;max-width:100%}.stat-field-wide select{max-width:540px}
+.stat-dates{display:flex;align-items:center;gap:6px}.stat-dates .date-wrap{width:150px}.stat-dates .text-button:disabled{opacity:.45;cursor:default}
+.stat-window-row{display:flex;align-items:center;gap:14px}.stat-window-row>.field-label{display:flex;align-items:center;margin:0;white-space:nowrap}.stat-window-row .tabs{margin-bottom:0;flex:1}
+.stat-window-help{margin:8px 0 6px;font-size:13px;color:var(--text,#222);line-height:1.5}
+.stat-date-note{margin:0 0 8px;font-size:13px;color:#8a5a00}
+.stat-h2{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-top:18px}
+.viz-head .info-tip::after{font-weight:400}
 .stat-kpis{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))!important}
 .stat-table{margin-top:14px}
 @media print{.viz-stack .viz-card{break-inside:avoid}}

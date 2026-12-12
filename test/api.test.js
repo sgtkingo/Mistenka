@@ -1646,6 +1646,8 @@ test("přehledy: místenky, tržby, úlovky po druzích, uloveno vs. nasazeno, p
   assert.deepEqual([lin.points[2].catches, lin.points[2].avgLength, lin.points[2].withCatch, lin.stocking.length], [1, 30, 1, 0], "filtr druhu");
   const all = await timeline("revirId=revir-a");
   assert.ok(all.from <= "2026-08-01" && all.to >= "2026-08-03", "bez období = celá historie");
+  assert.deepEqual([all.history.from, all.history.to], [all.from, all.to], "rozsah historie pro výběr dnů");
+  assert.equal(t.history.from, all.history.from, "historie nezávisí na zvoleném období");
   assert.equal((await timeline("from=2000-01-01&to=2026-12-31")).code, "invalid_date", "nejvýš 10 let");
   assert.equal((await timeline("from=2026-08-03&to=2026-08-03&revirId=revir-a&window=season")).window, "day", "neznámé okno = den");
   assert.equal((await call("GET", "/manage/stats/timeline?from=2026-08-05&to=2026-08-01", { session })).data.code, "invalid_date");

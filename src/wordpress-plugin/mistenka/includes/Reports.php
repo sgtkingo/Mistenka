@@ -424,11 +424,14 @@ final class Reports
         $scope = '(? IS NULL OR revir_id = ?)';
         $today = Time::pragueToday();
         $edge = fn(string $fn) => Db::val("SELECT {$fn}(d) AS d FROM (SELECT {$fn}(fishing_date) AS d FROM {p}tickets WHERE status = 'issued' AND {$scope} UNION ALL SELECT {$fn}(date) AS d FROM {p}stocking_events WHERE deleted_at IS NULL AND planned = 0 AND {$scope}) x", $revir, $revir, $revir, $revir);
+        // Rozsah historie (pro výběr dnů v portálu): od první místenky nebo zarybnění do dneška / posledního prodaného dne.
         $first = $edge('MIN');
+        $last = $edge('MAX');
+        $history = ['from' => $first ?: $today, 'to' => $last && $last > $today ? $last : $today];
         $from = Js::s($from);
         $to = Js::s($to);
-        if ($from === '') $from = $first ?: $today;
-        if ($to === '') { $last = $edge('MAX'); $to = $last && $last > $today ? $last : $today; }
+        if ($from === '') $from = $history['from'];
+        if ($to === '') $to = $history['to'];
         $range = self::validRange($from, $to);
         if (self::daysBetween($range['from'], $range['to']) + 1 > self::MAX_DAYS) throw new ApiError(400, 'invalid_date', 'Období může mít nejvýš 10 let.');
         // Sezony a uzavření (otevřené dny revírů pro rybářský tlak).
@@ -527,7 +530,7 @@ final class Reports
         $speciesList = array_values(array_unique($speciesList));
         sort($speciesList, SORT_STRING);
         return array_merge($range, [
-            'window' => $kind, 'revirId' => $revir, 'revir' => $this->revirName($revir), 'species' => $speciesName, 'generatedAt' => Time::nowIso(),
+            'window' => $kind, 'history' => $history, 'revirId' => $revir, 'revir' => $this->revirName($revir), 'species' => $speciesName, 'generatedAt' => Time::nowIso(),
             'points' => $points, 'totals' => $totals, 'stocking' => $stocking, 'speciesList' => $speciesList,
         ]);
     }

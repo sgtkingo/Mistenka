@@ -510,7 +510,7 @@ Hmotnost úlovků se sčítá jen z vyplněných nebo dopočtených hodnot (`wei
 
 Sezonu (nebo jiné období) určuje `from`/`to`, ne okno. Neznámé okno = `day`.
 
-Součty (místenky, úlovky, hmotnost …) se přes okno sčítají; podíly a průměry jsou vážené přes celé okno. `species` = kanonický název druhu (nabídka `speciesList`): filtruje úlovky, úspěšnost i zarybnění; místenky a tlak ne. `totals` = souhrn za celé období bez okna. Neznámý revír `400 unknown_revir`.
+Součty (místenky, úlovky, hmotnost …) se přes okno sčítají; podíly a průměry jsou vážené přes celé okno. `species` = kanonický název druhu (nabídka `speciesList`): filtruje úlovky, úspěšnost i zarybnění; místenky a tlak ne. `totals` = souhrn za celé období bez okna. `history` = `{ from, to }` rozsah dat revíru bez ohledu na `from`/`to` (od první místenky nebo zarybnění do dneška, případně posledního prodaného dne) – portál podle něj omezuje výběr dnů u „Celé historie“. Neznámý revír `400 unknown_revir`.
 
 ```jsonc
 { "from": "2026-08-01", "to": "2026-08-31", "window": "month", "revirId": null, "revir": "Všechny revíry", "species": null, "generatedAt": "…",
