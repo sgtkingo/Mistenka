@@ -23,3 +23,6 @@ config/organization.json
 config/reviry/
 config/maps/
 config/weather/
+
+# Agent data, skills and configs
+/.agents/
