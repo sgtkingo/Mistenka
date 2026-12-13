@@ -706,6 +706,7 @@ th .info-tip::after{bottom:auto;top:calc(100% + 8px);left:auto;right:-6px;transf
 .pred-day header{display:flex;align-items:baseline;gap:8px}.pred-day header small{color:var(--muted)}
 .pred-weather{margin-left:auto;font-size:13px;white-space:nowrap;cursor:default}
 .pred-hero b{display:block;font-size:34px;line-height:1.1;font-variant-numeric:tabular-nums}.pred-hero small{display:inline-flex;align-items:center;color:var(--muted);font-size:12px}
+.pred-tinted .pred-hero-chance b{color:hsl(var(--pred-hue) 85% 34%)}
 .pred-heroes{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.pred-hero-cpue{text-align:right;display:flex;flex-direction:column;align-items:flex-end}.pred-hero-cpue .pred-range{display:block}
 .pred-closed .pred-hero b{font-size:24px;color:var(--muted)}
 .pred-meter{position:relative;height:8px;border-radius:4px;background:#eceae6}

@@ -177,7 +177,7 @@
     // Podbarvení karty podle šance: 0 % červená → 50 % žlutá → 100 % zelená, matně do pozadí (číslo nese hodnotu i bez barvy).
     const tint = sf ? ` pred-tinted" style="--pred-hue:${Math.round(1.2 * Math.max(0, Math.min(100, sf.value)))}` : "";
     return `<section class="pred-day${tint}">${head}
-      <div class="pred-heroes"><div class="pred-hero"><b>${sf ? `${num(sf.value, 0)} %` : "—"}</b><small>šance na úlovek${infoTip(TIPS.success)}</small></div>
+      <div class="pred-heroes"><div class="pred-hero pred-hero-chance"><b>${sf ? `${num(sf.value, 0)} %` : "—"}</b><small>šance na úlovek${infoTip(TIPS.success)}</small></div>
         <div class="pred-hero pred-hero-cpue"><b>${f.cpue ? num(f.cpue.value, 1) : "—"}</b><small>úlovky na rybáře${infoTip(TIPS.cpue)}</small>${f.cpue && f.cpue.low !== null ? `<span class="pred-range">obvykle ${num(f.cpue.low, 1)}–${num(f.cpue.high, 1)}</span>` : ""}</div></div>
       ${meter}${sf && sf.low !== null ? `<p class="pred-range">obvykle ${num(sf.low, 0)}–${num(sf.high, 0)} %</p>` : ""}
       <dl class="pred-facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>${stocking}</section>`;
