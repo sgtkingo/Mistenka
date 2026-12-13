@@ -38,7 +38,7 @@
         <span class="manage-nav-group">Hospodaření</span>
         <button class="manage-nav-item" type="button" data-section="stocking">Zarybnění</button>
         <button class="manage-nav-item" type="button" data-section="reports">Přehledy a uzávěrky</button>
-        <button class="manage-nav-item" type="button" data-section="statistics">Statistiky</button>
+        <button class="manage-nav-item" type="button" data-section="statistics">Statistiky a predikce</button>
         <span class="manage-nav-group">Organizace</span>
         <button class="manage-nav-item" type="button" data-section="users">Uživatelé a role</button>
         <button class="manage-nav-item" type="button" data-section="settings">Nastavení</button>
@@ -278,9 +278,16 @@
       </section>
 
       <section class="panel-card manage-section hidden" id="section-statistics">
-        <div class="panel-heading"><div><span class="section-kicker">Hospodaření</span><h1>Statistiky</h1></div></div>
+        <div class="panel-heading"><div><span class="section-kicker">Hospodaření</span><h1>Statistiky a predikce</h1></div></div>
+        <div class="tabs stat-tabs" role="tablist" id="statTabs" aria-label="Statistiky a predikce"><button class="tab active" type="button" role="tab" aria-selected="true" data-tab="stats">Statistika</button><button class="tab" type="button" role="tab" aria-selected="false" data-tab="prediction">Predikce</button></div>
+        <div id="statTabStats">
         <p class="panel-intro">Jak se v čase vyvíjejí úlovky, rybářský tlak a úspěšnost a jak na ně působí zarybnění. Nastavte <b>rozsah</b> (celá historie nebo sezona), případně ho zužte na <b>zobrazené dny</b>, a vyberte <b>okno výpočtu</b> – za jakou dobu se počítá hodnota každého dne v grafech (celkem od začátku, klouzavý měsíc, nebo jen den). Ikona <b>i</b> u ovládání a grafů vysvětlí, jak se hodnoty počítají.</p>
         <div id="statisticsPanel"></div>
+        </div>
+        <div id="statTabPrediction" hidden>
+        <p class="panel-intro">Výhled na <b>3 dny</b>: šance na úlovek, rybářský tlak, úlovky a velikost ryb. Modely se učí z historie revíru, zarybnění a počasí. Ikona <b>i</b> vysvětlí podrobnosti.</p>
+        <div id="predictionPanel"></div>
+        </div>
       </section>
 
       <section class="panel-card manage-section hidden" id="section-email" data-health-banner="off">
@@ -344,6 +351,7 @@
   <script src="js/pdf.js"></script>
   <script src="js/zip.js"></script>
   <script src="js/manage-statistics.js"></script>
+  <script src="js/manage-prediction.js"></script>
   <script src="js/manage-transfer.js"></script>
   <script src="vendor/leaflet.js"></script>
   <script src="js/map.js"></script>

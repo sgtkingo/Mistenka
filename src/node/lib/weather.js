@@ -4,7 +4,7 @@
 //   1. naimportuje přiložený soubor config/weather/<revír>.json (dodaný s buildem; dny, které už v databázi jsou,
 //      nepřepíše),
 //   2. stáhne chybějící dny od začátku lovu (první vystavená místenka revíru, nejvýš 92 dní zpět) do dneška a znovu
-//      dny, které ještě neskončily (final = 0).
+//      dny, které ještě neskončily (final = 0), včetně předpovědi na 3 dny dopředu.
 // Stahování vypne konfigurace weather.fetch = false (testy) – import souboru běží i tak.
 const fs = require("node:fs");
 const path = require("node:path");
@@ -15,6 +15,7 @@ const DAILY = ["temperature_2m_max", "temperature_2m_min", "wind_speed_10m_max",
   "cloud_cover_mean", "weather_code", "precipitation_sum", "pressure_msl_mean", "sunrise", "sunset"];
 const MAX_BACK_DAYS = 92; // Open-Meteo forecast API drží zpětně nejvýš 92 dní
 const INTERVAL_MS = 3 * 3600 * 1000;
+const FORECAST_DAYS = 3; // předpověď na 3 dny dopředu (predikce úspěšnosti lovu); budoucí dny mají final = 0 a stahují se znovu
 const COLUMNS = ["temp_max", "temp_min", "wind_kmh", "gusts_kmh", "wind_dir", "cloud_cover", "weather_code", "precipitation_mm", "pressure_hpa", "sunrise", "sunset"];
 
 // Souřadnice revíru: GPS revíru, jinak prvního podrevíru s GPS.
@@ -105,6 +106,7 @@ function createWeather({ db, config, fetchImpl = globalThis.fetch }) {
     if (!force && Date.now() - last < INTERVAL_MS) return { imported, fetched: 0 };
     setMeta("weather_fetched_at", String(Date.now()));
     const today = time.pragueToday();
+    const end = time.addDays(today, FORECAST_DAYS);
     const earliest = time.addDays(today, -MAX_BACK_DAYS + 1);
     let fetched = 0;
     const errors = [];
@@ -115,10 +117,10 @@ function createWeather({ db, config, fetchImpl = globalThis.fetch }) {
       const from = !first || first > today ? today : first < earliest ? earliest : first;
       const have = new Set(db.prepare("SELECT date FROM weather_days WHERE revir_id = ? AND date BETWEEN ? AND ? AND final = 1").all(revir.id, from, today).map((r) => r.date));
       let missing = null;
-      for (let date = from; date <= today; date = time.addDays(date, 1)) if (!have.has(date)) { missing = date; break; }
+      for (let date = from; date <= end; date = time.addDays(date, 1)) if (!have.has(date)) { missing = date; break; }
       if (!missing) continue;
       try {
-        for (const day of await fetchRange(gps, missing, today)) if (!have.has(day.date)) fetched += save(revir.id, day, { source: "open-meteo", replace: true }) ? 1 : 0;
+        for (const day of await fetchRange(gps, missing, end)) if (!have.has(day.date)) fetched += save(revir.id, day, { source: "open-meteo", replace: true }) ? 1 : 0;
       } catch (error) { errors.push(`${revir.id}: ${error.message}`); }
     }
     return { imported, fetched, ...(errors.length ? { errors } : {}) };

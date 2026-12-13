@@ -330,7 +330,9 @@
       html += `<line class="viz-base" x1="${left}" x2="${left + plotW}" y1="${top + plotH}" y2="${top + plotH}"/>`;
       const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(plotW / labelGap)))); // popisky osy jen tolik, kolik se vejde
       labels.forEach((l, i) => {
-        const label = i % every === 0 || i === highlight ? `<text class="viz-axis${i === highlight ? " viz-axis-strong" : ""}" x="${cx(i)}" y="${height - 8}" text-anchor="middle">${esc(l.short)}</text>` : "";
+        // Zvýrazněný den má popisek vždy; běžné popisky v jeho blízkosti se vynechají, ať se nepřekrývají.
+        const nearHighlight = highlight !== null && highlight >= 0 && i !== highlight && Math.abs(i - highlight) < every;
+        const label = (i % every === 0 && !nearHighlight) || i === highlight ? `<text class="viz-axis${i === highlight ? " viz-axis-strong" : ""}" x="${cx(i)}" y="${height - 8}" text-anchor="middle">${esc(l.short)}</text>` : "";
         html += `<g data-tip="${esc(tip(i))}"><rect class="viz-hit" x="${left + slot * i}" y="0" width="${slot}" height="${height}"/>${label}</g>`;
       });
       svg.innerHTML = html;

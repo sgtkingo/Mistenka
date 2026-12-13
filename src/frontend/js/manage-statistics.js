@@ -57,7 +57,30 @@
   let request = 0;
   let shown = null; // naposledy vykreslená data (pro export do PDF)
 
-  async function load() {
+  // Záložky sekce: Statistika | Predikce (js/manage-prediction.js); poslední volba se pamatuje, #statistics/prediction ji určí.
+  const TAB_KEY = "mistenkaStatTab";
+  let tabsBound = false;
+  function load(tab = "") {
+    let current = tab === "prediction" || tab === "stats" ? tab : "";
+    if (!current) { try { current = localStorage.getItem(TAB_KEY) === "prediction" ? "prediction" : "stats"; } catch { current = "stats"; } }
+    if (!tabsBound) {
+      tabsBound = true;
+      qsa("#statTabs .tab").forEach((b) => b.addEventListener("click", () => {
+        try { localStorage.setItem(TAB_KEY, b.dataset.tab); } catch { /* bez úložiště */ }
+        history.replaceState(null, "", b.dataset.tab === "prediction" ? "#statistics/prediction" : "#statistics");
+        showTab(b.dataset.tab);
+      }));
+    }
+    showTab(current);
+  }
+  function showTab(tab) {
+    qsa("#statTabs .tab").forEach((b) => { const on = b.dataset.tab === tab; b.classList.toggle("active", on); b.setAttribute("aria-selected", String(on)); });
+    qs("#statTabStats").hidden = tab !== "stats";
+    qs("#statTabPrediction").hidden = tab !== "prediction";
+    if (tab === "prediction") window.MistenkaPrediction.load();
+    else loadStats();
+  }
+  async function loadStats() {
     config ||= await loadConfig();
     const panel = qs("#statisticsPanel");
     if (!qs("#statWindows")) {

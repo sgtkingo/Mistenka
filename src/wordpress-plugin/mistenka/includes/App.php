@@ -28,6 +28,7 @@ final class App
     public Mailer $mailer;
     public Bugs $bugs;
     public Weather $weather;
+    public Prediction $prediction;
     private bool $outboxDirty = false;
 
     public static function get(): App
@@ -51,6 +52,7 @@ final class App
         $this->accounts = new Accounts($this);
         $this->weather = new Weather($this->config);
         $this->reports = new Reports($this);
+        $this->prediction = new Prediction($this); // predikce na 1–3 dny (doučení jednou týdně)
         $this->backups = new Backups($this);
         $this->retention = new Retention($this);
         $this->mailer = new Mailer($this);
@@ -106,6 +108,7 @@ final class App
             $step('closed', fn() => $this->service->closeOverdue());
             $step('accounts', fn() => $this->accounts->cleanup());
             $step('weather', fn() => $this->weather->run()); // počasí revírů (Open-Meteo, nejvýš jednou za 3 h)
+            $step('prediction', fn() => $this->prediction->autoTrain()); // doučení modelů predikce jednou za 7 dní
             $step('seasons', fn() => $this->reports->closeSeasons());
             $step('stockingNews', fn() => $this->reports->notifyStocking()); // oznámení zarybnění odběratelům novinek
             $step('backups', fn() => $this->backups->daily());
@@ -488,6 +491,17 @@ final class App
         }
         if ($match('#^/manage/bug-reports/(\d+)/github$#') && $method === 'POST') return self::json(200, $this->bugs->toGithub($acc->requireAdmin($ctx), $m[1]));
         if ($path === '/manage/email/senders' && $method === 'PUT') return self::json(200, $this->mailer->setSenders($acc->requireManager($ctx), self::body($request)));
+
+        // Predikce na 1–3 dny dopředu (includes/Prediction.php).
+        if ($path === '/manage/prediction' && $method === 'GET') { $acc->requireManager($ctx); return self::json(200, $this->prediction->forecast($q('revirId'))); }
+        if ($path === '/manage/prediction/settings' && $method === 'PUT') { $actor = $acc->requireManager($ctx); return self::json(200, $this->prediction->setSettings($actor, self::body($request))); }
+        if ($path === '/manage/prediction/train' && $method === 'POST') {
+            $actor = $acc->requireManager($ctx);
+            $body = self::body($request);
+            $from = $body['from'] ?? null;
+            $to = $body['to'] ?? null;
+            return self::json(200, ['status' => $this->prediction->train($from, $to, $from || $to ? 'range' : 'full', $actor)]);
+        }
 
         // Zarybnění, přehledy, uzávěrky (B6).
         if (str_starts_with($path, '/manage/stocking') || str_starts_with($path, '/manage/stats') || str_starts_with($path, '/manage/reports')) {

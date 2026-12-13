@@ -39,6 +39,7 @@ const { createOperations } = require("./lib/operations");
 const { createSettings } = require("./lib/settings");
 const { createReports } = require("./lib/reports");
 const { createWeather } = require("./lib/weather");
+const { createPrediction } = require("./lib/prediction");
 const { createBackups } = require("./lib/backups");
 const { createRetention } = require("./lib/retention");
 const { createMailAccounts } = require("./lib/mail-accounts");
@@ -83,6 +84,7 @@ function buildContext({ dataDir, test = false, payments = "fake" }) {
   const accounts = createAccounts({ db, config, appUrl: APP_URL });
   const weather = createWeather({ db, config }); // počasí po dnech na revírech (Open-Meteo, přiložený soubor z buildu)
   const reports = createReports({ db, config, appUrl: APP_URL, weather });
+  const prediction = createPrediction({ db, config, reports }); // predikce na 1–3 dny (doučení jednou týdně)
   // Hlášení chyb → GitHub issues: token a repozitář z portálu (zašifrovaně v provozní databázi) nebo z proměnných
   // prostředí; testovací kontext používá provozní nastavení.
   const githubToken = test ? prod.githubToken : createGithubToken({ db, dataDir });
@@ -98,7 +100,8 @@ function buildContext({ dataDir, test = false, payments = "fake" }) {
   service.addJob("retention", () => retention.run()); // GDPR: anonymizace a mazání po uplynutí lhůt
   service.addJob("accounts", () => accounts.cleanup());
   service.addJob("weather", () => weather.run());
-  return { test, payments, config, db, provider, fioToken, githubToken, mapTiles, settings, operations, mailAccounts, service, accounts, reports, bugs, backups };
+  service.addJob("prediction", () => prediction.autoTrain()); // doučení modelů predikce jednou za 7 dní
+  return { test, payments, config, db, provider, fioToken, githubToken, mapTiles, settings, operations, mailAccounts, service, accounts, reports, prediction, bugs, backups };
 }
 
 const testMode = createTestModeState(DATA_DIR);
@@ -259,7 +262,7 @@ async function handleApi(req, res, url, ip) {
   let m;
   // Databáze podle režimu (provoz / testovací režim); požadavek ji drží až do konce, i když se režim mezitím přepne.
   const c = current();
-  const { config, db, service, accounts, operations, settings, mailAccounts, reports, bugs, backups } = c;
+  const { config, db, service, accounts, operations, settings, mailAccounts, reports, prediction, bugs, backups } = c;
 
   // Přihlášený uživatel (nebo null). Měnící požadavky s relací musí nést CSRF token z /auth/me.
   const ctx = accounts.resolveSession(cookieOf(req, SESSION_COOKIE));
@@ -488,6 +491,15 @@ async function handleApi(req, res, url, ip) {
   if (pathname === "/api/manage/test-mode/reset" && method === "POST") { const body = await readBody(req); return send(res, 200, resetTestDatabase(accounts.confirmOtp(ctx, body.otp))); }
   if (pathname === "/api/manage/health" && method === "GET") return send(res, 200, healthView(accounts.requireManager(ctx)));
   if (pathname === "/api/manage/audit" && method === "GET") return send(res, 200, accounts.listAudit(ctx, { ...page(), action: url.searchParams.get("action") || "" }));
+
+  // Predikce na 1–3 dny dopředu (lib/prediction.js).
+  if (pathname === "/api/manage/prediction" && method === "GET") { accounts.requireManager(ctx); return send(res, 200, prediction.forecast({ revirId: url.searchParams.get("revirId") || "" })); }
+  if (pathname === "/api/manage/prediction/settings" && method === "PUT") { const actor = accounts.requireManager(ctx); return send(res, 200, prediction.setSettings(actor, await readBody(req))); }
+  if (pathname === "/api/manage/prediction/train" && method === "POST") {
+    const actor = accounts.requireManager(ctx);
+    const body = await readBody(req);
+    return send(res, 200, { status: prediction.train({ from: body.from || null, to: body.to || null, mode: body.from || body.to ? "range" : "full", actor }) });
+  }
 
   // Zarybnění, přehledy, uzávěrky (B6).
   if (pathname.startsWith("/api/manage/stocking") || pathname.startsWith("/api/manage/stats") || pathname.startsWith("/api/manage/reports")) {

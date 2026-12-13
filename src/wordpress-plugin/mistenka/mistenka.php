@@ -15,7 +15,7 @@ defined('ABSPATH') || exit;
 define('MISTENKA_VERSION', '1.24.2');
 define('MISTENKA_DIR', plugin_dir_path(__FILE__));
 
-foreach (['Util', 'Time', 'Db', 'Config', 'Settings', 'Emails', 'Smtp', 'Mailer', 'Payments', 'Accounts', 'Operations', 'Pressure', 'Weather', 'Service', 'Reports', 'Backups', 'Retention', 'Bugs', 'TestMode', 'FioToken', 'GithubToken', 'MapTiles', 'TicketPdf', 'App', 'Plugin', 'Admin'] as $mistenka_file) {
+foreach (['Util', 'Time', 'Db', 'Config', 'Settings', 'Emails', 'Smtp', 'Mailer', 'Payments', 'Accounts', 'Operations', 'Pressure', 'Weather', 'Service', 'Reports', 'Prediction', 'Backups', 'Retention', 'Bugs', 'TestMode', 'FioToken', 'GithubToken', 'MapTiles', 'TicketPdf', 'App', 'Plugin', 'Admin'] as $mistenka_file) {
     require_once MISTENKA_DIR . 'includes/' . $mistenka_file . '.php';
 }
 unset($mistenka_file);

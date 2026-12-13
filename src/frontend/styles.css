@@ -698,3 +698,25 @@ th .info-tip::after{bottom:auto;top:calc(100% + 8px);left:auto;right:-6px;transf
 .viz-legend i.viz-key-box{width:9px;height:11px;border:1.5px solid;background:none;border-radius:1px;vertical-align:-2px}
 .viz-reference{stroke:var(--text-secondary);stroke-width:1;stroke-dasharray:5 4;opacity:.7}.viz-legend i.viz-key-ref{width:14px;height:0;border-top:1.5px dashed var(--text-secondary);border-radius:0;background:none;opacity:.8;vertical-align:3px}
 .viz-band-shade{fill:var(--series-1);opacity:.07}
+/* Predikce (Statistiky a predikce → Predikce): karty dnů s šancí na úlovek, grafy výhledu, kvalita modelů, trénování */
+.stat-tabs{margin-bottom:16px}
+.pred-days{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:8px 0}
+.pred-day{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:var(--paper);display:flex;flex-direction:column;gap:8px;min-width:0}
+.pred-day header{display:flex;align-items:baseline;gap:8px}.pred-day header small{color:var(--muted)}
+.pred-weather{margin-left:auto;font-size:13px;white-space:nowrap;cursor:default}
+.pred-hero b{display:block;font-size:34px;line-height:1.1;font-variant-numeric:tabular-nums}.pred-hero small{display:inline-flex;align-items:center;color:var(--muted);font-size:12px}
+.pred-closed .pred-hero b{font-size:24px;color:var(--muted)}
+.pred-meter{position:relative;height:8px;border-radius:4px;background:#eceae6}
+.pred-meter-band{position:absolute;top:0;bottom:0;border-radius:4px;background:rgba(42,120,214,.25)}
+.pred-meter-fill{position:absolute;left:0;top:0;bottom:0;border-radius:4px 0 0 4px;border-right:3px solid #2a78d6;background:rgba(42,120,214,.12)}
+.pred-range{margin:0;font-size:12px;color:var(--muted)}
+.pred-facts{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:4px 0 0;font-size:13px}.pred-facts dt{color:var(--muted)}.pred-facts dd{margin:0;text-align:right}.pred-facts small{color:var(--muted)}
+.pred-stock{margin:0;font-size:12px;color:#0f766e;line-height:1.5}
+.pred-note{display:flex;gap:10px;align-items:center;border:1px solid;border-radius:8px;padding:8px 12px;font-size:13px;margin:0 0 12px}.pred-note>span{width:20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:700;flex:none}
+.pred-empty{border:1px dashed var(--line);border-radius:10px;padding:16px;margin-bottom:12px}.pred-empty p{margin:6px 0 0;color:var(--muted);font-size:14px}
+.pred-quality tr[data-model-row]{cursor:pointer}.pred-quality tr[data-model-row]:hover td{background:#f6f9fd}.pred-quality tr.is-selected td{background:#eaf2fc}.pred-quality tr[data-model-row]:focus-visible{outline:2px solid #2a78d6;outline-offset:-2px}
+.pred-train{margin-top:22px;border-top:1px solid var(--line)}.pred-train-status{font-size:13px;margin:0 0 12px;line-height:1.6}.pred-train-status small{color:var(--muted)}
+.pred-train-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}.pred-train-or{color:var(--muted);font-size:13px}.pred-train-actions .date-wrap{width:150px}
+@media(max-width:900px){.pred-days{grid-template-columns:1fr}}
+.pred-switch .switch{display:flex;height:47px;margin-bottom:16px}.pred-period{margin:0 0 14px;align-items:flex-start}.pred-period select{width:auto}
+.stat-field[hidden]{display:none}

@@ -2632,3 +2632,84 @@ test("ruční místenka bez e-mailu: jen hotově nebo poukazem, nic se neposíl�
   assert.deepEqual((await call("GET", `/manage/tickets/${t.code}`, { session })).data.emails, []);
   await setClock("2026-06-10T08:00:00Z");
 });
+
+test("predikce: jen správce, málo dat, trénink na rozsahu, předpověď 3 dnů všemi modely, týdenní doučení, nastavení (perioda, vypnutí)", async () => {
+  const member = await verifiedAccount();
+  assert.equal((await call("GET", "/manage/prediction", { session: member.session })).data.code, "forbidden_role");
+  await setClock("2026-10-05T07:00:00Z");
+  let { session } = await managerAccount();
+  const train = (body) => call("POST", "/manage/prediction/train", { body, session });
+  assert.equal((await train({ from: "5. 10." })).data.code, "invalid_date");
+  assert.equal((await train({ from: "2026-10-01", to: "2026-10-04" })).data.code, "not_enough_data", "v rozsahu nejsou dny s odevzdanými místenkami");
+  // 8 dní lovu na revíru A: 3 místenky denně, úlovky ubývají (na každý den jiné legitimace).
+  for (let k = 0; k < 8; k += 1) {
+    const date = `2026-10-${String(5 + k).padStart(2, "0")}`;
+    await setClock(`${date}T08:00:00Z`);
+    for (let n = 0; n < 3; n += 1) {
+      const t = await paidTicket({ date, memberId: String(88400000 + k * 10 + n) });
+      const catches = n < 3 - Math.floor(k / 3) ? Array.from({ length: 1 + ((k + n) % 2) }, (_, i) => ({ species: "kapr", length: 40 + k + i })) : [];
+      await call("POST", `/tickets/${t.code}/return`, { body: catches.length ? { catches } : { noCatch: true }, token: t.token });
+    }
+  }
+  await setClock("2026-10-13T08:00:00Z");
+  ({ session } = await managerAccount()); // relace z 5. 10. už vypršela
+  const trained = await train({ from: "2026-10-05" });
+  assert.equal(trained.status, 200, JSON.stringify(trained.data));
+  const st = trained.data.status;
+  assert.deepEqual([st.mode, st.from, st.to, st.dataFrom, st.dataTo, st.days], ["range", "2026-10-05", null, "2026-10-05", "2026-10-12", 8]);
+  assert.ok(st.samples.cpue >= 8 && st.folds.cpue >= 1, JSON.stringify(st));
+  assert.equal(st.nextAuto, "2026-10-20");
+  assert.equal((await call("GET", "/manage/prediction?revirId=neexistuje", { session })).data.code, "unknown_revir");
+  const res = await call("GET", "/manage/prediction?revirId=revir-a", { session });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  const p = res.data;
+  assert.equal(p.today, "2026-10-13");
+  assert.deepEqual(p.days.map((d) => [d.date, d.h, d.open]), [["2026-10-14", 1, true], ["2026-10-15", 2, true], ["2026-10-16", 3, true]]);
+  assert.deepEqual(p.models.map((m) => m.id), ["ensemble", "mean", "last", "ewma", "lr1", "lr10", "tree", "gb", "lrtree", "lrgb"]);
+  for (const m of p.models) {
+    assert.equal(p.forecasts[m.id].length, 3, m.id);
+    for (const f of p.forecasts[m.id]) {
+      assert.ok(f.successFused.value >= 0 && f.successFused.value <= 100, `${m.id} šance ${f.successFused.value}`);
+      assert.ok(f.pressure.value >= 0 && f.cpue.value >= 0 && f.length.value >= 40, `${m.id} ${JSON.stringify(f)}`);
+      assert.ok(f.successFused.directWeight >= 0 && f.successFused.directWeight <= 1);
+    }
+  }
+  assert.equal(p.forecasts.last[0].cpue.value, 0.67, "poslední den: 12. 10. = 2 úlovky na 3 místenky");
+  assert.ok(p.quality.ensemble.cpue.n >= 1 && p.quality.last.cpue.skill === 0, JSON.stringify(p.quality.last.cpue));
+  assert.equal(p.history.at(-1).date, "2026-10-13");
+  assert.equal(p.history.at(-2).cpue, 0.67);
+  for (const t of ["pressure", "cpue", "length", "success"]) for (const w of p.weights[t]) assert.ok(Math.abs(Object.values(w).reduce((a, b) => a + b, 0) - 1) < 0.01, t);
+  // Týdenní doučení: po 7 dnech úloha přetrénuje se stejným začátkem rozsahu.
+  await setClock("2026-10-21T08:00:00Z");
+  await call("POST", "/dev/jobs");
+  ({ session } = await managerAccount());
+  const after = (await call("GET", "/manage/prediction?revirId=revir-a", { session })).data.status;
+  assert.deepEqual([after.mode, after.from, after.dataTo], ["auto", "2026-10-05", "2026-10-20"]);
+  assert.ok(after.trainedAt > st.trainedAt);
+  assert.deepEqual(after.settings, { enabled: true, period: "week" }, "výchozí: zapnuto, doučení týdně");
+  // Nastavení: perioda doučení a vypnutí predikce.
+  const settings = (body) => call("PUT", "/manage/prediction/settings", { body, session });
+  assert.equal((await settings({ period: "denně" })).data.code, "invalid_period");
+  assert.equal((await settings({ enabled: "ano" })).data.code, "invalid_settings");
+  const season = await settings({ period: "season" });
+  assert.equal(season.status, 200, JSON.stringify(season.data));
+  assert.ok(season.data.status.nextAuto === null || season.data.status.nextAuto > "2026-10-21", "sezona: při nejbližším otevření sezony po tréninku");
+  await call("POST", "/dev/jobs");
+  assert.equal((await call("GET", "/manage/prediction?revirId=revir-a", { session })).data.status.trainedAt, after.trainedAt, "sezona: model je z této sezony");
+  const monthly = await settings({ period: "month" });
+  assert.equal(monthly.status, 200, JSON.stringify(monthly.data));
+  assert.deepEqual([monthly.data.settings.period, monthly.data.status.nextAuto], ["month", "2026-11-20"]);
+  assert.equal((await settings({ period: "manual" })).data.status.nextAuto, null, "ručně = bez automatického doučení");
+  await setClock("2026-11-30T08:00:00Z");
+  await call("POST", "/dev/jobs");
+  ({ session } = await managerAccount());
+  assert.equal((await call("GET", "/manage/prediction?revirId=revir-a", { session })).data.status.trainedAt, after.trainedAt, "ručně: úloha nedoučuje");
+  const off = await call("PUT", "/manage/prediction/settings", { body: { enabled: false }, session });
+  assert.deepEqual(off.data.settings, { enabled: false, period: "manual" });
+  const disabled = (await call("GET", "/manage/prediction?revirId=revir-a", { session })).data;
+  assert.deepEqual([disabled.enabled, disabled.days, disabled.forecasts, disabled.status.trainedAt], [false, [], {}, after.trainedAt], "vypnuto: nic se nepočítá, model zůstane");
+  assert.equal((await call("POST", "/manage/prediction/train", { body: {}, session })).data.code, "prediction_disabled");
+  const on = await call("PUT", "/manage/prediction/settings", { body: { enabled: true, period: "week" }, session });
+  assert.deepEqual(on.data.settings, { enabled: true, period: "week" });
+  assert.equal((await call("GET", "/manage/prediction?revirId=revir-a", { session })).data.forecasts.ensemble.length, 3);
+});

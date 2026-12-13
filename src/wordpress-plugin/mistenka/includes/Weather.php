@@ -17,6 +17,7 @@ final class Weather
         'cloud_cover_mean', 'weather_code', 'precipitation_sum', 'pressure_msl_mean', 'sunrise', 'sunset'];
     private const MAX_BACK_DAYS = 92; // Open-Meteo forecast API drží zpětně nejvýš 92 dní
     private const INTERVAL_MS = 3 * 3600 * 1000;
+    private const FORECAST_DAYS = 3; // předpověď na 3 dny dopředu (predikce úspěšnosti lovu); budoucí dny mají final = 0 a stahují se znovu
     private const COLUMNS = ['temp_max', 'temp_min', 'wind_kmh', 'gusts_kmh', 'wind_dir', 'cloud_cover', 'weather_code', 'precipitation_mm', 'pressure_hpa', 'sunrise', 'sunset'];
     private const DIRECTIONS = ['S', 'SV', 'V', 'JV', 'J', 'JZ', 'Z', 'SZ'];
 
@@ -163,6 +164,7 @@ final class Weather
         if (!$force && $nowMs - $last < self::INTERVAL_MS) return ['imported' => $imported, 'fetched' => 0];
         Db::metaSet('weather_fetched_at', (string) $nowMs);
         $today = Time::pragueToday();
+        $end = Time::addDays($today, self::FORECAST_DAYS);
         $earliest = Time::addDays($today, -self::MAX_BACK_DAYS + 1);
         $fetched = 0;
         $errors = [];
@@ -174,10 +176,10 @@ final class Weather
             $have = [];
             foreach (Db::all('SELECT date FROM {p}weather_days WHERE revir_id = ? AND date BETWEEN ? AND ? AND final = 1', $revir['id'], $from, $today) as $r) $have[$r['date']] = true;
             $missing = null;
-            for ($date = $from; $date <= $today; $date = Time::addDays($date, 1)) if (!isset($have[$date])) { $missing = $date; break; }
+            for ($date = $from; $date <= $end; $date = Time::addDays($date, 1)) if (!isset($have[$date])) { $missing = $date; break; }
             if (!$missing) continue;
             try {
-                foreach ($this->fetchRange($gps, $missing, $today) as $day) if (!isset($have[$day['date']])) $fetched += $this->save($revir['id'], $day, 'open-meteo', true);
+                foreach ($this->fetchRange($gps, $missing, $end) as $day) if (!isset($have[$day['date']])) $fetched += $this->save($revir['id'], $day, 'open-meteo', true);
             } catch (\Throwable $e) { $errors[] = "{$revir['id']}: " . $e->getMessage(); }
         }
         return array_merge(['imported' => $imported, 'fetched' => $fetched], $errors ? ['errors' => $errors] : []);

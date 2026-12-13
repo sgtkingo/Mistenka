@@ -134,7 +134,7 @@ Skutečné počasí každého dne na revíru se ukládá do tabulky `weather_day
 Plánovaná úloha `weather` (nejvýš jednou za 3 hodiny):
 
 1. naimportuje přiložený soubor `config/weather/<revír>.json` ze složky konfigurace (`{ revirId, source, days: [{ date, tempMax, tempMin, windKmh, gustsKmh, windDir, cloudCover, weatherCode, precipitationMm, pressureHpa, sunrise, sunset }] }`); dny, které už v databázi jsou, nepřepíše. Soubor vytvoří `python scripts/weather-seed.py --from <začátek lovu>` a lokální build ho přibalí do ZIPu (MO-specifické, v gitu není),
-2. stáhne chybějící dny od první vystavené místenky revíru (nejvýš 92 dní zpět, víc Open-Meteo nedrží) do dneška; dnešek je `final: false` a stahuje se znovu, dokud neskončí.
+2. stáhne chybějící dny od první vystavené místenky revíru (nejvýš 92 dní zpět, víc Open-Meteo nedrží) do dneška a **předpověď na 3 dny dopředu** (pro predikci); dnešek a budoucí dny jsou `final: false` a stahují se znovu, dokud neskončí.
 
 `weather.fetch: false` v konfiguraci serveru vypne stahování (testy), import souboru běží dál. Zdroj je uveden na webu u předpovědi (karta počasí) a ve Statistikách pod tabulkou po dnech („Open-Meteo · CC BY 4.0“).
 
@@ -521,7 +521,7 @@ Pro `manager`/`admin` (🛠).
 
 Hmotnost úlovků se sčítá jen z vyplněných nebo dopočtených hodnot (`weighed` z `count`). Neodevzdané místenky po dni lovu se dělí: `awaitingReturn` = lhůta pro odevzdání ještě běží (lze je odevzdat nejpozději `returnDeadline`, poslední den nejzazší lhůty; jinak `null`), `unreturned` = uzavřené po lhůtě jako neodevzdané. `upcoming` = den lovu dnes nebo později. Platí `sold = returned + awaitingReturn + unreturned + upcoming`. Dokud je `awaitingReturn > 0`, statistika není konečná (portál to u přehledu i uložené uzávěrky upozorní).
 
-**Statistiky v čase** (portál → Hospodaření → Statistiky) – `GET /manage/stats/timeline?from=&to=&revirId=&species=&window=`. Body jsou **vždy po dnech** období `from`–`to` (bez nich celá historie: od první vystavené místenky nebo skutečného zarybnění revíru do dneška, případně do posledního prodaného dne; nejvýš 10 let, jinak `400 invalid_date`). `window` je okenní funkce – za jakou dobu se hodnota každého dne počítá:
+**Statistiky v čase** (portál → Hospodaření → Statistiky a predikce → Statistika) – `GET /manage/stats/timeline?from=&to=&revirId=&species=&window=`. Body jsou **vždy po dnech** období `from`–`to` (bez nich celá historie: od první vystavené místenky nebo skutečného zarybnění revíru do dneška, případně do posledního prodaného dne; nejvýš 10 let, jinak `400 invalid_date`). `window` je okenní funkce – za jakou dobu se hodnota každého dne počítá:
 
 - `day` (výchozí) – jen ten den,
 - `month` – klouzavých 30 dní do toho dne (u prvních dnů období sahá před něj),
@@ -570,6 +570,24 @@ Hodnoty `days` jsou hodnoty dne (stejné jako body `timeline` s oknem `day`). Ú
 **Pseudonym rybáře** (`angler`): prvních 10 hex znaků HMAC-SHA256 čísla členské legitimace s tajnou solí `stats_pseudonym_salt` v tabulce `meta` (vznikne náhodně při prvním exportu, přenáší se zálohou a do testovací databáze). Stejný rybář má stejný kód ve všech exportech, i když kupuje bez účtu; bez soli z kódu číslo legitimace zjistit nejde (8 číslic by jinak šlo vyzkoušet). Anonymizovaná místenka (po lhůtě uchování) má `angler` prázdný. Jde o pseudonymizovaný, ne anonymní údaj (GDPR) – uvedeno v zásadách ochrany osobních údajů.
 
 **Rybářský tlak** (přehledy, statistiky v čase, `/me/community`) = kolikrát víc nebo míň rybářů bylo, než bývá: obsazenost dne (vystavené místenky / místa revírů otevřených ten den – denní kapacita revíru, u podrevírů v prodeji jejich součet; sezona revíru nebo MO, bez mimořádného uzavření; kapacity současné) vydělená obvyklou obsazeností = místenky / místa za **30 dní před dnem** (bez něj), nejdřív od první vystavené místenky (kratší historie = tolik dní, kolik je). 1 = jako obvykle, 1,5 = o polovinu víc; zaokrouhleno na 0,01. Null, když je den zavřený nebo předchozí dny nemají místa či místenky. Obvyklý počet místenek dne = obvyklá obsazenost × místa toho dne. Za okno nebo období = průměr denních tlaků (dny s hodnotou, `pressureDays`). Úspěšnost = odevzdané místenky s aspoň jedním úlovkem (zvoleného druhu) / odevzdané místenky. Hmotnost jen z vyplněných nebo dopočtených hodnot.
+
+**Predikce na 1–3 dny dopředu** (portál → Hospodaření → Statistiky a predikce → záložka Predikce; Node `lib/prediction.js`, WordPress `includes/Prediction.php`). Cíle po dnech a revírech: `pressure` = rybářský tlak dne vůči obvyklému, `cpue` = úlovky na odevzdanou místenku, `length` = průměrná délka úlovku (cm), `success` = % odevzdaných místenek s úlovkem. Den má výsledek, když je otevřený, už skončil a je odevzdaná aspoň ¾ místenek (tlak: otevřený a skončený). **Šance na úlovek** (`successFused`) = fúze přímého modelu úspěšnosti a odhadu z předpovězených úlovků `100 × (1 − e^(−cpue))`; váha přímého odhadu `directWeight` = 1/MAE ÷ (1/MAE přímého + 1/MAE z úlovků) z backtestu, po horizontech.
+
+Features vzorku (den predikce O = dnes, cílový den T = O + h, h = 1–3): `h`; poslední výsledek cíle a jeho EWMA (α = 0,5) ze dnů před O; víkend T; kolikátý den v kuse je revír v T otevřený (log); podíl zbývajících nasazených ryb a jejich počet (log) ke konci dne před O; dny od posledního zarybnění do T (nejvýš 365) a nasazené kusy za týden do T (log) – do dneška skutečná zarybnění, u budoucích dnů **plánovaná**; místenky na T vystavené do konce dne O (log) a jejich podíl z obvyklého počtu; počasí T (průměr teploty den/noc, její změna proti předchozímu dni, tlak vzduchu a jeho změna, vítr, srážky (log), oblačnost) – u budoucích dnů předpověď z `weather_days`. Chybějící hodnota = průměr z tréninku. Revíry se učí společně.
+
+Modely (pro každý cíl zvlášť): `mean` (vážený průměr), `last` (poslední výsledek), `ewma`, `lr1` a `lr10` (ridge regrese na standardizovaných features, λ = 1 / 10), `tree` (regresní strom hloubky 2, list aspoň 3 vzorky, dělení po šestnáctinách hodnot), `gb` (15 pařezů, krok 0,15, od průměru), `lrtree` (LR λ=10 + strom hloubky 2 na reziduích × 0,5), `lrgb` (LR λ=10 + 8 pařezů na reziduích) a `ensemble` = multimodel, vážený průměr všech s váhou 1/MAE z backtestu po horizontech. Váhy vzorků: tlak 1, úlovky a úspěšnost √odevzdaných místenek, délka √úlovků. **Backtest** (rolling origin): pro posledních nejvýš 24 dnů predikce O se modely naučí na vzorcích s T < O (nejvýš 720 nejnovějších) a předpoví vzorky s počátkem O; potřeba aspoň 4 dny s výsledkem před O. `quality` = MAE (celkem a po horizontech, `n` = počet předpovědí) a `skill` = 1 − MAE / MAE modelu `last`. Pás `low`–`high` předpovědi = hodnota ± MAE modelu pro daný horizont. Počasí je v backtestu skutečné (ostrá předpověď počasí přidá svou chybu).
+
+**Trénink**: uloží se do `meta.prediction_model` (JSON: parametry modelů, kvalita, váhy) a zapíše do auditu (`prediction_trained`). Ručně `POST /manage/prediction/train`, automaticky plánovaná úloha `prediction` podle periody: přetrénuje se **stejným začátkem rozsahu** (`from`) a daty do včerejška (`mode: "auto"`); bez modelu zkusí první trénink nejvýš jednou denně (`meta.prediction_checked_at`). Trénink potřebuje aspoň 5 dní s výsledkem.
+
+**Nastavení** (`meta.prediction_settings`, výchozí `{ enabled: true, period: "week" }`, změna do auditu `prediction_settings_set`): `enabled: false` = predikce vypnutá – `GET` vrátí jen `{ enabled: false, status, models, … }` bez předpovědí, trénink `400 prediction_disabled`, úloha nic nedělá; uložený model zůstane. `period` = automatické doučení: `manual` (jen ručně), `week` (7 dní po posledním tréninku), `month` (30 dní), `season` (při otevření nové sezony – trénink starší než začátek poslední otevřené sezony; `nextAuto` = nejbližší otevření sezony po tréninku, jinak `null`).
+
+| Endpoint | Tělo | Odpověď |
+| --- | --- | --- |
+| `GET /manage/prediction?revirId=` | – (bez revíru první revír) | `{ enabled: true, revirId, revir, today, status, models: [{ id, label, kind: ensemble\|baseline\|linear\|tree\|hybrid }], quality: { <model>: { pressure, cpue, length, success, successFused: { n, mae, byH: [{ n, mae }], skill } } }, weights: { <cíl>: [{ <model>: váha }] /* po horizontech */ } \| null, history: [{ date, open, tickets, returned, pressure, cpue, length, success, weather }] /* 21 dní do dneška, null = bez výsledku */, stocking: [{ date, species, pieces, kg, planned }], days: [{ date, h, open, presold, expectedTickets, weather, stocking }], forecasts: { <model>: [{ date, h, pressure, cpue, length, success: { value, low, high }, tickets /* ≈ rybářů = tlak × obvyklý počet */, successFused: { value, low, high, direct, fromCatches, directWeight } } \| null /* zavřený den */] } }`; `400 unknown_revir` |
+| `PUT /manage/prediction/settings` | `{ enabled?, period?: manual\|week\|month\|season }` | `{ settings: { enabled, period }, status }`; `400 invalid_settings`, `invalid_period` |
+| `POST /manage/prediction/train` | `{ from?, to? }` (bez obou = celá historie, `mode: "full"`; jinak `"range"`, konec nejvýš včera) | `{ status: { trainedAt, mode: auto\|full\|range, from, to, dataFrom, dataTo, nextAuto /* null = ručně nebo vypnuto */, days /* dny s výsledkem */, samples: { <cíl>: n }, folds: { <cíl>: n }, minDays, settings: { enabled, period } } }`; `400 invalid_date`, `not_enough_data`, `prediction_disabled` |
+
+Bez natrénovaného modelu má `status` jen `{ trainedAt: null, minDays, settings }`, `quality` je prázdné a předpovědi `null`. Jen správce.
 
 **Uzávěrky** – uložená statistika za období. Automatická (`kind: "season"`) vznikne plánovanou úlohou (jednou) až po lhůtě pro odevzdání posledního dne sezony – den po `closesOn + lateReturnDays`, takže je konečná se všemi odevzdanými úlovky; příjemci upozornění dostanou e-mail `season_report` a vznikne trvalá záloha; ruční (`kind: "manual"`) za libovolné období.
 
@@ -713,8 +731,9 @@ V tomto pořadí; Node je spouští v intervalu, WordPress cron hostingu přes `
 6. automatické uzávěrky skončených sezon (+ trvalá záloha),
 7. denní záloha během sezony,
 8. uchovávání osobních údajů (anonymizace a mazání po lhůtách),
-9. počasí revírů (import `config/weather/<revír>.json`, stažení chybějících dnů z Open-Meteo, nejvýš jednou za 3 h),
-10. odeslání fronty e-mailů.
+9. počasí revírů (import `config/weather/<revír>.json`, stažení chybějících dnů z Open-Meteo a předpovědi na 3 dny, nejvýš jednou za 3 h),
+10. predikce: doučení modelů podle nastavené periody (`prediction`; týdně, měsíčně, při otevření sezony, nebo vůbec),
+11. odeslání fronty e-mailů.
 
 `POST /jobs/run` vyžaduje hlavičku `X-Mistenka-Cron-Key` s tajným klíčem z konfigurace serveru; bez něj `404`.
 
