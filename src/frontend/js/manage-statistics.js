@@ -3,7 +3,7 @@
 // každého dne počítá: den, klouzavých 30 dní, celkem od začátku. Grafy: úlovky + hmotnost (dvě osy), průměrná délka,
 // rybářský tlak, úspěšnost; ve všech jsou vyznačená zarybnění. Data: GET /manage/stats/timeline (docs/API.md).
 (function () {
-  const { pagerFor, qs, qsa, esc, api, loadConfig, parseCzDate, formatCzDate, infoTip, pressureLabel, PRESSURE_LEVELS } = window.Mistenka;
+  const { pagerFor, qs, qsa, esc, api, loadConfig, parseCzDate, formatCzDate, infoTip, pressureLabel, PRESSURE_LEVELS, fishSizeText } = window.Mistenka;
   const charts = window.MistenkaCharts;
   // Okna: klíč, název, popis (do nápovědy pod přepínačem) a příklad podle posledního zobrazeného dne.
   const WINDOWS = [
@@ -201,7 +201,7 @@
     ["sunrise", (p) => p.weather?.sunrise], ["sunset", (p) => p.weather?.sunset]
   ];
   const STOCKING_COLUMNS = [["id", "id"], ["date", "date"], ["revir_id", "revirId"], ["revir", "revir"], ["subdistrict", "subdistrict"], ["species", "species"], ["age_class", "ageClass"],
-    ["kg", "kg"], ["pieces", "pieces"], ["cost_czk", (s) => (s.costHalere === null || s.costHalere === undefined ? null : s.costHalere / 100)], ["supplier", "supplier"], ["note", "note"]];
+    ["kg", "kg"], ["pieces", "pieces"], ["avg_length_cm", "avgLengthCm"], ["avg_weight_kg", "avgWeightKg"], ["cost_czk", (s) => (s.costHalere === null || s.costHalere === undefined ? null : s.costHalere / 100)], ["supplier", "supplier"], ["note", "note"]];
   async function exportData() {
     const data = shown;
     if (!data) return;
@@ -270,7 +270,7 @@
     const isDay = win === "day";
     const sparse = isDay && n > 62; // dlouhá denní řada: průměry a podíly jen jako body (z pár místenek za den kolísají)
     const windowText = (p) => (win === "day" ? "" : win === "month" ? `30 dní od ${formatCzDate(p.windowFrom)}` : `Od ${formatCzDate(p.windowFrom)} (${dayCount(p.windowFrom, p.date)} dní)`);
-    const stockTip = (p) => (stockOf.get(p.date) || []).map((s) => `<br><i class="viz-swatch viz-swatch-stock"></i>Zarybnění: ${esc(s.species)} ${esc(amount(s.kg, s.pieces))}${data.revirId ? "" : ` <small>(${esc(s.revir)})</small>`}`).join("");
+    const stockTip = (p) => (stockOf.get(p.date) || []).map((s) => `<br><i class="viz-swatch viz-swatch-stock"></i>Zarybnění: ${esc(s.species)} ${esc([amount(s.kg, s.pieces), fishSizeText(s)].filter(Boolean).join(" · "))}${data.revirId ? "" : ` <small>(${esc(s.revir)})</small>`}`).join("");
     const tipFor = (lines) => (i) => {
       const p = points[i];
       const head = `<b>${esc(labels[i].full)}</b>${windowText(p) ? `<br><small>${esc(windowText(p))}</small>` : ""}`;
@@ -348,8 +348,8 @@
     if (data.stocking.length) {
       const box = qs("#statStocking");
       const draw = () => {
-        box.innerHTML = `<table class="data-table"><thead><tr><th>Datum</th><th>Revír</th><th>Druh</th><th>Kat.</th><th>Množství</th></tr></thead><tbody>${pagerFor(box, "Stránky zarybnění", draw).slice(data.stocking).map((s) => `
-          <tr><td data-label="Datum">${esc(formatCzDate(s.date))}</td><td data-label="Revír">${esc(s.revir)}${s.subdistrict ? ` · ${esc(s.subdistrict)}` : ""}</td><td data-label="Druh"><b>${esc(s.species)}</b></td><td data-label="Kat.">${esc(s.ageClass || "")}</td><td data-label="Množství">${esc(amount(s.kg, s.pieces))}</td></tr>`).join("")}</tbody></table>`;
+        box.innerHTML = `<table class="data-table"><thead><tr><th>Datum</th><th>Revír</th><th>Druh</th><th>Kat.</th><th>Množství</th><th>Ø ryba</th></tr></thead><tbody>${pagerFor(box, "Stránky zarybnění", draw).slice(data.stocking).map((s) => `
+          <tr><td data-label="Datum">${esc(formatCzDate(s.date))}</td><td data-label="Revír">${esc(s.revir)}${s.subdistrict ? ` · ${esc(s.subdistrict)}` : ""}</td><td data-label="Druh"><b>${esc(s.species)}</b></td><td data-label="Kat.">${esc(s.ageClass || "")}</td><td data-label="Množství">${esc(amount(s.kg, s.pieces))}</td><td data-label="Ø ryba">${esc(fishSizeText(s))}</td></tr>`).join("")}</tbody></table>`;
       };
       draw();
     }
@@ -431,8 +431,8 @@
       }
       doc.text(`Čárkovaná ryska ▼ = skutečné zarybnění${state.species ? " zvoleného druhu" : ""} (ne plán).`, { size: 8, color: MUTED, after: 10 });
 
-      if (data.stocking.length) pdfTable(doc, "Zarybnění v období", [["Datum", 0.14], ["Revír", 0.32], ["Druh", 0.22], ["Kat.", 0.08], ["Množství", 0.24]],
-        data.stocking.map((s) => [formatCzDate(s.date), `${s.revir}${s.subdistrict ? ` · ${s.subdistrict}` : ""}`, s.species, s.ageClass || "", amount(s.kg, s.pieces)]), 2);
+      if (data.stocking.length) pdfTable(doc, "Zarybnění v období", [["Datum", 0.12], ["Revír", 0.26], ["Druh", 0.16], ["Kat.", 0.07], ["Množství", 0.19], ["Ø ryba", 0.2]],
+        data.stocking.map((s) => [formatCzDate(s.date), `${s.revir}${s.subdistrict ? ` · ${s.subdistrict}` : ""}`, s.species, s.ageClass || "", amount(s.kg, s.pieces), fishSizeText(s)]), 2);
       for (const b of topBoards(data).filter((x) => x.rows.length)) {
         pdfTable(doc, `Nejúspěšnější rybáři – ${b.title.toLowerCase()}${speciesNote()}`, [["Pořadí", 0.08], ["Rybář", 0.3], ["", 0.2], ["", 0.42]], b.rows.map((r, i) => [`${i + 1}.`, r.name, r.value, r.detail]), 1);
       }

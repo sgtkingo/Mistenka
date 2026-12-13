@@ -1058,7 +1058,15 @@
     return pager;
   }
 
-  window.Mistenka = { PRESSURE_LEVELS, pressureLabel, pagerFor, downloadFile, twoFactorKeyHtml, recoveryCodesHtml, bindRecoveryCodes, recoveryToggle, infoTip, icon, rodIcon, hasGps, gpsText, mapyUrl, gpsLink, fishingPlace, gpsPlaces, gpsListHtml, openBugReport, logEvent, qs, qsa, esc, api, ApiError, loadConfig, selectedRevir, revirUrl, czDate, dayInfo, czk, czDateTime, fishingHours, subdistrictLabel, subdistrictTitle, plural, findSpecies, catchProblem, catchOutlier, catchLimits, seasonText, normalizeMemberId, isMemberId, credentialsFor, saveToken, rememberMemberId, qrMatrix, qrSvg, ticketCheckUrl, printTicketSlip, printIssuedTicket, slipData, issuedSlipOptions, showToast, applyBranding, loadSession, setSession, setSessionUser, hasRole, isStaff, renderUserMenu, initUserMenu, ticketState, ROLE_LABELS, parseCzDate, formatCzDate, passwordProblem, limitsHtml, attachSpeciesSuggest, attachQrScanner, attachMemberIdScanner, codeFromQr, memberIdFromBarcode, roleBadge, roleBadges };
+  // Průměrná ryba zarybnění: „Ø 35 cm · Ø 1,25 kg“ (pod 1 kg v gramech); prázdné, když nic neznáme.
+  function fishSizeText(s) {
+    const parts = [];
+    if (s?.avgLengthCm) parts.push(`Ø ${s.avgLengthCm.toLocaleString("cs-CZ", { maximumFractionDigits: 1 })} cm`);
+    if (s?.avgWeightKg) parts.push(s.avgWeightKg < 1 ? `Ø ${Math.round(s.avgWeightKg * 1000)} g` : `Ø ${s.avgWeightKg.toLocaleString("cs-CZ", { maximumFractionDigits: 2 })} kg`);
+    return parts.join(" · ");
+  }
+
+  window.Mistenka = { PRESSURE_LEVELS, pressureLabel, pagerFor, downloadFile, twoFactorKeyHtml, recoveryCodesHtml, bindRecoveryCodes, recoveryToggle, infoTip, icon, rodIcon, hasGps, gpsText, mapyUrl, gpsLink, fishingPlace, gpsPlaces, gpsListHtml, openBugReport, logEvent, qs, qsa, esc, api, ApiError, loadConfig, selectedRevir, revirUrl, czDate, dayInfo, czk, czDateTime, fishingHours, subdistrictLabel, subdistrictTitle, plural, findSpecies, catchProblem, catchOutlier, catchLimits, seasonText, normalizeMemberId, isMemberId, credentialsFor, saveToken, rememberMemberId, qrMatrix, qrSvg, ticketCheckUrl, printTicketSlip, printIssuedTicket, slipData, issuedSlipOptions, showToast, applyBranding, loadSession, setSession, setSessionUser, hasRole, isStaff, renderUserMenu, initUserMenu, ticketState, ROLE_LABELS, parseCzDate, formatCzDate, passwordProblem, limitsHtml, attachSpeciesSuggest, attachQrScanner, attachMemberIdScanner, codeFromQr, memberIdFromBarcode, roleBadge, roleBadges, fishSizeText };
 })();
 
 // Pole s číslem členské legitimace (max. 8 znaků): ponechá jen číslice, aby vložené „1234 5678“ nepřišlo o číslici.

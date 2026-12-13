@@ -1,6 +1,6 @@
 // Manažerský portál – Zarybnění a Přehledy (B6).
 (function () {
-  const { pagerFor, qs, qsa, esc, api, showToast, czDate, czk, czDateTime, parseCzDate, loadConfig, attachSpeciesSuggest, pressureLabel } = window.Mistenka;
+  const { pagerFor, qs, qsa, esc, api, showToast, czDate, czk, czDateTime, parseCzDate, loadConfig, attachSpeciesSuggest, pressureLabel, fishSizeText } = window.Mistenka;
   const charts = window.MistenkaCharts;
   // Věkové kategorie násady (obecně pro všechny druhy; v databázi jen číslo).
   const AGE_LABELS = { 0: "0 (roček)", 1: "1 (jednoletá)", 2: "2 (dvouletá)", 3: "3 (tříletá)", 4: "4 (čtyřletá)" };
@@ -50,7 +50,8 @@
           <form id="stockForm" novalidate><input type="hidden" id="stId">
             <div class="form-three-col"><div><label class="field-label req" for="stRevir">Revír</label><select id="stRevir">${revirOptions(false)}</select></div><div><label class="field-label" for="stSub">Podrevír</label><select id="stSub"></select></div><div><label class="field-label req" for="stDate">Datum (u plánu předpokládané)</label><input id="stDate" class="date-input" inputmode="numeric" maxlength="10" placeholder="dd.mm.rrrr"></div></div>
             <div class="form-four-col"><div><label class="field-label req" for="stSpecies">Druh</label><div class="fish-field"><input id="stSpecies" autocomplete="off" placeholder="např. kapr"></div></div><div><label class="field-label" for="stAge">Věková kategorie</label><select id="stAge"></select></div><div><label class="field-label req" for="stKg">Hmotnost (kg)</label><input id="stKg" type="number" min="0" step="0.1"></div><div><label class="field-label req" for="stPieces">Počet kusů</label><input id="stPieces" type="number" min="0" step="1"></div></div>
-            <div class="form-three-col"><div><label class="field-label" for="stCost">Cena (Kč)</label><input id="stCost" type="number" min="0" step="1"></div><div><label class="field-label" for="stSupplier">Dodavatel</label><input id="stSupplier" maxlength="120"></div><div><label class="field-label" for="stNote">Poznámka</label><input id="stNote" maxlength="500"></div></div>
+            <div class="form-four-col"><div><label class="field-label" for="stAvgLength">Ø délka ryby (cm)</label><input id="stAvgLength" type="number" min="0" max="300" step="0.1"></div><div><label class="field-label" for="stCost">Cena (Kč)</label><input id="stCost" type="number" min="0" step="1"></div><div><label class="field-label" for="stSupplier">Dodavatel</label><input id="stSupplier" maxlength="120"></div><div><label class="field-label" for="stNote">Poznámka</label><input id="stNote" maxlength="500"></div></div>
+            <p class="req-legend" id="stAvgWeight" hidden></p>
             <p class="req-legend"><span class="required">*</span> povinné údaje; z hmotnosti a počtu kusů stačí vyplnit jedno.</p>
             <label class="checkbox-label settings-check"><input type="checkbox" id="stPlanned"> <span>Jen plán (zatím nenasazeno)</span></label>
             <div class="resolve-actions"><button class="primary-button" type="submit" id="stSubmit">Uložit</button><button class="text-button" type="button" id="stCancel">Zrušit úpravu</button></div>
@@ -81,6 +82,7 @@
       api("/manage/settings").then((s) => { qs("#stockNotify").checked = s.organization.data.stockingPolicy?.notifyAnglers === true; }).catch(() => {});
       qs("#stCancel").addEventListener("click", () => editStocking(null));
       qs("#stockForm").addEventListener("submit", saveStocking);
+      ["#stKg", "#stPieces"].forEach((id) => qs(id).addEventListener("input", avgWeightHint));
       if (!qs("#stDate").value) qs("#stDate").value = short(`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(new Date().getDate()).padStart(2, "0")}`);
       attachSpeciesSuggest(qs("#stSpecies"), () => (config.reviry.find((r) => r.id === qs("#stRevir").value) || config.reviry[0]).fishRules?.species);
       fillRevirFields();
@@ -103,9 +105,9 @@
       if (newsletter) qs("#stockNotifyInfo").textContent = `Novinky odebírá ${newsletter.subscribers} ${newsletter.subscribers === 1 ? "rybář" : newsletter.subscribers >= 2 && newsletter.subscribers <= 4 ? "rybáři" : "rybářů"}.`;
       if (!qs("#stAge").options.length) qs("#stAge").innerHTML = `<option value="">—</option>${ageClasses.map((a) => `<option value="${esc(a)}">${esc(ageLabel(a))}</option>`).join("")}`;
       // Záznamy jsou načtené celé (za rok) – listování je jen překreslí.
-      const table = (list, plan) => list.length ? `<table class="data-table"><thead><tr><th>${plan ? "Předpoklad" : "Datum"}</th><th>Revír</th><th>Druh</th><th>Kat.</th><th>Množství</th><th>Cena</th><th>Dodavatel</th><th></th></tr></thead><tbody>${list.map((s) => `
+      const table = (list, plan) => list.length ? `<table class="data-table"><thead><tr><th>${plan ? "Předpoklad" : "Datum"}</th><th>Revír</th><th>Druh</th><th>Kat.</th><th>Množství</th><th>Ø ryba</th><th>Cena</th><th>Dodavatel</th><th></th></tr></thead><tbody>${list.map((s) => `
         <tr><td data-label="Datum">${esc(short(s.date))}</td><td data-label="Revír">${esc(s.revir)}${s.subdistrict ? ` · ${esc(s.subdistrict)}` : ""}</td><td data-label="Druh"><b>${esc(s.species)}</b></td><td data-label="Kat.">${esc(ageLabel(s.ageClass))}</td>
-        <td data-label="Množství">${[s.kg !== null ? kg(s.kg) : "", s.pieces !== null ? `${s.pieces} ks` : ""].filter(Boolean).join(" · ")}</td><td data-label="Cena">${s.costHalere !== null ? esc(czk(s.costHalere)) : ""}</td><td data-label="Dodavatel">${esc(s.supplier)}</td>
+        <td data-label="Množství">${[s.kg !== null ? kg(s.kg) : "", s.pieces !== null ? `${s.pieces} ks` : ""].filter(Boolean).join(" · ")}</td><td data-label="Ø ryba">${esc(fishSizeText(s))}</td><td data-label="Cena">${s.costHalere !== null ? esc(czk(s.costHalere)) : ""}</td><td data-label="Dodavatel">${esc(s.supplier)}</td>
         <td class="row-actions"><button class="text-button" type="button" data-edit="${s.id}">${plan ? "Upravit / nasadit" : "Upravit"}</button><button class="text-button" type="button" data-delete="${s.id}">Smazat</button></td></tr>`).join("")}</tbody></table>` : '<p class="muted">Žádné záznamy.</p>';
       const draw = (box, plan, label) => {
         box.innerHTML = table(pagerFor(box, label, () => draw(box, plan, label)).slice(rows.filter((s) => Boolean(s.planned) === plan)), plan);
@@ -151,6 +153,8 @@
     qs("#stAge").value = s?.ageClass || "";
     qs("#stKg").value = s?.kg ?? "";
     qs("#stPieces").value = s?.pieces ?? "";
+    qs("#stAvgLength").value = s?.avgLengthCm ?? "";
+    avgWeightHint();
     qs("#stCost").value = s?.costHalere != null ? s.costHalere / 100 : "";
     qs("#stSupplier").value = s?.supplier || "";
     qs("#stNote").value = s?.note || "";
@@ -159,13 +163,21 @@
     qs("#stockBox").open = Boolean(s);
     if (s) qs("#stockBox").scrollIntoView({ behavior: "smooth", block: "start" });
   }
+  // Průměrná hmotnost kusu se nezadává – plyne z hmotnosti a počtu kusů.
+  function avgWeightHint() {
+    const kgValue = Number(qs("#stKg").value);
+    const pieces = Number(qs("#stPieces").value);
+    const hint = qs("#stAvgWeight");
+    hint.textContent = kgValue > 0 && pieces > 0 ? `Ø hmotnost kusu ${fishSizeText({ avgWeightKg: kgValue / pieces }).replace("Ø ", "")}` : "";
+    hint.hidden = !hint.textContent;
+  }
   async function saveStocking(event) {
     event.preventDefault();
     const button = event.submitter;
     try {
       const id = qs("#stId").value;
       const body = { revirId: qs("#stRevir").value, subdistrict: qs("#stSub").value || null, date: dateInput("stDate", "Datum"), species: qs("#stSpecies").value.trim(), ageClass: qs("#stAge").value,
-        kg: qs("#stKg").value, pieces: qs("#stPieces").value, costCzk: qs("#stCost").value, supplier: qs("#stSupplier").value.trim(), note: qs("#stNote").value.trim(), planned: qs("#stPlanned").checked };
+        kg: qs("#stKg").value, pieces: qs("#stPieces").value, avgLengthCm: qs("#stAvgLength").value, costCzk: qs("#stCost").value, supplier: qs("#stSupplier").value.trim(), note: qs("#stNote").value.trim(), planned: qs("#stPlanned").checked };
       button.disabled = true;
       await api(id ? `/manage/stocking/${id}` : "/manage/stocking", { method: id ? "PUT" : "POST", body });
       showToast(body.planned ? "Plán uložen." : "Zarybnění zapsáno.", "success");

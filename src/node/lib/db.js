@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 
-const SCHEMA_VERSION = 23; // v23: počasí po dnech (weather_days)
+const SCHEMA_VERSION = 24; // v24: průměrná délka ryby zarybnění (stocking_events.avg_length_cm); v23: počasí po dnech (weather_days)
 
 // Sloupce tabulky users (sdílí vytvoření i migrace).
 const USERS_COLUMNS = `
@@ -124,6 +124,7 @@ function openDatabase(dataDir, { autoRecover = true } = {}) {
   // Migrace 21 -> 22: odběr novinek a oznámení zarybnění rybářům.
   addColumns("users", [["newsletter_at", "TEXT"], ["newsletter_token", "TEXT"]]);
   addColumns("stocking_events", [["notify_pending", "INTEGER NOT NULL DEFAULT 0"], ["notified_at", "TEXT"]]);
+  addColumns("stocking_events", [["avg_length_cm", "REAL"]]);
   // Migrace 4 -> 5: zadržení místenky porybným.
   for (const [column, definition] of [["seized_at", "TEXT"], ["seized_by", "INTEGER"], ["seized_reason", "TEXT"], ["seized_place", "TEXT"]]) {
     if (ticketColumns.length && !ticketColumns.includes(column)) db.exec(`ALTER TABLE tickets ADD COLUMN ${column} ${definition}`);
@@ -221,6 +222,7 @@ function openDatabase(dataDir, { autoRecover = true } = {}) {
       age_class TEXT,                          -- 0–4 (věk), plůdek, tržní …
       kg REAL,
       pieces INTEGER,
+      avg_length_cm REAL,                      -- průměrná délka nasazené ryby (nepovinná)
       cost_halere INTEGER,
       supplier TEXT,
       note TEXT,

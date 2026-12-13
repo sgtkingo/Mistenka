@@ -67,6 +67,14 @@ final class Reports
         return ['id' => null, 'name' => trim(Js::str($value))];
     }
 
+    // Průměrná ryba zarybnění: délka zadaná ručně (nepovinná), hmotnost = kg / kusy (jen když jsou obě).
+    private static function fishSize(array $s): array
+    {
+        $kg = (float) ($s['kg'] ?? 0);
+        $pieces = (int) ($s['pieces'] ?? 0);
+        return ['avgLengthCm' => $s['avg_length_cm'] ?? null, 'avgWeightKg' => $kg > 0 && $pieces > 0 ? round($kg / $pieces, 3) : null];
+    }
+
     private static function optionalNumber($value, string $label, bool $int = false): ?float
     {
         if ($value === null || $value === '') return null;
@@ -80,7 +88,7 @@ final class Reports
     {
         return [
             'id' => $s['id'], 'revirId' => $s['revir_id'], 'revir' => $this->revirName($s['revir_id']), 'subdistrict' => $s['subdistrict'], 'date' => $s['date'], 'planned' => (bool) $s['planned'],
-            'speciesId' => $s['species_id'], 'species' => $s['species_name'], 'ageClass' => $s['age_class'], 'kg' => $s['kg'], 'pieces' => $s['pieces'], 'costHalere' => $s['cost_halere'],
+            'speciesId' => $s['species_id'], 'species' => $s['species_name'], 'ageClass' => $s['age_class'], 'kg' => $s['kg'], 'pieces' => $s['pieces'], ...self::fishSize($s), 'costHalere' => $s['cost_halere'],
             'supplier' => $s['supplier'] ?? '', 'note' => $s['note'] ?? '', 'createdAt' => $s['created_at'], 'updatedAt' => $s['updated_at'],
         ];
     }
@@ -108,6 +116,8 @@ final class Reports
         $pieces = self::optionalNumber($body['pieces'] ?? null, 'Počet kusů', true);
         if ($kg === null && $pieces === null) throw new ApiError(400, 'invalid_amount', 'Zadejte hmotnost nebo počet kusů.');
         $costCzk = self::optionalNumber($body['costCzk'] ?? null, 'Cena');
+        $avgLengthCm = self::optionalNumber($body['avgLengthCm'] ?? null, 'Průměrná délka ryby');
+        if ($avgLengthCm !== null && ($avgLengthCm == 0 || $avgLengthCm > 300)) throw new ApiError(400, 'invalid_number', 'Průměrná délka ryby musí být 1–300 cm.');
         $sub = $body['subdistrict'] ?? null;
         $subdistrict = $sub === null || $sub === '' ? null : Js::str($sub);
         $revir = Config::getRevir($this->app->config, $revirId);
@@ -118,7 +128,7 @@ final class Reports
         }
         return [
             'revirId' => $revirId, 'date' => Js::str($body['date']), 'species' => $species, 'ageClass' => $ageClass !== '' ? $ageClass : null, 'kg' => $kg, 'pieces' => $pieces === null ? null : (int) $pieces,
-            'costHalere' => $costCzk === null ? null : (int) Js::round($costCzk * 100), 'supplier' => Js::slice(trim(Js::s($body['supplier'] ?? null)), 0, 120), 'note' => Js::slice(trim(Js::s($body['note'] ?? null)), 0, 500),
+            'avgLengthCm' => $avgLengthCm === null ? null : Js::round1($avgLengthCm), 'costHalere' => $costCzk === null ? null : (int) Js::round($costCzk * 100), 'supplier' => Js::slice(trim(Js::s($body['supplier'] ?? null)), 0, 120), 'note' => Js::slice(trim(Js::s($body['note'] ?? null)), 0, 500),
             'subdistrict' => $subdistrict, 'planned' => ($body['planned'] ?? null) === true ? 1 : 0,
         ];
     }
@@ -130,12 +140,12 @@ final class Reports
             $now = Time::nowIso();
             if ($id) {
                 if (!Db::row('SELECT 1 AS x FROM {p}stocking_events WHERE id = ? AND deleted_at IS NULL', (int) $id)) throw new ApiError(404, 'not_found', 'Záznam neexistuje.');
-                Db::exec('UPDATE {p}stocking_events SET revir_id = ?, subdistrict = ?, date = ?, planned = ?, species_id = ?, species_name = ?, age_class = ?, kg = ?, pieces = ?, cost_halere = ?, supplier = ?, note = ?, updated_at = ? WHERE id = ?',
-                    $v['revirId'], $v['subdistrict'], $v['date'], $v['planned'], $v['species']['id'], $v['species']['name'], $v['ageClass'], $v['kg'], $v['pieces'], $v['costHalere'], $v['supplier'], $v['note'], $now, (int) $id);
+                Db::exec('UPDATE {p}stocking_events SET revir_id = ?, subdistrict = ?, date = ?, planned = ?, species_id = ?, species_name = ?, age_class = ?, kg = ?, pieces = ?, avg_length_cm = ?, cost_halere = ?, supplier = ?, note = ?, updated_at = ? WHERE id = ?',
+                    $v['revirId'], $v['subdistrict'], $v['date'], $v['planned'], $v['species']['id'], $v['species']['name'], $v['ageClass'], $v['kg'], $v['pieces'], $v['avgLengthCm'], $v['costHalere'], $v['supplier'], $v['note'], $now, (int) $id);
                 $rowId = (int) $id;
             } else {
-                $rowId = Db::insert('INSERT INTO {p}stocking_events (revir_id, subdistrict, date, planned, species_id, species_name, age_class, kg, pieces, cost_halere, supplier, note, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                    $v['revirId'], $v['subdistrict'], $v['date'], $v['planned'], $v['species']['id'], $v['species']['name'], $v['ageClass'], $v['kg'], $v['pieces'], $v['costHalere'], $v['supplier'], $v['note'], $actor['id'], $now, $now);
+                $rowId = Db::insert('INSERT INTO {p}stocking_events (revir_id, subdistrict, date, planned, species_id, species_name, age_class, kg, pieces, avg_length_cm, cost_halere, supplier, note, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    $v['revirId'], $v['subdistrict'], $v['date'], $v['planned'], $v['species']['id'], $v['species']['name'], $v['ageClass'], $v['kg'], $v['pieces'], $v['avgLengthCm'], $v['costHalere'], $v['supplier'], $v['note'], $actor['id'], $now, $now);
             }
             // Zapnuté informování rybářů: skutečné nasazení (ne plán) čeká na oznámení, dokud se jednou neodešle.
             $notify = !$v['planned'] && ($this->app->config['stockingPolicy']['notifyAnglers'] ?? false) === true && $v['date'] >= Time::addDays(Time::pragueToday(), -self::NEWS_MAX_AGE_DAYS);
@@ -465,7 +475,7 @@ final class Reports
             $days[$k]['stockingEvents']++;
             $stocking[] = ['date' => $s['date'], 'revirId' => $s['revir_id'], 'revir' => $this->revirName($s['revir_id']),
                 'subdistrict' => $s['subdistrict'] ? Config::subdistrictName(Config::getRevir($config, $s['revir_id']), $s['subdistrict']) : null,
-                'species' => $s['species_name'], 'ageClass' => $s['age_class'], 'kg' => $s['kg'], 'pieces' => $s['pieces']];
+                'species' => $s['species_name'], 'ageClass' => $s['age_class'], 'kg' => $s['kg'], 'pieces' => $s['pieces'], ...self::fishSize($s)];
         }
         // Zbývající ryby ze zarybnění (stav ke konci dne, okno se nepoužije): pro každý revír a druh nasazené kusy minus
         // ulovené kusy stejného druhu na stejném revíru, nejméně 0 – úlovek nad nasazené množství (ryba odjinud) stav nesníží

@@ -55,10 +55,12 @@ function createReports({ db, config, appUrl, weather = null }) {
   };
 
   // ---------- zarybnění ----------
+  // Průměrná ryba zarybnění: délka zadaná ručně (nepovinná), hmotnost = kg / kusy (jen když jsou obě).
+  const fishSize = (s) => ({ avgLengthCm: s.avg_length_cm ?? null, avgWeightKg: s.kg > 0 && s.pieces > 0 ? Math.round((s.kg / s.pieces) * 1000) / 1000 : null });
   function stockingShape(s) {
     return {
       id: s.id, revirId: s.revir_id, revir: revirName(s.revir_id), subdistrict: s.subdistrict, date: s.date, planned: Boolean(s.planned),
-      speciesId: s.species_id, species: s.species_name, ageClass: s.age_class, kg: s.kg, pieces: s.pieces, costHalere: s.cost_halere,
+      speciesId: s.species_id, species: s.species_name, ageClass: s.age_class, kg: s.kg, pieces: s.pieces, ...fishSize(s), costHalere: s.cost_halere,
       supplier: s.supplier || "", note: s.note || "", createdAt: s.created_at, updatedAt: s.updated_at
     };
   }
@@ -81,10 +83,12 @@ function createReports({ db, config, appUrl, weather = null }) {
     const pieces = optionalNumber(body.pieces, "Počet kusů", { int: true });
     if (kg === null && pieces === null) throw new ApiError(400, "invalid_amount", "Zadejte hmotnost nebo počet kusů.");
     const costCzk = optionalNumber(body.costCzk, "Cena");
+    const avgLengthCm = optionalNumber(body.avgLengthCm, "Průměrná délka ryby");
+    if (avgLengthCm !== null && (avgLengthCm === 0 || avgLengthCm > 300)) throw new ApiError(400, "invalid_number", "Průměrná délka ryby musí být 1–300 cm.");
     const subdistrict = body.subdistrict === null || body.subdistrict === undefined || body.subdistrict === "" ? null : String(body.subdistrict);
     const revir = getRevir(config, revirId);
     if (subdistrict && Array.isArray(revir.subdistrictList) && !revir.subdistrictList.some((s) => String(s.number) === subdistrict)) throw new ApiError(400, "invalid_subdistrict", "Podrevír neexistuje.");
-    return { revirId, date: String(body.date), species, ageClass: ageClass || null, kg, pieces, costHalere: costCzk === null ? null : Math.round(costCzk * 100), supplier: String(body.supplier || "").trim().slice(0, 120), note: String(body.note || "").trim().slice(0, 500), subdistrict, planned: body.planned === true ? 1 : 0 };
+    return { revirId, date: String(body.date), species, ageClass: ageClass || null, kg, pieces, avgLengthCm: avgLengthCm === null ? null : Math.round(avgLengthCm * 10) / 10, costHalere: costCzk === null ? null : Math.round(costCzk * 100), supplier: String(body.supplier || "").trim().slice(0, 120), note: String(body.note || "").trim().slice(0, 500), subdistrict, planned: body.planned === true ? 1 : 0 };
   }
   function saveStocking(actor, id, body = {}) {
     const v = stockingInput(body);
@@ -93,11 +97,11 @@ function createReports({ db, config, appUrl, weather = null }) {
       let rowId = id;
       if (id) {
         if (!db.prepare("SELECT 1 FROM stocking_events WHERE id = ? AND deleted_at IS NULL").get(Number(id))) throw new ApiError(404, "not_found", "Záznam neexistuje.");
-        db.prepare(`UPDATE stocking_events SET revir_id = ?, subdistrict = ?, date = ?, planned = ?, species_id = ?, species_name = ?, age_class = ?, kg = ?, pieces = ?, cost_halere = ?, supplier = ?, note = ?, updated_at = ? WHERE id = ?`)
-          .run(v.revirId, v.subdistrict, v.date, v.planned, v.species.id, v.species.name, v.ageClass, v.kg, v.pieces, v.costHalere, v.supplier, v.note, now, Number(id));
+        db.prepare(`UPDATE stocking_events SET revir_id = ?, subdistrict = ?, date = ?, planned = ?, species_id = ?, species_name = ?, age_class = ?, kg = ?, pieces = ?, avg_length_cm = ?, cost_halere = ?, supplier = ?, note = ?, updated_at = ? WHERE id = ?`)
+          .run(v.revirId, v.subdistrict, v.date, v.planned, v.species.id, v.species.name, v.ageClass, v.kg, v.pieces, v.avgLengthCm, v.costHalere, v.supplier, v.note, now, Number(id));
       } else {
-        rowId = Number(db.prepare(`INSERT INTO stocking_events (revir_id, subdistrict, date, planned, species_id, species_name, age_class, kg, pieces, cost_halere, supplier, note, created_by, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(v.revirId, v.subdistrict, v.date, v.planned, v.species.id, v.species.name, v.ageClass, v.kg, v.pieces, v.costHalere, v.supplier, v.note, actor.id, now, now).lastInsertRowid);
+        rowId = Number(db.prepare(`INSERT INTO stocking_events (revir_id, subdistrict, date, planned, species_id, species_name, age_class, kg, pieces, avg_length_cm, cost_halere, supplier, note, created_by, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(v.revirId, v.subdistrict, v.date, v.planned, v.species.id, v.species.name, v.ageClass, v.kg, v.pieces, v.avgLengthCm, v.costHalere, v.supplier, v.note, actor.id, now, now).lastInsertRowid);
       }
       // Zapnuté informování rybářů: skutečné nasazení (ne plán) čeká na oznámení, dokud se jednou neodešle.
       const notify = !v.planned && config.stockingPolicy?.notifyAnglers === true && v.date >= time.addDays(time.pragueToday(), -NEWS_MAX_AGE_DAYS);
@@ -345,7 +349,7 @@ function createReports({ db, config, appUrl, weather = null }) {
         d.stockingKg += s.kg || 0;
         d.stockingPieces += s.pieces || 0;
         d.stockingEvents += 1;
-        return { date: s.date, revirId: s.revir_id, revir: revirName(s.revir_id), subdistrict: s.subdistrict ? subdistrictName(getRevir(config, s.revir_id), s.subdistrict) : null, species: s.species_name, ageClass: s.age_class, kg: s.kg, pieces: s.pieces };
+        return { date: s.date, revirId: s.revir_id, revir: revirName(s.revir_id), subdistrict: s.subdistrict ? subdistrictName(getRevir(config, s.revir_id), s.subdistrict) : null, species: s.species_name, ageClass: s.age_class, kg: s.kg, pieces: s.pieces, ...fishSize(s) };
       });
     // Zbývající ryby ze zarybnění (stav ke konci dne, okno se nepoužije): pro každý revír a druh nasazené kusy minus
     // ulovené kusy stejného druhu na stejném revíru, nejméně 0 – úlovek nad nasazené množství (ryba odjinud) stav nesníží

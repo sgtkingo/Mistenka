@@ -1572,14 +1572,17 @@ test("zarybnění: záznamy a plán, validace, rozpočet roku", async () => {
   const add = (body) => call("POST", "/manage/stocking", { body, session });
   assert.equal((await add({ revirId: "revir-a", date: "2026-08-01", species: "kapr" })).data.code, "invalid_amount");
   assert.equal((await add({ revirId: "neexistuje", date: "2026-08-01", species: "kapr", kg: 1 })).data.code, "unknown_revir");
-  const actual = await add({ revirId: "revir-a", date: "2026-08-01", species: "kapr", ageClass: "K3", kg: 100, pieces: 200, costCzk: 15000, supplier: "Rybářství Třeboň" });
+  for (const avgLengthCm of [0, 301]) assert.equal((await add({ revirId: "revir-a", date: "2026-08-01", species: "kapr", kg: 1, avgLengthCm })).data.code, "invalid_number", `Ø délka ${avgLengthCm}`);
+  const actual = await add({ revirId: "revir-a", date: "2026-08-01", species: "kapr", ageClass: "K3", kg: 100, pieces: 200, avgLengthCm: "32.46", costCzk: 15000, supplier: "Rybářství Třeboň" });
   assert.equal(actual.status, 201, JSON.stringify(actual.data));
   assert.equal(actual.data.stocking.species, "kapr obecný", "druh v kanonickém tvaru");
   assert.equal(actual.data.stocking.costHalere, 1500000);
   assert.equal(actual.data.stocking.ageClass, "3", "starý zápis K3 → obecná kategorie 3");
+  assert.deepEqual([actual.data.stocking.avgLengthCm, actual.data.stocking.avgWeightKg], [32.5, 0.5], "Ø délka zaokrouhlená, Ø hmotnost = kg / ks");
   assert.deepEqual((await call("GET", "/manage/stocking", { session })).data.ageClasses.slice(1, 6), ["0", "1", "2", "3", "4"]);
   const plan = await add({ revirId: "revir-a", date: "2026-10-01", species: "amur", kg: 30, costCzk: 4500, planned: true });
   assert.equal(plan.data.stocking.planned, true);
+  assert.deepEqual([plan.data.stocking.avgLengthCm, plan.data.stocking.avgWeightKg], [null, null], "bez délky a bez počtu kusů");
   const planned = (await call("GET", "/manage/stocking?year=2026&planned=1", { session })).data.stocking;
   assert.ok(planned.some((s) => s.id === plan.data.stocking.id) && planned.every((s) => s.planned));
 
@@ -1595,8 +1598,9 @@ test("zarybnění: záznamy a plán, validace, rozpočet roku", async () => {
   assert.equal(budget.data.budgets.at(-1).total, true, "součet je poslední řádek");
   assert.equal((await call("PUT", "/manage/stocking/budget", { body: { year: "2026", revirId: null, amountCzk: 1 }, session })).data.code, "unknown_revir", "rozpočet MO nejde nastavit samostatně");
   // Realizace plánu = úprava záznamu (planned: false).
-  const done = await call("PUT", `/manage/stocking/${plan.data.stocking.id}`, { body: { revirId: "revir-a", date: "2026-08-02", species: "amur", kg: 28, costCzk: 4200, planned: false }, session });
+  const done = await call("PUT", `/manage/stocking/${plan.data.stocking.id}`, { body: { revirId: "revir-a", date: "2026-08-02", species: "amur", kg: 28, pieces: 40, avgLengthCm: "", costCzk: 4200, planned: false }, session });
   assert.equal(done.data.stocking.planned, false);
+  assert.deepEqual([done.data.stocking.avgLengthCm, done.data.stocking.avgWeightKg], [null, 0.7]);
   assert.equal((await call("GET", "/manage/stocking/budget?year=2026", { session })).data.budgets.find((b) => b.revirId === "revir-a").spentHalere, 1920000);
   assert.equal((await call("DELETE", `/manage/stocking/${plan.data.stocking.id}`, { session })).status, 200);
 });
@@ -1641,7 +1645,7 @@ test("přehledy: místenky, tržby, úlovky po druzích, uloveno vs. nasazeno, p
   assert.deepEqual(t.catchLengths.filter(([date]) => date === "2026-08-03"), [["2026-08-03", 30], ["2026-08-03", 50], ["2026-08-03", 55]]);
   assert.deepEqual([t.points[1].medianLength, t.points[1].minLength], [null, null], "den bez úlovku");
   assert.deepEqual([t.totals.minLength, t.totals.medianLength, t.totals.maxLength], [30, 50, 55]);
-  assert.deepEqual(t.stocking.map((x) => [x.date, x.species, x.kg]), [["2026-08-01", "kapr obecný", 100]], "jen skutečná, ne plán ani smazaná");
+  assert.deepEqual(t.stocking.map((x) => [x.date, x.species, x.kg, x.avgLengthCm, x.avgWeightKg]), [["2026-08-01", "kapr obecný", 100, 32.5, 0.5]], "jen skutečná, ne plán ani smazaná; s průměrnou rybou");
   assert.equal(t.points[0].stockingEvents, 1);
   assert.deepEqual([t.totals.tickets, t.totals.catches, t.totals.stockingKg], [2, 3, 100]);
   assert.ok(t.speciesList.includes("kapr obecný") && t.speciesList.includes("lín obecný"), JSON.stringify(t.speciesList));

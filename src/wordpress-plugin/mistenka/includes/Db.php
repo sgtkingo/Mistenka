@@ -7,13 +7,13 @@ defined('ABSPATH') || exit;
 
 final class Db
 {
-    public const SCHEMA_VERSION = 24; // v24: počasí po dnech (weather_days); v23: odběr novinek (users.newsletter_*), oznámení zarybnění (stocking_events.notify_pending, notified_at)
+    public const SCHEMA_VERSION = 25; // v25: průměrná délka ryby zarybnění (stocking_events.avg_length_cm); v24: počasí po dnech (weather_days); v23: odběr novinek (users.newsletter_*), oznámení zarybnění (stocking_events.notify_pending, notified_at)
 
     // Sloupce, které se z $wpdb (vrací řetězce) převádějí na čísla – výstup API musí mít čísla jako Node.
     private const INT = ['id', 'ticket_id', 'user_id', 'price_halere', 'amount_due_halere', 'return_late', 'no_catch', 'seized_by', 'cancelled_by',
         'totp_last_step', 'amount_halere', 'resolved_by', 'created_by', 'count', 'max_count', 'size_bytes', 'report_id', 'season_id', 'planned',
         'pieces', 'cost_halere', 'pinned', 'weight_estimated', 'lifted_by', 'updated_by', 'actor_user_id', 'n', 's', 'port', 'reset_at', 'decided_by'];
-    private const FLOAT = ['length_cm', 'weight_kg', 'kg'];
+    private const FLOAT = ['length_cm', 'weight_kg', 'kg', 'avg_length_cm'];
 
     private static int $depth = 0;
     private static bool $test = false; // testovací režim: tabulky {prefix}mistenka_test_* (viz TestMode)
@@ -371,6 +371,7 @@ final class Db
   age_class VARCHAR(30) NULL,
   kg DOUBLE NULL,
   pieces INT NULL,
+  avg_length_cm DOUBLE NULL,
   cost_halere BIGINT NULL,
   supplier VARCHAR(120) NULL,
   note VARCHAR(500) NULL,

@@ -497,8 +497,8 @@ Pro `manager`/`admin` (🛠).
 
 | Endpoint | Tělo / parametry | Odpověď / chyby |
 | --- | --- | --- |
-| `GET /manage/stocking` | `?year=&revirId=&planned=0\|1` | `{ stocking: [{ id, revirId, revir, subdistrict, date, planned, speciesId, species, ageClass, kg, pieces, costHalere, supplier, note, … }], ageClasses, newsletter: { subscribers } }` – `subscribers` = účty s ověřeným e-mailem a zapnutým odběrem novinek |
-| `POST /manage/stocking`, `PUT /manage/stocking/{id}` | `{ revirId, date, species, subdistrict?, ageClass?, kg?, pieces?, costCzk?, supplier?, note?, planned? }` (kg nebo kusy povinné; `ageClass` volný text do 30 znaků, nabídka `ageClasses`: plůdek, věk `0`–`4` obecně pro všechny druhy, tržní, generační, jiné – starý zápis `K0`–`K4` se převede na číslo) | `201 { stocking }` / `{ stocking }`; `400 unknown_revir`, `invalid_date`, `invalid_species`, `invalid_amount`, `invalid_number`, `invalid_subdistrict` |
+| `GET /manage/stocking` | `?year=&revirId=&planned=0\|1` | `{ stocking: [{ id, revirId, revir, subdistrict, date, planned, speciesId, species, ageClass, kg, pieces, avgLengthCm, avgWeightKg, costHalere, supplier, note, … }], ageClasses, newsletter: { subscribers } }` – `subscribers` = účty s ověřeným e-mailem a zapnutým odběrem novinek |
+| `POST /manage/stocking`, `PUT /manage/stocking/{id}` | `{ revirId, date, species, subdistrict?, ageClass?, kg?, pieces?, avgLengthCm?, costCzk?, supplier?, note?, planned? }` (kg nebo kusy povinné; `avgLengthCm` = průměrná délka nasazené ryby 1–300 cm, zaokrouhlí se na 0,1, prázdné = neznámo; průměrná hmotnost kusu `avgWeightKg` se nezadává – je to `kg / pieces` na 3 místa, bez obojího `null`; `ageClass` volný text do 30 znaků, nabídka `ageClasses`: plůdek, věk `0`–`4` obecně pro všechny druhy, tržní, generační, jiné – starý zápis `K0`–`K4` se převede na číslo) | `201 { stocking }` / `{ stocking }`; `400 unknown_revir`, `invalid_date`, `invalid_species`, `invalid_amount`, `invalid_number`, `invalid_subdistrict` |
 **Informování rybářů o zarybnění** (`stockingPolicy.notifyAnglers` v nastavení organizace, výchozí `false`, portál → Zarybnění): uložené skutečné nasazení (ne plán) s datem nejvýš 14 dní zpět čeká na oznámení. Plánovaná úloha `stockingNews` ho pošle **15 minut po posledním uložení** (do té doby jde zápis opravit nebo smazat) – všechna čekající nasazení jedním e-mailem `stocking_news` každému odběrateli (revír, podrevír, datum, druh, kategorie, množství; bez ceny, dodavatele a poznámky; odkaz na odhlášení). Každé nasazení se oznámí jen jednou, pozdější úprava už nic neposílá. Po vypnutí se čekající oznámení zahodí. Odeslání se zapíše do auditu (`stocking_news_sent`).
 
 | `DELETE /manage/stocking/{id}` | – | `{ deleted: true }` |
@@ -550,7 +550,7 @@ Součty (místenky, úlovky, hmotnost …) se přes okno sčítají; podíly a p
   "topAnglers": { "mostCatches": [{ "name": "Jan Novák", "angler": "3f9a1c2b7d", "catches": 12, "weightKg": 18.4, "withCatch": 4, "tickets": 6, "catchesPerTicket": 2,
                   "biggest": { "species": "kapr obecný", "length": 71, "weightKg": 6.2, "date": "2026-08-03" } }],
                  "biggestFish": [ /* stejný tvar */ ], "mostEfficient": [ /* stejný tvar */ ], "minTickets": 3 },   // tři žebříčky po 3, viz níže
-  "stocking": [{ "date": "2026-08-01", "revirId": "…", "revir": "…", "subdistrict": null, "species": "kapr obecný", "ageClass": "2", "kg": 100, "pieces": 200 }],   // jen skutečná (ne plán), v období
+  "stocking": [{ "date": "2026-08-01", "revirId": "…", "revir": "…", "subdistrict": null, "species": "kapr obecný", "ageClass": "2", "kg": 100, "pieces": 200, "avgLengthCm": 32.5, "avgWeightKg": 0.5 }],   // jen skutečná (ne plán), v období
   "catchLengths": [["2026-08-03", 30], ["2026-08-03", 50], ["2026-08-03", 55]],   // jednotlivé úlovky zobrazených dnů [den, délka cm]
   "speciesList": ["kapr obecný", "lín obecný"] }
 ```
