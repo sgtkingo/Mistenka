@@ -1,6 +1,6 @@
 {
   "name": "mistenka",
-  "version": "1.25.3",
+  "version": "1.26.0",
   "private": true,
   "license": "SEE LICENSE IN LICENSE.md",
   "author": "Ing. Jiří Konečný <jirka.kon96@gmail.com>",
@@ -12,7 +12,7 @@
     "start": "node src/node/server.js",
     "seed": "node src/node/scripts/seed.js",
     "user": "node src/node/scripts/user.js",
-    "test": "node test/api.test.js",
+    "test": "node test/api.test.js && node --no-warnings test/prediction.sim.test.js",
     "build:plugin": "python scripts/build-plugin.py",
     "release": "python scripts/release.py"
   }

@@ -2687,6 +2687,12 @@ test("predikce: jen správce, málo dat, trénink na rozsahu, předpověď 3 dn�
   // Zbývající ryby z nasazení za 90 dní ke včerejšku: + 100 kaprů, ulovení kapři od prvního kapra v okně (1. 8.) se odečtou jako dřív.
   assert.equal(withStock.stockLeft.stocked - p.stockLeft.stocked, 100);
   assert.equal(withStock.stockLeft.left - p.stockLeft.left, 100);
+  // Puls zarybnění (kusy × váha stáří na místo kapacity 30): 10. 10. naplno, 11. 10. naplno, pak poločas 3 dny; čerstvé = do 2 dnů po zarybnění.
+  assert.deepEqual(withStock.days.map((d) => [d.stockPulse, d.fresh]), [[1.32, false], [2.72, true], [2.5, true]]);
+  for (const t of ["pressure", "cpue", "length", "success"]) for (const w of withStock.weightsFresh[t]) {
+    assert.deepEqual([w.mean, w.last, w.ewma], [0, 0, 0], `${t}: po zarybnění bez latěk`);
+    assert.ok(Math.abs(Object.values(w).reduce((a, b) => a + b, 0) - 1) < 0.01, t);
+  }
   const since = withStock.days.map((d) => d.sinceStocking);
   assert.deepEqual(since, [
     { date: "2026-10-09", planned: false, days: 5, fishedDays: 4, anglers: 12 },

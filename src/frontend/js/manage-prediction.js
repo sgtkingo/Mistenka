@@ -9,9 +9,9 @@
   const REVIR_KEY = "mistenkaPredRevir";
   const WEEKDAYS = ["ne", "po", "út", "st", "čt", "pá", "so"];
   const DAY_NAMES = ["Zítra", "Pozítří", "Za 3 dny"];
-  const FEATURES_TEXT = "poslední výsledky revíru a jejich klouzavý průměr, víkend, kolikátý den je revír v kuse otevřený, podíl ryb z nasazení za posledních 90 dní, které ještě zbývají, dny od zarybnění, lovné dny a rybáři od zarybnění, nasazené kusy za poslední týden (u budoucích dnů plánované zarybnění), předprodané místenky na cílový den a počasí cílového dne (teplota a její změna, tlak vzduchu a jeho změna, vítr, srážky, oblačnost – dopředu předpověď Open-Meteo)";
+  const FEATURES_TEXT = "poslední výsledky revíru a jejich klouzavý průměr, víkend, kolikátý den je revír v kuse otevřený, podíl ryb z nasazení za posledních 90 dní, které ještě zbývají, dny od zarybnění, lovné dny a rybáři od zarybnění, nasazené kusy za poslední týden, puls zarybnění (den nasazení a den po něm naplno, pak pokles s poločasem 3 dny) (u budoucích dnů plánované zarybnění), předprodané místenky na cílový den a počasí cílového dne (teplota a její změna, tlak vzduchu a jeho změna, vítr, srážky, oblačnost – dopředu předpověď Open-Meteo)";
   const MODEL_INFO = {
-    ensemble: "Vážený průměr všech modelů. Váha modelu = jak přesně předpovídal v backtestu (pro každý horizont zvlášť: zítra, pozítří, za 3 dny). Obvykle nejspolehlivější volba.",
+    ensemble: "Vážený průměr všech modelů. Váha modelu = jak přesně předpovídal v backtestu (pro každý horizont zvlášť: zítra, pozítří, za 3 dny). Obvykle nejspolehlivější volba. Do 2 dnů po zarybnění (i plánovaném) váží jen modely, které zarybnění vidí – průměr, poslední den a EWMA o něm nevědí.",
     mean: "Průměr všech dní v tréninku. Na nic nereaguje – je to laťka, kterou by měl překonat každý chytřejší model.",
     last: "Další dny budou jako poslední den s výsledkem. Laťka pro „dovednost“ (0 %).",
     ewma: "Klouzavý průměr posledních dní, novější dny mají větší váhu (každý den polovinu).",

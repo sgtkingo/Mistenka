@@ -17,13 +17,20 @@ final class Prediction
     private const HISTORY_DAYS = 21;
     private const LOOKBACK_DAYS = 60;
     private const MIN_LEAF = 3;
+    // Puls zarybnění: den nasazení a den po něm naplno, pak exponenciální pokles (poločas 3 dny).
+    private const PULSE_FULL_DAYS = 2;
+    private const PULSE_HALF_LIFE = 3;
+    // Čerstvé zarybnění (den nasazení + 2 dny): multimodel váží jen modely, které zarybnění vidí (ne laťky průměr / poslední den / EWMA).
+    private const FRESH_DAYS = 2;
+    private const BASELINES = ['mean', 'last', 'ewma'];
+    private const MIN_FRESH = 3; // váhy po zarybnění z chyb na čerstvých dnech, když jich backtest má aspoň tolik (jinak z chyb na všech dnech)
     private const STOCK_WINDOW = 90; // zbývající ryby jen z nasazení za posledních 90 dní (starší už rozplavané nebo ulovené)
     private const TARGETS = ['pressure', 'cpue', 'length', 'success'];
     private const MODEL_IDS = ['mean', 'last', 'ewma', 'lr1', 'lr10', 'tree', 'lrtree', 'gb', 'lrgb'];
     private const ENSEMBLE = 'ensemble';
-    private const FEATURES = ['h', 'lag', 'ewma', 'weekend', 'openRun', 'stockShare90', 'remaining90', 'sinceStock', 'stockRecent', 'fishedSince', 'anglersSince', 'presold', 'presoldShare',
+    private const FEATURES = ['h', 'lag', 'ewma', 'weekend', 'openRun', 'stockShare90', 'remaining90', 'sinceStock', 'stockRecent', 'stockPulse', 'fishedSince', 'anglersSince', 'presold', 'presoldShare',
         'tMean', 'tDelta', 'airPressure', 'pDelta', 'wind', 'rain', 'cloud'];
-    private const NF = 20;
+    private const NF = 21;
     private const MODELS = [
         ['id' => 'ensemble', 'label' => 'Multimodel', 'kind' => 'ensemble'],
         ['id' => 'mean', 'label' => 'Průměr', 'kind' => 'baseline'],
@@ -375,9 +382,35 @@ final class Prediction
         // Nasazené kusy (skutečná zarybnění) a úlovky po druzích za celou historii: prefixové součty po dnech.
         $stockRows = [];
         foreach ($stocking as $x) if (!$x['planned'] && ($x['pieces'] ?? 0) > 0) $stockRows[] = ['key' => $x['species_name'], 'date' => $x['date'], 'n' => $x['pieces']];
+        $capacity = 0;
+        foreach ($this->app->config['reviry'] as $r) if ($r['id'] === $revirId) $capacity = is_numeric($r['dailyCapacity'] ?? null) ? (float) $r['dailyCapacity'] : 0;
         $catchRows = Db::all("SELECT c.species AS `key`, t.fishing_date AS date, COUNT(*) AS n FROM {p}catches c JOIN {p}tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND t.revir_id = ? AND t.fishing_date <= ? GROUP BY c.species, t.fishing_date ORDER BY t.fishing_date", $revirId, $to);
         return ['revirId' => $revirId, 'days' => $days, 'stocking' => $stocking, 'sold' => $sold, 'today' => $today, 'fishedDates' => $fishedDates, 'fishedSum' => $fishedSum,
-            'stocked' => self::prefixByKey($stockRows), 'caught' => self::prefixByKey($catchRows)];
+            'stocked' => self::prefixByKey($stockRows), 'caught' => self::prefixByKey($catchRows), 'capacity' => $capacity];
+    }
+
+    private static function pulseWeight(int $age): float
+    {
+        return $age < 0 ? 0.0 : ($age < self::PULSE_FULL_DAYS ? 1.0 : 0.5 ** (($age - self::PULSE_FULL_DAYS + 1) / self::PULSE_HALF_LIFE));
+    }
+
+    // Puls zarybnění ke dni date: nasazené kusy vážené stářím (pulseWeight), na jedno místo denní kapacity revíru.
+    private static function stockPulseOf(array $s, string $date): float
+    {
+        $sum = 0.0;
+        foreach ($s['stocking'] as $x) {
+            if (!(($x['pieces'] ?? 0) > 0) || $x['date'] > $date) continue;
+            $age = self::dayDiff($x['date'], $date);
+            if ($age <= 60) $sum += $x['pieces'] * self::pulseWeight($age);
+        }
+        return $s['capacity'] > 0 ? $sum / $s['capacity'] : $sum;
+    }
+
+    // Den date je do FRESH_DAYS dní po zarybnění (skutečném, u budoucích dnů plánovaném).
+    private static function freshOf(array $s, string $date): bool
+    {
+        foreach ($s['stocking'] as $x) if ($x['date'] <= $date && self::dayDiff($x['date'], $date) <= self::FRESH_DAYS) return true;
+        return false;
     }
 
     // Řádky [key, date, n] seřazené podle data → key → [dates, sum] (sum[k] = součet prvních k dnů).
@@ -520,7 +553,7 @@ final class Prediction
         return [
             $i - $o, $lags['last'][$o], $lags['ewma'][$o], $weekday === 0 || $weekday === 6 ? 1 : 0, log1p($T['openRun']),
             $stockLeft ? ($stockLeft['stocked'] > 0 ? $stockLeft['left'] / $stockLeft['stocked'] : 0) : null, $stockLeft ? log1p($stockLeft['left']) : null,
-            log1p($sinceStock), log1p($recent), $since ? log1p($since['fishedDays']) : null, $since ? log1p($since['anglers']) : null, log1p($presold), self::isNum($T['expectedTickets']) && $T['expectedTickets'] > 0 ? $presold / $T['expectedTickets'] : null,
+            log1p($sinceStock), log1p($recent), log1p(self::stockPulseOf($s, $T['date'])), $since ? log1p($since['fishedDays']) : null, $since ? log1p($since['anglers']) : null, log1p($presold), self::isNum($T['expectedTickets']) && $T['expectedTickets'] > 0 ? $presold / $T['expectedTickets'] : null,
             self::tempMean($w), self::diff(self::tempMean($w), self::tempMean($pw)), self::isNum($w['pressureHpa'] ?? null) ? (float) $w['pressureHpa'] : null, self::diff($w['pressureHpa'] ?? null, $pw['pressureHpa'] ?? null),
             self::isNum($w['windKmh'] ?? null) ? (float) $w['windKmh'] : null, self::isNum($w['precipitationMm'] ?? null) ? log1p(max(0, (float) $w['precipitationMm'])) : null, self::isNum($w['cloudCover'] ?? null) ? (float) $w['cloudCover'] : null,
         ];
@@ -537,7 +570,7 @@ final class Prediction
                 for ($h = 1; $h <= self::HORIZONS && $i - $h >= 0; $h++) {
                     $o = $i - $h;
                     $out[] = ['key' => "{$s['revirId']}|{$s['days'][$o]['date']}|{$h}", 'revirId' => $s['revirId'], 'origin' => $s['days'][$o]['date'], 'date' => $d['date'], 'h' => $h, 'y' => $y,
-                        'w' => self::targetWeight($target, $d), 'x' => self::featuresOf($s, $lags, $o, $i)];
+                        'w' => self::targetWeight($target, $d), 'fresh' => self::freshOf($s, $d['date']), 'x' => self::featuresOf($s, $lags, $o, $i)];
                 }
             }
         }
@@ -571,7 +604,7 @@ final class Prediction
             foreach ($fold['test'] as $s) {
                 $p = [];
                 foreach (self::MODEL_IDS as $id) $p[$id] = self::predictOne($fit, $id, $s['x']);
-                $preds[$s['key']] = ['y' => $s['y'], 'h' => $s['h'], 'p' => $p];
+                $preds[$s['key']] = ['y' => $s['y'], 'h' => $s['h'], 'fresh' => $s['fresh'], 'p' => $p];
             }
         }
         return ['folds' => count($folds), 'preds' => $preds];
@@ -597,28 +630,39 @@ final class Prediction
         return ['n' => count($rows), 'mae' => self::maeOf($rows, $err), 'byH' => $byH];
     }
 
-    private static function weightsOf(array $quality): array
+    // Váhy multimodelu po horizontech: 1 / MAE modelu (bez backtestu stejné váhy). Jen modely ids, ostatní 0.
+    // S fallback: chyba z quality, když má horizont aspoň MIN_FRESH vzorků, jinak z fallback.
+    private static function weightsOf(array $quality, ?array $ids = null, ?array $fallback = null): array
     {
+        $ids ??= self::MODEL_IDS;
         $out = [];
         for ($k = 0; $k < self::HORIZONS; $k++) {
             $inv = [];
             $sum = 0.0;
-            foreach (self::MODEL_IDS as $id) {
+            foreach ($ids as $id) {
                 $e = $quality[$id]['byH'][$k] ?? null;
-                $inv[$id] = $e && $e['n'] ? 1 / max($e['mae'], 1e-6) : null;
+                $m = null;
+                if ($e && $e['n'] >= ($fallback !== null ? self::MIN_FRESH : 1)) $m = $e['mae'];
+                else {
+                    $f = $fallback[$id]['byH'][$k] ?? null;
+                    if ($f && $f['n']) $m = $f['mae'];
+                }
+                $inv[$id] = $m === null ? null : 1 / max($m, 1e-6);
                 $sum += $inv[$id] ?? 0;
             }
             $row = [];
-            foreach (self::MODEL_IDS as $id) $row[$id] = $sum > 0 ? ($inv[$id] ?? 0) / $sum : 1 / count(self::MODEL_IDS);
+            foreach (self::MODEL_IDS as $id) $row[$id] = !in_array($id, $ids, true) ? 0 : ($sum > 0 ? ($inv[$id] ?? 0) / $sum : 1 / count($ids));
             $out[] = $row;
         }
         return $out;
     }
 
-    private static function ensembleOf(array $weights, int $h, array $values): float
+    // Multimodel cíle (model.targets[t]): na čerstvě zarybněné dny váhy jen modelů, které zarybnění vidí.
+    private static function ensembleOf(array $t, int $h, array $values, bool $fresh): float
     {
+        $w = ($fresh ? $t['weightsFresh'] : $t['weights'])[$h - 1];
         $s = 0.0;
-        foreach (self::MODEL_IDS as $id) $s += $weights[$h - 1][$id] * $values[$id];
+        foreach (self::MODEL_IDS as $id) $s += $w[$id] * $values[$id];
         return $s;
     }
 
@@ -695,18 +739,24 @@ final class Prediction
             $quality = [];
             foreach (self::MODEL_IDS as $id) $quality[$id] = self::qualityOf($bt['preds'], $target, fn($r) => $r['p'][$id]);
             $weights = self::weightsOf($quality);
-            $quality[self::ENSEMBLE] = self::qualityOf($bt['preds'], $target, fn($r) => self::ensembleOf($weights, $r['h'], $r['p']));
+            $freshPreds = array_filter($bt['preds'], fn($r) => $r['fresh']);
+            $aware = array_values(array_diff(self::MODEL_IDS, self::BASELINES));
+            $freshQuality = [];
+            foreach ($aware as $id) $freshQuality[$id] = self::qualityOf($freshPreds, $target, fn($r) => $r['p'][$id]);
+            $weightsFresh = self::weightsOf($freshQuality, $aware, $quality);
+            $tw = ['weights' => $weights, 'weightsFresh' => $weightsFresh];
+            $quality[self::ENSEMBLE] = self::qualityOf($bt['preds'], $target, fn($r) => self::ensembleOf($tw, $r['h'], $r['p'], $r['fresh']));
             $backtests[$target] = $bt;
             $days = [];
             foreach ($list2 as $s) $days[$s['revirId'] . '|' . $s['date']] = true;
-            $targets[$target] = ['samples' => count($list2), 'days' => count($days), 'folds' => $bt['folds'], 'quality' => $quality, 'weights' => $weights, 'fit' => $list2 ? self::fitAll($list2) : null];
+            $targets[$target] = ['samples' => count($list2), 'days' => count($days), 'folds' => $bt['folds'], 'fresh' => count($freshPreds), 'quality' => $quality, 'weights' => $weights, 'weightsFresh' => $weightsFresh, 'fit' => $list2 ? self::fitAll($list2) : null];
         }
         // Fúze úspěšnosti: přímý model vs. odhad z úlovků (Poisson).
         $fusion = [];
         $fusedQuality = [];
         $cpuePreds = $backtests['cpue']['preds'];
         foreach (array_merge(self::MODEL_IDS, [self::ENSEMBLE]) as $id) {
-            $valueOf = fn(string $target, array $r) => $id === self::ENSEMBLE ? self::ensembleOf($targets[$target]['weights'], $r['h'], $r['p']) : $r['p'][$id];
+            $valueOf = fn(string $target, array $r) => $id === self::ENSEMBLE ? self::ensembleOf($targets[$target], $r['h'], $r['p'], $r['fresh']) : $r['p'][$id];
             $rows = [];
             foreach ($backtests['success']['preds'] as $key => $r) {
                 if (!isset($cpuePreds[$key])) continue;
@@ -795,7 +845,7 @@ final class Prediction
         $today = Time::pragueToday();
         // Vypnutá predikce: jen stav a nastavení, nic se nepočítá.
         if (!$this->settings()['enabled']) return ['enabled' => false, 'revirId' => $id, 'revir' => $revir['name'], 'today' => $today, 'status' => $this->status(), 'models' => self::MODELS,
-            'quality' => (object) [], 'weights' => null, 'history' => [], 'stocking' => [], 'stockLeft' => null, 'days' => [], 'forecasts' => (object) []];
+            'quality' => (object) [], 'weights' => null, 'weightsFresh' => null, 'history' => [], 'stocking' => [], 'stockLeft' => null, 'days' => [], 'forecasts' => (object) []];
         $model = $this->stored();
         $s = $this->seriesOf($id, Time::addDays($today, -self::LOOKBACK_DAYS), Time::addDays($today, self::HORIZONS), $today);
         $o = 0;
@@ -826,7 +876,9 @@ final class Prediction
             if (!$d) continue;
             $dayStock = [];
             foreach ($s['stocking'] as $x) if ($x['date'] === $d['date']) $dayStock[] = ['species' => $x['species_name'], 'pieces' => $x['pieces'], 'kg' => $x['kg'], 'planned' => (bool) $x['planned']];
-            $days[] = ['date' => $d['date'], 'h' => $h, 'open' => $d['open'], 'presold' => count($s['sold'][$d['date']] ?? []), 'expectedTickets' => $d['expectedTickets'], 'weather' => $d['weather'], 'stocking' => $dayStock, 'sinceStocking' => self::sinceStockOf($s, $o, $o + $h)];
+            $fresh = self::freshOf($s, $d['date']);
+            $days[] = ['date' => $d['date'], 'h' => $h, 'open' => $d['open'], 'presold' => count($s['sold'][$d['date']] ?? []), 'expectedTickets' => $d['expectedTickets'], 'weather' => $d['weather'], 'stocking' => $dayStock, 'sinceStocking' => self::sinceStockOf($s, $o, $o + $h),
+                'stockPulse' => self::rnd(self::stockPulseOf($s, $d['date']), 2), 'fresh' => $fresh];
             if (!$model || !$d['open']) { foreach ($all as $m) $forecasts[$m][] = null; continue; }
             $raw = [];
             foreach (self::TARGETS as $t) {
@@ -835,7 +887,7 @@ final class Prediction
                 $x = self::featuresOf($s, self::lagsOf($s, $t), $o, $o + $h);
                 $raw[$t] = [];
                 foreach (self::MODEL_IDS as $m) $raw[$t][$m] = self::predictOne($fit, $m, $x);
-                $raw[$t][self::ENSEMBLE] = self::ensembleOf($model['targets'][$t]['weights'], $h, $raw[$t]);
+                $raw[$t][self::ENSEMBLE] = self::ensembleOf($model['targets'][$t], $h, $raw[$t], $fresh);
             }
             foreach ($all as $m) {
                 $out = ['date' => $d['date'], 'h' => $h];
@@ -858,15 +910,17 @@ final class Prediction
                 $forecasts[$m][] = $out;
             }
         }
-        $weights = null;
-        if ($model) {
-            $weights = [];
+        $view = function (string $key) use ($model) {
+            $out = [];
             foreach (self::TARGETS as $t) {
-                $weights[$t] = [];
-                foreach ($model['targets'][$t]['weights'] as $w) { $row = []; foreach ($w as $k => $v) $row[$k] = self::rnd($v, 3); $weights[$t][] = $row; }
+                $out[$t] = [];
+                foreach ($model['targets'][$t][$key] as $w) { $row = []; foreach ($w as $k => $v) $row[$k] = self::rnd($v, 3); $out[$t][] = $row; }
             }
-        }
-        return ['enabled' => true, 'revirId' => $id, 'revir' => $revir['name'], 'today' => $today, 'status' => $this->status($model), 'models' => self::MODELS, 'quality' => (object) $quality, 'weights' => $weights,
+            return $out;
+        };
+        $weights = $model ? $view('weights') : null;
+        $weightsFresh = $model ? $view('weightsFresh') : null;
+        return ['enabled' => true, 'revirId' => $id, 'revir' => $revir['name'], 'today' => $today, 'status' => $this->status($model), 'models' => self::MODELS, 'quality' => (object) $quality, 'weights' => $weights, 'weightsFresh' => $weightsFresh,
             'history' => $history, 'stocking' => $stocking, 'stockLeft' => self::stockLeftOf($s, Time::addDays($today, -1)), 'days' => $days, 'forecasts' => $forecasts];
     }
 

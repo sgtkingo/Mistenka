@@ -27,11 +27,19 @@ const MIN_RETURNED = 0.75; // den má výsledek, když je odevzdaná aspoň tato
 const HISTORY_DAYS = 21;
 const LOOKBACK_DAYS = 60; // řada pro predikci: lagy z posledních dní
 const MIN_LEAF = 3;
+// Puls zarybnění: den nasazení a den po něm naplno, pak exponenciální pokles (poločas 3 dny).
+const PULSE_FULL_DAYS = 2;
+const PULSE_HALF_LIFE = 3;
+const pulseWeight = (age) => (age < 0 ? 0 : age < PULSE_FULL_DAYS ? 1 : 0.5 ** ((age - PULSE_FULL_DAYS + 1) / PULSE_HALF_LIFE));
+// Čerstvé zarybnění (den nasazení + 2 dny): multimodel váží jen modely, které zarybnění vidí (ne laťky průměr / poslední den / EWMA).
+const FRESH_DAYS = 2;
+const BASELINES = ["mean", "last", "ewma"];
+const MIN_FRESH = 3; // váhy po zarybnění z chyb na čerstvých dnech, když jich backtest má aspoň tolik (jinak z chyb na všech dnech)
 const STOCK_WINDOW = 90; // zbývající ryby jen z nasazení za posledních 90 dní (starší už rozplavané nebo ulovené)
 const TARGETS = ["pressure", "cpue", "length", "success"];
 const MODEL_IDS = ["mean", "last", "ewma", "lr1", "lr10", "tree", "lrtree", "gb", "lrgb"];
 const ENSEMBLE = "ensemble";
-const FEATURES = ["h", "lag", "ewma", "weekend", "openRun", "stockShare90", "remaining90", "sinceStock", "stockRecent", "fishedSince", "anglersSince", "presold", "presoldShare",
+const FEATURES = ["h", "lag", "ewma", "weekend", "openRun", "stockShare90", "remaining90", "sinceStock", "stockRecent", "stockPulse", "fishedSince", "anglersSince", "presold", "presoldShare",
   "tMean", "tDelta", "airPressure", "pDelta", "wind", "rain", "cloud"];
 const MODELS = [
   { id: ENSEMBLE, label: "Multimodel", kind: "ensemble" },
@@ -274,8 +282,21 @@ function createPrediction({ db, config, reports }) {
       .all(revirId, to));
     let run = 0;
     for (const d of days) { run = d.open ? run + 1 : 0; d.openRun = run; }
-    return { revirId, days, stocking, sold, today, fishedDates, fishedSum, stocked, caught };
+    const capacity = Number(config.reviry.find((r) => r.id === revirId)?.dailyCapacity) || 0;
+    return { revirId, days, stocking, sold, today, fishedDates, fishedSum, stocked, caught, capacity };
   }
+  // Puls zarybnění ke dni date: nasazené kusy vážené stářím (pulseWeight), na jedno místo denní kapacity revíru.
+  function stockPulseOf(s, date) {
+    let sum = 0;
+    for (const x of s.stocking) {
+      if (!(x.pieces > 0) || x.date > date) continue;
+      const age = dayDiff(x.date, date);
+      if (age <= 60) sum += x.pieces * pulseWeight(age);
+    }
+    return s.capacity > 0 ? sum / s.capacity : sum;
+  }
+  // Den date je do FRESH_DAYS dní po zarybnění (skutečném, u budoucích dnů plánovaném).
+  const freshOf = (s, date) => s.stocking.some((x) => x.date <= date && dayDiff(x.date, date) <= FRESH_DAYS);
   // Řádky { key, date, n } seřazené podle data → Map key → { dates, sum } (sum[k] = součet prvních k dnů).
   function prefixByKey(rows) {
     const out = new Map();
@@ -374,7 +395,7 @@ function createPrediction({ db, config, reports }) {
     return [
       i - o, lags.last[o], lags.ewma[o], weekday === 0 || weekday === 6 ? 1 : 0, Math.log1p(T.openRun),
       stockLeft ? (stockLeft.stocked > 0 ? stockLeft.left / stockLeft.stocked : 0) : null, stockLeft ? Math.log1p(stockLeft.left) : null,
-      Math.log1p(sinceStock), Math.log1p(recent), since ? Math.log1p(since.fishedDays) : null, since ? Math.log1p(since.anglers) : null, Math.log1p(presold), isNum(T.expectedTickets) && T.expectedTickets > 0 ? presold / T.expectedTickets : null,
+      Math.log1p(sinceStock), Math.log1p(recent), Math.log1p(stockPulseOf(s, T.date)), since ? Math.log1p(since.fishedDays) : null, since ? Math.log1p(since.anglers) : null, Math.log1p(presold), isNum(T.expectedTickets) && T.expectedTickets > 0 ? presold / T.expectedTickets : null,
       tempMean(w), diff(tempMean(w), tempMean(pw)), isNum(w.pressureHpa) ? w.pressureHpa : null, diff(w.pressureHpa, pw.pressureHpa),
       isNum(w.windKmh) ? w.windKmh : null, isNum(w.precipitationMm) ? Math.log1p(Math.max(0, w.precipitationMm)) : null, isNum(w.cloudCover) ? w.cloudCover : null
     ];
@@ -389,7 +410,7 @@ function createPrediction({ db, config, reports }) {
         if (y === null) return;
         for (let h = 1; h <= HORIZONS && i - h >= 0; h += 1) {
           const o = i - h;
-          out.push({ key: `${s.revirId}|${s.days[o].date}|${h}`, revirId: s.revirId, origin: s.days[o].date, date: d.date, h, y, w: TARGET_WEIGHT[target](d), x: featuresOf(s, lags, o, i) });
+          out.push({ key: `${s.revirId}|${s.days[o].date}|${h}`, revirId: s.revirId, origin: s.days[o].date, date: d.date, h, y, w: TARGET_WEIGHT[target](d), fresh: freshOf(s, d.date), x: featuresOf(s, lags, o, i) });
         }
       });
     }
@@ -411,7 +432,7 @@ function createPrediction({ db, config, reports }) {
     const preds = new Map(); // key → { y, h, p: { model: value } }
     for (const { train, test } of folds) {
       const fit = fitAll(train);
-      for (const s of test) preds.set(s.key, { y: s.y, h: s.h, x: s.x, p: Object.fromEntries(MODEL_IDS.map((id) => [id, predictOne(fit, id, s.x)])) });
+      for (const s of test) preds.set(s.key, { y: s.y, h: s.h, fresh: s.fresh, x: s.x, p: Object.fromEntries(MODEL_IDS.map((id) => [id, predictOne(fit, id, s.x)])) });
     }
     return { folds: folds.length, preds };
   }
@@ -420,15 +441,25 @@ function createPrediction({ db, config, reports }) {
     const mae = (list) => (list.length ? list.reduce((a, r) => a + Math.abs(clip(target, valueOf(r)) - r.y), 0) / list.length : null);
     return { n: rows.length, mae: mae(rows), byH: Array.from({ length: HORIZONS }, (_, k) => { const list = rows.filter((r) => r.h === k + 1); return { n: list.length, mae: mae(list) }; }) };
   }
-  // Váhy multimodelu po horizontech: 1 / MAE modelu (bez backtestu stejné váhy).
-  function weightsOf(quality) {
+  // Váhy multimodelu po horizontech: 1 / MAE modelu (bez backtestu stejné váhy). Jen modely ids, ostatní 0.
+  // S fallback: chyba z quality, když má horizont aspoň MIN_FRESH vzorků, jinak z fallback.
+  function weightsOf(quality, ids = MODEL_IDS, fallback = null) {
     return Array.from({ length: HORIZONS }, (_, k) => {
-      const inv = MODEL_IDS.map((id) => { const e = quality[id]?.byH[k]; return e && e.n ? 1 / Math.max(e.mae, 1e-6) : null; });
+      const errOf = (id) => {
+        const e = quality[id]?.byH[k];
+        if (e && e.n >= (fallback ? MIN_FRESH : 1)) return e.mae;
+        const f = fallback?.[id]?.byH[k];
+        return f && f.n ? f.mae : null;
+      };
+      const inv = ids.map((id) => { const m = errOf(id); return m === null ? null : 1 / Math.max(m, 1e-6); });
       const sum = inv.reduce((a, v) => a + (v || 0), 0);
-      return Object.fromEntries(MODEL_IDS.map((id, j) => [id, sum > 0 ? (inv[j] || 0) / sum : 1 / MODEL_IDS.length]));
+      return Object.fromEntries(MODEL_IDS.map((id) => { const j = ids.indexOf(id); return [id, j < 0 ? 0 : sum > 0 ? (inv[j] || 0) / sum : 1 / ids.length]; }));
     });
   }
-  const ensembleOf = (weights, h, values) => MODEL_IDS.reduce((a, id) => a + weights[h - 1][id] * values[id], 0);
+  // Multimodel cíle t (model.targets[t]): na čerstvě zarybněné dny váhy jen modelů, které zarybnění vidí.
+  const ensembleOf = (t, h, values, fresh) => { const w = (fresh ? t.weightsFresh : t.weights)[h - 1]; return MODEL_IDS.reduce((a, id) => a + w[id] * values[id], 0); };
+
+  const weightsView = (model, key) => Object.fromEntries(TARGETS.map((t) => [t, model.targets[t][key].map((w) => Object.fromEntries(Object.entries(w).map(([k, v]) => [k, round(v, 3)])))]));
 
   // ---------- trénink ----------
   // ---------- nastavení ----------
@@ -481,16 +512,20 @@ function createPrediction({ db, config, reports }) {
       const bt = backtest(list2);
       const quality = Object.fromEntries(MODEL_IDS.map((id) => [id, qualityOf(bt.preds, target, (r) => r.p[id])]));
       const weights = weightsOf(quality);
-      quality[ENSEMBLE] = qualityOf(bt.preds, target, (r) => ensembleOf(weights, r.h, r.p));
+      const freshPreds = new Map([...bt.preds].filter(([, r]) => r.fresh));
+      const aware = MODEL_IDS.filter((id) => !BASELINES.includes(id));
+      const weightsFresh = weightsOf(Object.fromEntries(aware.map((id) => [id, qualityOf(freshPreds, target, (r) => r.p[id])])), aware, quality);
+      const t = { weights, weightsFresh };
+      quality[ENSEMBLE] = qualityOf(bt.preds, target, (r) => ensembleOf(t, r.h, r.p, r.fresh));
       backtests[target] = bt;
-      targets[target] = { samples: list2.length, days: new Set(list2.map((s) => `${s.revirId}|${s.date}`)).size, folds: bt.folds, quality, weights, fit: list2.length ? fitAll(list2) : null };
+      targets[target] = { samples: list2.length, days: new Set(list2.map((s) => `${s.revirId}|${s.date}`)).size, folds: bt.folds, fresh: freshPreds.size, quality, weights, weightsFresh, fit: list2.length ? fitAll(list2) : null };
     }
     // Fúze úspěšnosti: přímý model vs. odhad z úlovků (Poisson) – váhy podle chyby v backtestu po horizontech.
     const fusion = {};
     const fusedQuality = {};
     const cpuePreds = backtests.cpue.preds;
     for (const id of [...MODEL_IDS, ENSEMBLE]) {
-      const valueOf = (preds, target, r) => (id === ENSEMBLE ? ensembleOf(targets[target].weights, r.h, r.p) : r.p[id]);
+      const valueOf = (preds, target, r) => (id === ENSEMBLE ? ensembleOf(targets[target], r.h, r.p, r.fresh) : r.p[id]);
       const rows = [...backtests.success.preds].filter(([key]) => cpuePreds.has(key)).map(([key, r]) => ({ h: r.h, y: r.y,
         direct: clip("success", valueOf(null, "success", r)), poisson: poisson(clip("cpue", valueOf(null, "cpue", cpuePreds.get(key)))) }));
       fusion[id] = Array.from({ length: HORIZONS }, (_, k) => {
@@ -560,7 +595,7 @@ function createPrediction({ db, config, reports }) {
     if (!revir) throw new ApiError(400, "unknown_revir", "Revír neexistuje.");
     const today = time.pragueToday();
     // Vypnutá predikce: jen stav a nastavení, nic se nepočítá.
-    if (!settings().enabled) return { enabled: false, revirId: id, revir: revir.name, today, status: status(), models: MODELS, quality: {}, weights: null, history: [], stocking: [], stockLeft: null, days: [], forecasts: {} };
+    if (!settings().enabled) return { enabled: false, revirId: id, revir: revir.name, today, status: status(), models: MODELS, quality: {}, weights: null, weightsFresh: null, history: [], stocking: [], stockLeft: null, days: [], forecasts: {} };
     const model = stored();
     const s = seriesOf(id, time.addDays(today, -LOOKBACK_DAYS), time.addDays(today, HORIZONS), today);
     const o = s.days.findIndex((d) => d.date === today);
@@ -583,7 +618,9 @@ function createPrediction({ db, config, reports }) {
       const d = s.days[o + h];
       if (!d) continue;
       const presold = (s.sold.get(d.date) || []).length;
-      days.push({ date: d.date, h, open: d.open, presold, expectedTickets: d.expectedTickets, weather: d.weather, stocking: stockingOf(d.date), sinceStocking: sinceStockOf(s, o, o + h) });
+      const fresh = freshOf(s, d.date);
+      days.push({ date: d.date, h, open: d.open, presold, expectedTickets: d.expectedTickets, weather: d.weather, stocking: stockingOf(d.date), sinceStocking: sinceStockOf(s, o, o + h),
+        stockPulse: round(stockPulseOf(s, d.date), 2), fresh });
       if (!model || !d.open) { for (const m of Object.keys(forecasts)) forecasts[m].push(null); continue; }
       const raw = {};
       for (const t of TARGETS) {
@@ -591,7 +628,7 @@ function createPrediction({ db, config, reports }) {
         if (!fit) { raw[t] = null; continue; }
         const x = featuresOf(s, lagsOf(s, t), o, o + h);
         raw[t] = Object.fromEntries(MODEL_IDS.map((m) => [m, predictOne(fit, m, x)]));
-        raw[t][ENSEMBLE] = ensembleOf(model.targets[t].weights, h, raw[t]);
+        raw[t][ENSEMBLE] = ensembleOf(model.targets[t], h, raw[t], fresh);
       }
       for (const m of [...MODEL_IDS, ENSEMBLE]) {
         const out = { date: d.date, h };
@@ -613,7 +650,7 @@ function createPrediction({ db, config, reports }) {
         forecasts[m].push(out);
       }
     }
-    return { enabled: true, revirId: id, revir: revir.name, today, status: status(model), models: MODELS, quality, weights: model ? Object.fromEntries(TARGETS.map((t) => [t, model.targets[t].weights.map((w) => Object.fromEntries(Object.entries(w).map(([k, v]) => [k, round(v, 3)])))])) : null,
+    return { enabled: true, revirId: id, revir: revir.name, today, status: status(model), models: MODELS, quality, weights: model ? weightsView(model, "weights") : null, weightsFresh: model ? weightsView(model, "weightsFresh") : null,
       history, stocking, stockLeft: stockLeftOf(s, time.addDays(today, -1)), days, forecasts };
   }
   function errorOf(q, h) {

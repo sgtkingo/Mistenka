@@ -102,6 +102,8 @@ cd dev/wordpress && docker compose up -d && sh setup.sh && sh reset.sh
 node test/api.test.js --base "http://localhost:8088/?rest_route=/mistenka/v1"   # z kořene repozitáře
 ```
 
+`npm test` spustí sdílené testy API proti Node serveru a simulaci citlivosti predikce na zarybnění (`test/prediction.sim.test.js`, jen Node).
+
 ## Stav projektu
 
 Pilotní vývoj. Node verze i WordPress plugin implementují úkoly A1–A6 a B1–B7 z [docs/PLAN.md](docs/PLAN.md) a procházejí stejnými 47 testy API. Další krok: nasazení pluginu na `test.rybarikarvina.cz` a ruční průchod s malou skutečnou platbou.
