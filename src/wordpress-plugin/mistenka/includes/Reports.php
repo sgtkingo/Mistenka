@@ -578,9 +578,11 @@ final class Reports
         );
         $speciesList = array_values(array_unique($speciesList));
         sort($speciesList, SORT_STRING);
+        // Nejúspěšnější rybáři zobrazených dnů – tři žebříčky (viz topAnglersOf).
+        $topAnglers = $this->topAnglersOf($range, $revir, $speciesName);
         return array_merge($range, [
             'window' => $kind, 'history' => $history, 'revirId' => $revir, 'revir' => $this->revirName($revir), 'species' => $speciesName, 'generatedAt' => Time::nowIso(),
-            'points' => $points, 'totals' => $totals, 'stocking' => $stocking, 'catchLengths' => $catchLengths, 'speciesList' => $speciesList,
+            'points' => $points, 'totals' => $totals, 'topAnglers' => $topAnglers, 'stocking' => $stocking, 'catchLengths' => $catchLengths, 'speciesList' => $speciesList,
         ]);
     }
 
@@ -626,6 +628,62 @@ final class Reports
         $set = self::minutesOf($w['sunset']);
         return [$w['tempMax'], $w['tempMin'], $w['windKmh'], $w['gustsKmh'], $w['windDir'], $w['wind'], $w['cloudCover'], $w['weatherCode'], $w['sky'], $w['conditions'],
             $w['precipitationMm'], $w['pressureHpa'], $w['sunrise'], $w['sunset'], $rise !== null && $set !== null ? $set - $rise : null, $w['final']];
+    }
+
+    // Nejúspěšnější rybáři zobrazených dnů (revír, druh filtruje úlovky), tři žebříčky po 3 (src/node/lib/reports.js):
+    //   mostCatches – nejvíc úlovků (při shodě hmotnost, nejdelší ryba), biggestFish – nejdelší ryba (při shodě její
+    //   hmotnost, dřívější den), mostEfficient – úlovků na místenku, jen kdo má aspoň TOP_MIN_TICKETS místenek (při shodě
+    //   víc úlovků). Jméno z poslední místenky rybáře v období, angler = pseudonym jako v exportu CSV. Anonymizované
+    //   místenky (bez čísla legitimace) se nepočítají.
+    private const TOP_MIN_TICKETS = 3;
+
+    private function topAnglersOf(array $range, ?string $revir, ?string $speciesName): array
+    {
+        $angler = self::anglerOf();
+        $tickets = [];
+        foreach (Db::all("SELECT member_id, COUNT(*) AS n FROM {p}tickets WHERE status = 'issued' AND member_id <> '' AND fishing_date BETWEEN ? AND ? AND (? IS NULL OR revir_id = ?) GROUP BY member_id", $range['from'], $range['to'], $revir, $revir) as $r) {
+            $tickets[(string) $r['member_id']] = (int) $r['n'];
+        }
+        $by = [];
+        foreach (Db::all("SELECT t.member_id, c.ticket_id, c.species, c.length_cm, c.weight_kg, t.fishing_date FROM {p}catches c JOIN {p}tickets t ON t.id = c.ticket_id
+            WHERE t.status = 'issued' AND t.member_id <> '' AND t.fishing_date BETWEEN ? AND ? AND (? IS NULL OR t.revir_id = ?) AND (? IS NULL OR c.species = ?) ORDER BY c.id", $range['from'], $range['to'], $revir, $revir, $speciesName, $speciesName) as $c) {
+            $id = (string) $c['member_id'];
+            $a = $by[$id] ?? ['memberId' => $id, 'catches' => 0, 'kg' => 0.0, 'lucky' => [], 'biggest' => null];
+            $a['catches']++;
+            $w = (float) ($c['weight_kg'] ?? 0);
+            $a['kg'] += $w;
+            $a['lucky'][$c['ticket_id']] = true;
+            $b = $a['biggest'];
+            $len = (float) $c['length_cm'];
+            if (!$b || $len > $b['length'] || ($len == $b['length'] && ($w > (float) ($b['weightKg'] ?? 0) || ($w == (float) ($b['weightKg'] ?? 0) && $c['fishing_date'] < $b['date'])))) {
+                $a['biggest'] = ['species' => $c['species'], 'length' => $len, 'weightKg' => $c['weight_kg'] === null ? null : $w, 'date' => $c['fishing_date']];
+            }
+            $by[$id] = $a;
+        }
+        $list = array_values(array_map(function ($a) use ($tickets) {
+            $a['tickets'] = $tickets[$a['memberId']] ?? count($a['lucky']);
+            $a['perTicket'] = $a['catches'] / $a['tickets'];
+            return $a;
+        }, $by));
+        $byId = fn($a, $b) => strcmp($a['memberId'], $b['memberId']);
+        $cmp = fn($x, $y) => $x <=> $y;
+        $names = [];
+        $shape = function ($a) use (&$names, $angler, $range, $revir) {
+            if (!isset($names[$a['memberId']])) {
+                $t = Db::row("SELECT first_name, last_name FROM {p}tickets WHERE status = 'issued' AND member_id = ? AND fishing_date BETWEEN ? AND ? AND (? IS NULL OR revir_id = ?) ORDER BY fishing_date DESC, id DESC LIMIT 1", $a['memberId'], $range['from'], $range['to'], $revir, $revir);
+                $names[$a['memberId']] = trim($t['first_name'] . ' ' . $t['last_name']);
+            }
+            return ['name' => $names[$a['memberId']], 'angler' => $angler($a['memberId']), 'catches' => $a['catches'], 'weightKg' => Js::round2($a['kg']), 'withCatch' => count($a['lucky']),
+                'tickets' => $a['tickets'], 'catchesPerTicket' => Js::round2($a['perTicket']), 'biggest' => $a['biggest']];
+        };
+        $most = $list;
+        usort($most, fn($a, $b) => $cmp($b['catches'], $a['catches']) ?: $cmp($b['kg'], $a['kg']) ?: $cmp($b['biggest']['length'], $a['biggest']['length']) ?: $byId($a, $b));
+        $big = $list;
+        usort($big, fn($a, $b) => $cmp($b['biggest']['length'], $a['biggest']['length']) ?: $cmp((float) ($b['biggest']['weightKg'] ?? 0), (float) ($a['biggest']['weightKg'] ?? 0)) ?: strcmp($a['biggest']['date'], $b['biggest']['date']) ?: $byId($a, $b));
+        $eff = array_values(array_filter($list, fn($a) => $a['tickets'] >= self::TOP_MIN_TICKETS));
+        usort($eff, fn($a, $b) => $cmp($b['perTicket'], $a['perTicket']) ?: $cmp($b['catches'], $a['catches']) ?: $byId($a, $b));
+        return ['mostCatches' => array_map($shape, array_slice($most, 0, 3)), 'biggestFish' => array_map($shape, array_slice($big, 0, 3)),
+            'mostEfficient' => array_map($shape, array_slice($eff, 0, 3)), 'minTickets' => self::TOP_MIN_TICKETS];
     }
 
     // Pseudonym rybáře (sloupec angler): prvních 10 znaků HMAC-SHA256 čísla legitimace s tajnou solí z meta

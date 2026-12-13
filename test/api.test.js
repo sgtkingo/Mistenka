@@ -1716,6 +1716,14 @@ test("přehledy: místenky, tržby, úlovky po druzích, uloveno vs. nasazeno, p
   assert.deepEqual(fishRows.map((r) => [r.species, r.length_cm]), [["kapr obecný", "50"], ["kapr obecný", "55"], ["lín obecný", "30"]]);
   assert.equal(fishRows[0].ticket_id, withFish.ticket_id, "úlovky jdou spojit s místenkou");
   assert.ok(fishRows.every((r) => r.angler === withFish.angler), "pseudonym i u úlovků");
+  // Nejúspěšnější rybáři: tři žebříčky (nejvíc ryb, největší ryba, nejefektivnější – aspoň 3 místenky); jméno a pseudonym
+  // jako v exportu; druh filtruje úlovky.
+  const champion = { name: "Jan Tester", angler: withFish.angler, catches: 3, weightKg: 2.5, withCatch: 1, tickets: 1, catchesPerTicket: 3, biggest: { species: "kapr obecný", length: 55, weightKg: null, date: "2026-08-03" } };
+  assert.deepEqual(t.topAnglers, { mostCatches: [champion], biggestFish: [champion], mostEfficient: [], minTickets: 3 }, JSON.stringify(t.topAnglers));
+  const linTop = (await timeline("from=2026-08-01&to=2026-08-05&revirId=revir-a&window=day&species=l%C3%ADn%20obecn%C3%BD")).topAnglers;
+  assert.deepEqual([linTop.mostCatches.map((x) => [x.angler, x.catches]), linTop.biggestFish.map((x) => [x.biggest.species, x.biggest.length])], [[[withFish.angler, 1]], [["lín obecný", 30]]]);
+  const nobody = (await timeline("from=2026-08-04&to=2026-08-05&revirId=revir-a")).topAnglers;
+  assert.deepEqual([nobody.mostCatches, nobody.biggestFish, nobody.mostEfficient], [[], [], []], "bez úlovků nikdo");
   assert.equal((await csv("kind=nic")).status, 400);
   assert.equal((await csv("kind=days", "")).status, 401, "jen správce");
   const everything = await csv("kind=catches");

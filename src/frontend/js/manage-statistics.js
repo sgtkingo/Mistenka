@@ -20,6 +20,7 @@
     species: "Druh filtruje úlovky, hmotnost, délku, úspěšnost a zarybnění. Místenky a rybářský tlak se počítají vždy za všechny rybáře.",
     weather: "Nad grafy malé ikony počasí každého dne (obloha nebo jev – déšť, sníh, mlha…), při dostatku místa i denní teplota. U dlouhého období se ikony proředí; podrobnosti dne jsou vždy v tooltipu. Data: Open-Meteo.",
     export: "Stáhne ZIP s kompletními daty zobrazených dnů a revíru pro další analýzy a predikční modely: dny.csv (den × revír: místenky, tlak, úlovky po druzích, délky, zarybnění, zbývající ryby, počasí), mistenky.csv (bez osobních údajů, rybář jako pseudonym), ulovky.csv (jednotlivé ryby) a CTIMNE.txt s popisem sloupců. Všechny druhy, okno se nepoužije. Formát pro strojové zpracování: čárka, desetinná tečka, data ISO, UTF-8.",
+    top: "Za zobrazené dny a revír; druh filtruje úlovky. Nejvíc ryb = počet úlovků (při shodě hmotnost, pak nejdelší ryba). Největší ryba = nejdelší úlovek rybáře (při shodě hmotnost). Nejefektivnější = úlovků na vystavenou místenku, jen rybáři s aspoň 3 místenkami (jeden šťastný den nerozhoduje). Jméno je z poslední místenky rybáře v období, kód pod ním je pseudonym ze sloupce angler v exportu dat.",
     window: "Za jakou dobu se počítá hodnota každého dne v grafech. Součty (úlovky, hmotnost) se sčítají za celé okno, průměry a podíly jsou vážené přes celé okno (ne průměr denních procent). Dlaždice nahoře okno nepoužívají – jsou vždy za všechny zobrazené dny."
   };
   const WEEKDAYS = ["ne", "po", "út", "st", "čt", "pá", "so"];
@@ -354,6 +355,8 @@
       ${data.stocking.length ? `<h2 class="manage-h2">Zarybnění v období</h2><div id="statStocking"></div>` : ""}
       ${remainingRows(data).length ? `<h2 class="manage-h2">Zbývající ryby podle druhu <small class="muted-inline">odhad k ${esc(formatCzDate(data.to))}</small></h2>
         <table class="data-table"><thead><tr><th>Revír</th><th>Druh</th><th>Zbývá</th></tr></thead><tbody>${remainingRows(data).map(([revir, species, left]) => `<tr><td data-label="Revír">${esc(revir)}</td><td data-label="Druh"><b>${esc(species)}</b></td><td data-label="Zbývá">${esc(left)}</td></tr>`).join("")}</tbody></table>` : ""}
+      ${topBoards(data).some((b) => b.rows.length) ? `<h2 class="manage-h2">Nejúspěšnější rybáři${infoTip(TIPS.top)} <small class="muted-inline">${esc(`${data.revir}${speciesNote()}`)} · za zobrazené dny</small></h2>
+        <div class="stat-top">${topBoards(data).map((b) => `<section class="stat-top-card"><h3>${esc(b.title)}</h3>${b.rows.length ? `<ol>${b.rows.map((r, i) => `<li><span class="stat-medal">${MEDALS[i]}</span><div class="stat-top-body"><div class="stat-top-line"><b class="stat-top-name">${esc(r.name)}</b><b class="stat-top-num">${esc(r.value)}</b></div><small class="stat-top-detail">${esc(r.detail)} · <span class="stat-code" title="Kód rybáře ve sloupci angler v exportu dat">${esc(r.angler)}</span></small></div></li>`).join("")}</ol>` : `<p class="muted">${esc(b.empty)}</p>`}</section>`).join("")}</div>` : ""}
       <details class="invite-box stat-table"><summary>Tabulka po dnech (hodnoty okna)</summary><div id="statTable"></div></details>`;
     for (const def of chartDefs(data)) charts.timeline(qs(`[data-chart="${def.key}"]`, out), def);
 
@@ -377,6 +380,18 @@
     drawTable();
   }
 
+  // Nejúspěšnější rybáři: tři žebříčky (nejvíc ryb, největší ryba, nejefektivnější) – název, řádky { name, angler, value, detail }.
+  const MEDALS = ["🥇", "🥈", "🥉"];
+  const ticketsWord = (n) => (n === 1 ? "místenku" : n >= 2 && n <= 4 ? "místenky" : "místenek");
+  function topBoards(data) {
+    const t = data.topAnglers || {};
+    const row = (a, value, detail) => ({ name: a.name, angler: a.angler, value, detail });
+    return [
+      { key: "catches", title: "Nejvíc ryb", empty: "Žádné úlovky.", rows: (t.mostCatches || []).map((a) => row(a, `${a.catches} ks`, [a.weightKg ? kg(a.weightKg) : "", `s úlovkem ${a.withCatch} z ${a.tickets}`].filter(Boolean).join(" · "))) },
+      { key: "biggest", title: "Největší ryba", empty: "Žádné úlovky.", rows: (t.biggestFish || []).map((a) => row(a, cm(a.biggest.length), [a.biggest.species, a.biggest.weightKg ? kg(a.biggest.weightKg) : "", formatCzDate(a.biggest.date)].filter(Boolean).join(" · "))) },
+      { key: "efficient", title: "Nejefektivnější", empty: `Nikdo s úlovkem nemá v období aspoň ${t.minTickets || 3} místenky.`, rows: (t.mostEfficient || []).map((a) => row(a, `Ø ${num(a.catchesPerTicket, 2)} ks`, `na místenku · ${a.catches} ks za ${a.tickets} ${ticketsWord(a.tickets)}`)) }
+    ];
+  }
   // Zbývající ryby podle revíru a druhu ke konci zobrazených dnů (jen nenulové): [revír, druh, „123 ks“].
   const remainingRows = (data) => (data.totals.remainingBySpecies || []).filter((x) => x.remaining > 0).map((x) => [x.revir, x.species, `${x.remaining} ks`]);
 
@@ -443,6 +458,9 @@
 
       if (data.stocking.length) pdfTable(doc, "Zarybnění v období", [["Datum", 0.14], ["Revír", 0.32], ["Druh", 0.22], ["Kat.", 0.08], ["Množství", 0.24]],
         data.stocking.map((s) => [formatCzDate(s.date), `${s.revir}${s.subdistrict ? ` · ${s.subdistrict}` : ""}`, s.species, s.ageClass || "", amount(s.kg, s.pieces)]), 2);
+      for (const b of topBoards(data).filter((x) => x.rows.length)) {
+        pdfTable(doc, `Nejúspěšnější rybáři – ${b.title.toLowerCase()}${speciesNote()}`, [["Pořadí", 0.08], ["Rybář", 0.3], ["", 0.2], ["", 0.42]], b.rows.map((r, i) => [`${i + 1}.`, r.name, r.value, r.detail]), 1);
+      }
       if (remainingRows(data).length) pdfTable(doc, `Zbývající ryby podle druhu – odhad k ${formatCzDate(data.to)}`, [["Revír", 0.4], ["Druh", 0.36], ["Zbývá", 0.24]], remainingRows(data), 1);
 
       const blob = await doc.finish({ title: `Statistiky ${formatCzDate(data.from)} – ${formatCzDate(data.to)}` });

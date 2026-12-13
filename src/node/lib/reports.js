@@ -432,7 +432,13 @@ function createReports({ db, config, appUrl, weather = null }) {
     ].map((r) => r.species_name))].sort();
     // Jednotlivé úlovky zobrazených dnů (rozptyl délek v grafu): [den, délka].
     const catchLengths = span.flatMap((d) => [...d.lengths].sort((a, b) => a - b).map((v) => [d.date, v]));
-    return { ...range, window: kind, history, revirId: revir, revir: revirName(revir), species: speciesName, generatedAt: iso(time.now()), points, totals, stocking, catchLengths, speciesList };
+    // Nejúspěšnější rybáři zobrazených dnů (revír, druh filtruje úlovky), tři žebříčky po 3:
+    //   mostCatches – nejvíc úlovků (při shodě hmotnost, nejdelší ryba), biggestFish – nejdelší ryba (při shodě její
+    //   hmotnost, dřívější den), mostEfficient – úlovků na místenku, jen kdo má aspoň TOP_MIN_TICKETS místenek (při shodě
+    //   víc úlovků). Jméno z poslední místenky rybáře v období, angler = pseudonym jako v exportu CSV. Anonymizované
+    //   místenky (bez čísla legitimace) se nepočítají.
+    const topAnglers = topAnglersOf(range, revir, speciesName);
+    return { ...range, window: kind, history, revirId: revir, revir: revirName(revir), species: speciesName, generatedAt: iso(time.now()), points, totals, topAnglers, stocking, catchLengths, speciesList };
   }
 
   // ---------- uzávěrky ----------
@@ -512,6 +518,44 @@ function createReports({ db, config, appUrl, weather = null }) {
     const set = minutesOf(w.sunset);
     return [w.tempMax, w.tempMin, w.windKmh, w.gustsKmh, w.windDir, w.wind, w.cloudCover, w.weatherCode, w.sky, w.conditions, w.precipitationMm, w.pressureHpa, w.sunrise, w.sunset, rise !== null && set !== null ? set - rise : null, w.final];
   };
+
+  const TOP_MIN_TICKETS = 3;
+  function topAnglersOf(range, revir, speciesName) {
+    const round2 = (n) => Math.round(n * 100) / 100;
+    const angler = anglerOf();
+    const tickets = new Map(db.prepare("SELECT member_id, COUNT(*) AS n FROM tickets WHERE status = 'issued' AND member_id <> '' AND fishing_date BETWEEN ? AND ? AND (? IS NULL OR revir_id = ?) GROUP BY member_id")
+      .all(range.from, range.to, revir, revir).map((r) => [r.member_id, r.n]));
+    const by = new Map();
+    for (const c of db.prepare(`SELECT t.member_id, c.ticket_id, c.species, c.length_cm, c.weight_kg, t.fishing_date FROM catches c JOIN tickets t ON t.id = c.ticket_id
+      WHERE t.status = 'issued' AND t.member_id <> '' AND t.fishing_date BETWEEN ? AND ? AND (? IS NULL OR t.revir_id = ?) AND (? IS NULL OR c.species = ?) ORDER BY c.id`).all(range.from, range.to, revir, revir, speciesName, speciesName)) {
+      const a = by.get(c.member_id) || { memberId: c.member_id, catches: 0, kg: 0, lucky: new Set(), biggest: null };
+      a.catches += 1;
+      a.kg += c.weight_kg || 0;
+      a.lucky.add(c.ticket_id);
+      const b = a.biggest;
+      if (!b || c.length_cm > b.length || (c.length_cm === b.length && ((c.weight_kg || 0) > (b.weightKg || 0) || ((c.weight_kg || 0) === (b.weightKg || 0) && c.fishing_date < b.date)))) {
+        a.biggest = { species: c.species, length: c.length_cm, weightKg: c.weight_kg, date: c.fishing_date };
+      }
+      by.set(c.member_id, a);
+    }
+    const list = [...by.values()].map((a) => ({ ...a, tickets: tickets.get(a.memberId) || a.lucky.size, perTicket: a.catches / (tickets.get(a.memberId) || a.lucky.size) }));
+    const byId = (a, b) => (a.memberId < b.memberId ? -1 : a.memberId > b.memberId ? 1 : 0);
+    const names = new Map();
+    const shape = (a) => {
+      if (!names.has(a.memberId)) {
+        const t = db.prepare("SELECT first_name, last_name FROM tickets WHERE status = 'issued' AND member_id = ? AND fishing_date BETWEEN ? AND ? AND (? IS NULL OR revir_id = ?) ORDER BY fishing_date DESC, id DESC LIMIT 1").get(a.memberId, range.from, range.to, revir, revir);
+        names.set(a.memberId, `${t.first_name} ${t.last_name}`.trim());
+      }
+      return { name: names.get(a.memberId), angler: angler(a.memberId), catches: a.catches, weightKg: round2(a.kg), withCatch: a.lucky.size, tickets: a.tickets,
+        catchesPerTicket: round2(a.perTicket), biggest: a.biggest };
+    };
+    return {
+      mostCatches: [...list].sort((a, b) => b.catches - a.catches || b.kg - a.kg || b.biggest.length - a.biggest.length || byId(a, b)).slice(0, 3).map(shape),
+      biggestFish: [...list].sort((a, b) => b.biggest.length - a.biggest.length || (b.biggest.weightKg || 0) - (a.biggest.weightKg || 0) || (a.biggest.date < b.biggest.date ? -1 : a.biggest.date > b.biggest.date ? 1 : 0) || byId(a, b)).slice(0, 3).map(shape),
+      mostEfficient: list.filter((a) => a.tickets >= TOP_MIN_TICKETS).sort((a, b) => b.perTicket - a.perTicket || b.catches - a.catches || byId(a, b)).slice(0, 3).map(shape),
+      minTickets: TOP_MIN_TICKETS
+    };
+  }
 
   // Pseudonym rybáře (sloupec angler): prvních 10 znaků HMAC-SHA256 čísla legitimace s tajnou solí z meta
   // (vznikne při prvním exportu, je v záloze). Stejný rybář = stejný kód napříč exporty; bez soli z kódu číslo

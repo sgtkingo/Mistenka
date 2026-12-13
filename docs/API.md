@@ -547,10 +547,15 @@ Součty (místenky, úlovky, hmotnost …) se přes okno sčítají; podíly a p
   "totals": { "from": "2026-08-01", "to": "2026-08-31", "days": 31, "openDays": 31, "tickets": 120, "pressure": 1.05, "pressureDays": 31, "…": "…", "stockingEvents": 1,
               "remaining": 398, "remainingStocked": 540, "remainingCaught": 142 /* stav k „to“ */, "stockingWithoutPieces": 0,
               "remainingBySpecies": [{ "revirId": "…", "revir": "…", "species": "kapr obecný", "remaining": 260 }] /* stav k „to“ po revírech a druzích, nejvíc nahoře */ },
+  "topAnglers": { "mostCatches": [{ "name": "Jan Novák", "angler": "3f9a1c2b7d", "catches": 12, "weightKg": 18.4, "withCatch": 4, "tickets": 6, "catchesPerTicket": 2,
+                  "biggest": { "species": "kapr obecný", "length": 71, "weightKg": 6.2, "date": "2026-08-03" } }],
+                 "biggestFish": [ /* stejný tvar */ ], "mostEfficient": [ /* stejný tvar */ ], "minTickets": 3 },   // tři žebříčky po 3, viz níže
   "stocking": [{ "date": "2026-08-01", "revirId": "…", "revir": "…", "subdistrict": null, "species": "kapr obecný", "ageClass": "2", "kg": 100, "pieces": 200 }],   // jen skutečná (ne plán), v období
   "catchLengths": [["2026-08-03", 30], ["2026-08-03", 50], ["2026-08-03", 55]],   // jednotlivé úlovky zobrazených dnů [den, délka cm]
   "speciesList": ["kapr obecný", "lín obecný"] }
 ```
+
+**Nejúspěšnější rybáři** (`topAnglers`): tři žebříčky po nejvýš 3 rybářích za zobrazené dny (`from`–`to`, revír; `species` filtruje úlovky). `mostCatches` = nejvíc úlovků (při shodě hmotnost, pak nejdelší ryba), `biggestFish` = nejdelší ryba rybáře (`biggest`; při shodě její hmotnost, pak dřívější den), `mostEfficient` = nejvíc úlovků na vystavenou místenku (`catchesPerTicket`), jen rybáři s aspoň `minTickets` (3) místenkami v období, při shodě víc úlovků. Rybář = číslo legitimace; `name` je jméno z jeho poslední místenky v období, `angler` pseudonym jako v exportu CSV (viz níže, propojení s daty). `withCatch` = jeho místenky s úlovkem (zvoleného druhu), `tickets` = všechny jeho vystavené místenky v období a revíru. V žebříčcích jsou jen rybáři s úlovkem; anonymizované místenky se nepočítají.
 
 **Export statistických dat** (portál → Statistiky → „Data CSV“ stáhne ZIP se všemi třemi soubory a popisem sloupců `CTIMNE.txt`, sestavený v prohlížeči – `js/zip.js`; pro analýzy a predikční modely) – `GET /manage/stats/export.csv?kind=&from=&to=&revirId=`, jen správce. Bez `from`/`to` celá historie (u `days` historie každého revíru), nejvýš 10 let; bez `revirId` všechny revíry. Druh ani okno se nepoužijí. Strojový formát: `text/csv` UTF-8 **bez BOM**, oddělovač čárka, desetinná tečka, data ISO, 0/1 místo ano/ne, prázdná buňka = neznámo; soubor `mistenka-<kind>-<from>_<to>[-<revír>].csv` (bez období `…-vse…`). Neznámý `kind` → `400 invalid_kind`.
 
