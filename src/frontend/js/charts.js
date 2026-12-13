@@ -57,7 +57,7 @@
   function frame(container, title, legend, draw, info = "") {
     const render = () => {
       const width = Math.max(260, container.clientWidth || 600);
-      container.innerHTML = `<div class="viz-head"><b>${esc(title)}${info ? infoTip(info) : ""}</b>${legend ? `<div class="viz-legend">${legend.map((l) => `<span>${l.stock ? '<i class="viz-key-stock"></i>' : l.dot ? `<i class="viz-key-dot" style="background:var(${l.color})"></i>` : l.line ? `<i class="viz-key-line" style="background:var(${l.color})"></i>` : `<i style="background:var(${l.color})"></i>`}${esc(l.name)}</span>`).join("")}</div>` : ""}</div>`;
+      container.innerHTML = `<div class="viz-head"><b>${esc(title)}${info ? infoTip(info) : ""}</b>${legend ? `<div class="viz-legend">${legend.map((l) => `<span>${l.stock ? '<i class="viz-key-stock"></i>' : l.box ? `<i class="viz-key-box" style="border-color:var(${l.color})"></i>` : l.band ? `<i class="viz-key-band" style="background:var(${l.color})"></i>` : l.dash ? `<i class="viz-key-dash" style="border-color:var(${l.color})"></i>` : l.dot ? `<i class="viz-key-dot" style="background:var(${l.color})"></i>` : l.line ? `<i class="viz-key-line" style="background:var(${l.color})"></i>` : `<i style="background:var(${l.color})"></i>`}${esc(l.name)}</span>`).join("")}</div>` : ""}</div>`;
       container.append(draw(width));
       // Tooltip: zásah je celý řádek/sloupec, ne jen tenká značka.
       container.querySelectorAll("g[data-tip]").forEach((el) => { // jen body grafu, ne info-tipy
@@ -194,10 +194,15 @@
     const f = value / exp;
     return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * exp;
   }
+  // Řady: bar | line (dash: přerušovaná) | dots – hodnota na den; band – pás { low, high } na den; box – krabicový graf
+  // { min, q1, median, q3, max, mean } na den; scatter – jednotlivé body [{ index, value }]. axes.left.fit = osa
+  // podle rozsahu dat (ne od nuly).
+  const seriesValues = (s) => (s.kind === "box" ? s.values.flatMap((b) => (b ? [b.min, b.max] : [])) : s.kind === "band" ? s.values.flatMap((b) => (b ? [b.low, b.high] : []))
+    : s.kind === "scatter" ? s.values.map((p) => p.value) : s.values.filter((v) => v !== null));
   function timeline(container, { title, info = "", labels, series, axes, markers = [], highlight = null, tip, labelGap = 50, emptyText = "Žádná data." }) {
-    const hasData = series.some((s) => s.values.some((v) => v !== null && v !== 0));
+    const hasData = series.some((s) => seriesValues(s).some((v) => v !== 0));
     if (!labels.length || (!hasData && !markers.length)) return empty(container, title, emptyText, info);
-    const legend = [...(series.length > 1 ? series.map((s) => ({ name: s.name, color: s.color, line: s.kind === "line", dot: s.kind === "dots" })) : []), ...(markers.length ? [{ name: "Zarybnění", stock: true }] : [])];
+    const legend = [...(series.length > 1 ? series.map((s) => ({ name: s.name, color: s.color, line: s.kind === "line" && !s.dash, dash: s.kind === "line" && s.dash, dot: s.kind === "dots" || s.kind === "scatter", band: s.kind === "band", box: s.kind === "box" })) : []), ...(markers.length ? [{ name: "Zarybnění", stock: true }] : [])];
     frame(container, title, legend.length ? legend : null, (width) => {
       const dual = Boolean(axes.right);
       const height = 230;
@@ -210,18 +215,31 @@
       const n = labels.length;
       const slot = plotW / n;
       const cx = (i) => left + slot * (i + 0.5);
-      const maxOf = (axis) => Math.max(0, ...series.filter((s) => s.axis === axis).flatMap((s) => s.values.filter((v) => v !== null)));
-      const leftMax = axes.left.max ?? niceMax(maxOf("left"));
-      const leftTicks = axes.left.ticks || ticks(leftMax);
+      const valuesOf = (axis) => series.filter((s) => s.axis === axis).flatMap(seriesValues);
+      const maxOf = (axis) => Math.max(0, ...valuesOf(axis));
+      let leftMin = 0;
+      let leftMax = axes.left.max ?? niceMax(maxOf("left"));
+      let leftTicks = axes.left.ticks || ticks(leftMax);
+      const fitted = valuesOf("left");
+      if (axes.left.fit && fitted.length) {
+        // Osa kolem rozsahu dat: hezký krok podle rozpětí, meze zaokrouhlené ven na celý krok.
+        const lo = Math.min(...fitted);
+        const hi = Math.max(...fitted);
+        const step = niceStep(Math.max(hi - lo, 1));
+        leftMin = Math.max(0, Math.floor(lo / step) * step);
+        leftMax = Math.max(Math.ceil(hi / step) * step, leftMin + step);
+        leftTicks = [];
+        for (let t = leftMin; t <= leftMax + step / 1000; t += step) leftTicks.push(Math.round(t * 1000) / 1000);
+      }
       // Druhá osa: stejné dílky jako levá (mřížka jen jedna), krok zaokrouhlený nahoru na 1/2/5 × 10^n.
       const steps = leftTicks.length - 1;
       const rightMax = dual ? (axes.right.max ?? niceStepUp(Math.max(maxOf("right"), 1e-9) / steps) * steps) : 1;
-      const yOf = (value, axis) => top + plotH - (value / (axis === "right" ? rightMax : leftMax)) * plotH;
+      const yOf = (value, axis) => (axis === "right" ? top + plotH - (value / rightMax) * plotH : top + plotH - ((value - leftMin) / (leftMax - leftMin)) * plotH);
       const svg = svgEl(width, height, title);
       let html = "";
       if (highlight !== null && highlight >= 0) html += `<rect class="viz-highlight" x="${left + slot * highlight}" y="${top}" width="${slot}" height="${plotH}"/>`;
       html += leftTicks.map((t, k) => {
-        const y = top + plotH - (t / leftMax) * plotH;
+        const y = yOf(t, "left");
         return `<line class="viz-grid" x1="${left}" x2="${left + plotW}" y1="${y}" y2="${y}"/><text class="viz-axis" x="${left - 6}" y="${y + 4}" text-anchor="end">${esc(axes.left.format(t, true))}</text>`
           + (dual ? `<text class="viz-axis" x="${left + plotW + 6}" y="${y + 4}">${esc(axes.right.format((rightMax / steps) * k, true))}</text>` : "");
       }).join("");
@@ -232,6 +250,33 @@
       // Zarybnění pod daty: ryska přes celou výšku, trojúhelník nad grafem.
       const stockIdx = new Set(markers.map((m) => m.index));
       html += [...stockIdx].map((i) => `<line class="viz-stock" x1="${cx(i)}" x2="${cx(i)}" y1="${top - 4}" y2="${top + plotH}"/><path class="viz-stock-mark" d="M${cx(i) - 5},${top - 11}h10l-5,7Z"/>`).join("");
+      // Pásy (rozpětí) pod vším ostatním: souvislé úseky dnů s hodnotou.
+      for (const s of series.filter((x) => x.kind === "band")) {
+        let run = [];
+        const flush = () => {
+          if (run.length > 1) html += `<path class="viz-band" d="M${run.map((i) => `${cx(i)},${yOf(s.values[i].high, s.axis)}`).join("L")}L${[...run].reverse().map((i) => `${cx(i)},${yOf(s.values[i].low, s.axis)}`).join("L")}Z" fill="var(${s.color})"/>`;
+          run = [];
+        };
+        s.values.forEach((v, i) => (v ? run.push(i) : flush()));
+        flush();
+      }
+      // Jednotlivé body (rozptyl): slabé, ať je vidět hustota.
+      for (const s of series.filter((x) => x.kind === "scatter")) {
+        for (const p of s.values) html += `<circle class="viz-scatter" cx="${cx(p.index)}" cy="${yOf(p.value, s.axis)}" r="2.2" fill="var(${s.color})"/>`;
+      }
+      // Krabicové grafy: vousy min–max, krabice 1.–3. kvartil, čára medián, kroužek průměr.
+      for (const s of series.filter((x) => x.kind === "box")) {
+        const w = Math.max(1, Math.min(16, slot * 0.6));
+        s.values.forEach((b, i) => {
+          if (!b) return;
+          const x = cx(i);
+          const y3 = yOf(b.q3, s.axis);
+          html += `<line class="viz-whisker" x1="${x}" x2="${x}" y1="${yOf(b.max, s.axis)}" y2="${yOf(b.min, s.axis)}" stroke="var(${s.color})"/>`;
+          if (w >= 3) html += `<rect class="viz-box" x="${x - w / 2}" y="${y3}" width="${w}" height="${Math.max(1, yOf(b.q1, s.axis) - y3)}" fill="var(${s.color})" stroke="var(${s.color})"/>`;
+          html += `<line class="viz-median" x1="${x - Math.max(w, 3) / 2}" x2="${x + Math.max(w, 3) / 2}" y1="${yOf(b.median, s.axis)}" y2="${yOf(b.median, s.axis)}"/>`;
+          if (w >= 6 && b.mean !== null && b.mean !== undefined) html += `<circle class="viz-mean" cx="${x}" cy="${yOf(b.mean, s.axis)}" r="2.2" stroke="var(${s.color})"/>`;
+        });
+      }
       // Sloupce (jedna sloupcová řada na graf), pak čáry s body.
       const barW = Math.max(1, Math.min(28, slot * 0.66));
       for (const s of series.filter((x) => x.kind === "bar")) {
@@ -244,7 +289,7 @@
       for (const s of series.filter((x) => x.kind === "line")) {
         let d = "";
         s.values.forEach((v, i) => { if (v === null) return; d += `${i && s.values[i - 1] !== null ? "L" : "M"}${cx(i)},${yOf(v, s.axis)}`; });
-        html += `<path class="viz-line" d="${d}" stroke="var(${s.color})"/>`;
+        html += `<path class="viz-line${s.dash ? " viz-line-dash" : ""}" d="${d}" stroke="var(${s.color})"/>`;
         // Body: u krátkých řad všude, u dlouhých jen osamocené (jinak by byly neviditelné).
         s.values.forEach((v, i) => {
           if (v === null) return;

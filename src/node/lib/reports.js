@@ -326,7 +326,7 @@ function createReports({ db, config, appUrl }) {
     for (let date = start; date <= range.to; date = time.addDays(date, 1)) {
       const open = reviry.filter((r) => isOpen(r.id, date));
       index.set(date, days.length);
-      days.push({ date, open: open.length > 0, capacity: open.reduce((sum, r) => sum + capacityOf(r), 0), tickets: 0, returned: 0, withCatch: 0, catches: 0, weightKg: 0, weighed: 0, lengthSum: 0, maxLength: null, stockingKg: 0, stockingPieces: 0, stockingEvents: 0 });
+      days.push({ date, open: open.length > 0, capacity: open.reduce((sum, r) => sum + capacityOf(r), 0), tickets: 0, returned: 0, withCatch: 0, catches: 0, weightKg: 0, weighed: 0, lengthSum: 0, lengths: [], stockingKg: 0, stockingPieces: 0, stockingEvents: 0 });
     }
     for (const t of db.prepare(`SELECT fishing_date, returned_at FROM tickets WHERE status = 'issued' AND fishing_date BETWEEN ? AND ? AND ${scope}`).all(start, range.to, revir, revir)) {
       const d = days[index.get(t.fishing_date)];
@@ -339,7 +339,7 @@ function createReports({ db, config, appUrl }) {
       const d = days[index.get(c.fishing_date)];
       d.catches += 1;
       d.lengthSum += c.length_cm;
-      d.maxLength = Math.max(d.maxLength ?? 0, c.length_cm);
+      d.lengths.push(c.length_cm);
       if (c.weight_kg) { d.weightKg += c.weight_kg; d.weighed += 1; }
       if (c.returned_at && !lucky.has(c.ticket_id)) { lucky.add(c.ticket_id); d.withCatch += 1; }
     }
@@ -351,48 +351,91 @@ function createReports({ db, config, appUrl }) {
         d.stockingEvents += 1;
         return { date: s.date, revirId: s.revir_id, revir: revirName(s.revir_id), subdistrict: s.subdistrict ? subdistrictName(getRevir(config, s.revir_id), s.subdistrict) : null, species: s.species_name, ageClass: s.age_class, kg: s.kg, pieces: s.pieces };
       });
+    // Zbývající ryby ze zarybnění (stav ke konci dne, okno se nepoužije): pro každý revír a druh nasazené kusy minus
+    // ulovené kusy stejného druhu na stejném revíru, nejméně 0 – úlovek nad nasazené množství (ryba odjinud) stav nesníží
+    // a nepřenese se na další zarybnění. Počítá se od začátku historie; zarybnění bez počtu kusů se nepočítá.
+    const stockEvents = db.prepare(`SELECT revir_id, species_name, date, pieces FROM stocking_events WHERE deleted_at IS NULL AND planned = 0 AND pieces > 0 AND date <= ? AND ${scope} AND (? IS NULL OR species_name = ?)`)
+      .all(range.to, revir, revir, speciesName, speciesName);
+    const fishKey = (revirKey, name) => `${revirKey}|${name}`;
+    const stockedKeys = new Set(stockEvents.map((x) => fishKey(x.revir_id, x.species_name)));
+    const fishEvents = [
+      ...stockEvents.map((x) => ({ date: x.date, key: fishKey(x.revir_id, x.species_name), pieces: x.pieces })),
+      ...db.prepare("SELECT t.revir_id, c.species, t.fishing_date FROM catches c JOIN tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND t.fishing_date <= ? AND (? IS NULL OR t.revir_id = ?) AND (? IS NULL OR c.species = ?)")
+        .all(range.to, revir, revir, speciesName, speciesName).map((c) => ({ date: c.fishing_date, key: fishKey(c.revir_id, c.species), pieces: -1 })).filter((x) => stockedKeys.has(x.key))
+    ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : b.pieces - a.pieces)); // v den zarybnění napřed nasazení
+    const fish = { stock: new Map(), next: 0, remaining: 0, stocked: 0, caught: 0 };
+    const fishUntil = (date) => {
+      while (fish.next < fishEvents.length && fishEvents[fish.next].date <= date) {
+        const ev = fishEvents[fish.next++];
+        const left = fish.stock.get(ev.key) || 0;
+        if (ev.pieces > 0) { fish.stock.set(ev.key, left + ev.pieces); fish.remaining += ev.pieces; fish.stocked += ev.pieces; }
+        else if (left > 0) { fish.stock.set(ev.key, left - 1); fish.remaining -= 1; fish.caught += 1; }
+      }
+      return { remaining: fish.remaining, remainingStocked: fish.stocked, remainingCaught: fish.caught };
+    };
     // Prefixové součty: okno [s, i] = P[i + 1] − P[s].
     const prefix = Object.fromEntries(SUM_KEYS.map((k) => [k, [0]]));
     days.forEach((d) => SUM_KEYS.forEach((k) => prefix[k].push(prefix[k].at(-1) + d[k])));
     const round1 = (n) => Math.round(n * 10) / 10;
     const round2 = (n) => Math.round(n * 100) / 100;
+    // Rozložení délek v okně: histogram přes seřazené různé délky (okno se posouvá jen dopředu – den přidat, den
+    // odebrat), z něj minimum, kvartily (lineární interpolace jako v Excelu PERCENTIL.INC), medián a maximum.
+    const distinct = [...new Set(days.flatMap((d) => d.lengths))].sort((a, b) => a - b);
+    const slot = new Map(distinct.map((v, k) => [v, k]));
+    const histogram = () => ({ counts: new Array(distinct.length).fill(0), n: 0, from: 0, to: -1 });
+    const addDay = (h, k, sign) => { for (const v of days[k].lengths) h.counts[slot.get(v)] += sign; h.n += sign * days[k].lengths.length; };
+    const moveTo = (h, s, i) => { if (h.to < h.from) { h.from = s; h.to = s - 1; } while (h.to < i) addDay(h, ++h.to, 1); while (h.from < s) addDay(h, h.from++, -1); };
+    function lengthStats(h) {
+      const n = h.n;
+      if (!n) return { minLength: null, q1Length: null, medianLength: null, q3Length: null, maxLength: null };
+      const ranks = [0];
+      for (const q of [0.25, 0.5, 0.75]) ranks.push(Math.floor((n - 1) * q), Math.ceil((n - 1) * q));
+      ranks.push(n - 1);
+      const values = [];
+      let seen = 0;
+      for (let k = 0; k < distinct.length && values.length < ranks.length; k += 1) {
+        if (!h.counts[k]) continue;
+        seen += h.counts[k];
+        while (values.length < ranks.length && ranks[values.length] < seen) values.push(distinct[k]);
+      }
+      const quantile = (j, q) => { const pos = (n - 1) * q; return round1(values[j] + (pos - Math.floor(pos)) * (values[j + 1] - values[j])); };
+      return { minLength: values[0], q1Length: quantile(1, 0.25), medianLength: quantile(3, 0.5), q3Length: quantile(5, 0.75), maxLength: values[7] };
+    }
     const points = [];
-    let maxCache = { s: -1, i: -1, value: null }; // průběžné maximum pro rostoucí okno (celkem)
+    const sliding = histogram();
     for (let i = index.get(range.from); i < days.length; i += 1) {
       const d = days[i];
       let s = i;
       if (kind === "month") s = Math.max(0, i - 29);
       if (kind === "total") s = 0;
       const raw = { stockingKg: round2(d.stockingKg), stockingPieces: d.stockingPieces, stockingEvents: d.stockingEvents, open: d.open };
-      let value; // undefined = maximum spočítat v okně
-      if (kind === "total") {
-        // Okno se jen prodlužuje (stejný začátek) – maximum stačí doplnit o nový den.
-        if (maxCache.s === s && maxCache.i === i - 1) value = days[i].maxLength === null ? maxCache.value : Math.max(maxCache.value ?? 0, days[i].maxLength);
-        else { value = null; for (let k = s; k <= i; k += 1) if (days[k].maxLength !== null) value = Math.max(value ?? 0, days[k].maxLength); }
-        maxCache = { s, i, value };
-      }
-      const w = windowValues(s, i, value);
-      points.push({ date: d.date, windowFrom: days[s].date, ...w, ...raw });
+      moveTo(sliding, s, i);
+      points.push({ date: d.date, windowFrom: days[s].date, ...windowValues(s, i), ...lengthStats(sliding), ...raw, ...fishUntil(d.date) });
     }
-    function windowValues(s, i, knownMax) {
+    function windowValues(s, i) {
       const sum = Object.fromEntries(SUM_KEYS.map((k) => [k, prefix[k][i + 1] - prefix[k][s]]));
-      let maxLength = knownMax;
-      if (knownMax === undefined) { maxLength = null; for (let k = s; k <= i; k += 1) if (days[k].maxLength !== null) maxLength = Math.max(maxLength ?? 0, days[k].maxLength); }
       const { lengthSum, ...rest } = sum;
-      return { ...rest, weightKg: round2(sum.weightKg), maxLength,
+      return { ...rest, weightKg: round2(sum.weightKg),
         pressure: sum.capacity ? round1((sum.tickets / sum.capacity) * 100) : null, successRate: sum.returned ? round1((sum.withCatch / sum.returned) * 100) : null, avgLength: sum.catches ? round1(lengthSum / sum.catches) : null };
     }
     // Souhrn za období (bez okna).
     const s0 = index.get(range.from);
     const span = days.slice(s0);
     const totals = { from: range.from, to: range.to, days: span.length, openDays: span.filter((d) => d.open).length, ...windowValues(s0, days.length - 1),
-      stockingKg: round2(span.reduce((n, d) => n + d.stockingKg, 0)), stockingPieces: span.reduce((n, d) => n + d.stockingPieces, 0), stockingEvents: stocking.length };
+      ...(() => { const h = histogram(); moveTo(h, s0, days.length - 1); return lengthStats(h); })(),
+      stockingKg: round2(span.reduce((n, d) => n + d.stockingKg, 0)), stockingPieces: span.reduce((n, d) => n + d.stockingPieces, 0), stockingEvents: stocking.length,
+      ...fishUntil(range.to),
+      remainingBySpecies: [...fish.stock].map(([key, left]) => { const [id, name] = key.split("|"); return { revirId: id, revir: revirName(id), species: name, remaining: left }; })
+        .sort((a, b) => b.remaining - a.remaining || (a.species < b.species ? -1 : a.species > b.species ? 1 : 0)),
+      stockingWithoutPieces: db.prepare(`SELECT COUNT(*) AS n FROM stocking_events WHERE deleted_at IS NULL AND planned = 0 AND (pieces IS NULL OR pieces <= 0) AND date <= ? AND ${scope} AND (? IS NULL OR species_name = ?)`).get(range.to, revir, revir, speciesName, speciesName).n };
     // Druhy pro výběr: z úlovků a zarybnění revíru (celá historie).
     const speciesList = [...new Set([
       ...db.prepare("SELECT DISTINCT c.species AS species_name FROM catches c JOIN tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND (? IS NULL OR t.revir_id = ?)").all(revir, revir),
       ...db.prepare(`SELECT DISTINCT species_name FROM stocking_events WHERE deleted_at IS NULL AND planned = 0 AND ${scope}`).all(revir, revir)
     ].map((r) => r.species_name))].sort();
-    return { ...range, window: kind, history, revirId: revir, revir: revirName(revir), species: speciesName, generatedAt: iso(time.now()), points, totals, stocking, speciesList };
+    // Jednotlivé úlovky zobrazených dnů (rozptyl délek v grafu): [den, délka].
+    const catchLengths = span.flatMap((d) => [...d.lengths].sort((a, b) => a - b).map((v) => [d.date, v]));
+    return { ...range, window: kind, history, revirId: revir, revir: revirName(revir), species: speciesName, generatedAt: iso(time.now()), points, totals, stocking, catchLengths, speciesList };
   }
 
   // ---------- uzávěrky ----------

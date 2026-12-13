@@ -690,3 +690,7 @@ th .info-tip::after{bottom:auto;top:calc(100% + 8px);left:auto;right:-6px;transf
 .newsletter-box .github-facts{margin:10px 0 14px}
 .stat-window-row .stat-pdf{margin-left:auto;white-space:nowrap}
 .stat-pdf-stage{position:absolute;left:-10000px;top:0;width:640px;visibility:hidden}
+.viz-band{opacity:.13}.viz-scatter{opacity:.28}.viz-line-dash{stroke-dasharray:6 4}
+.viz-whisker{stroke-width:1}.viz-box{fill-opacity:.22;stroke-width:1}.viz-median{stroke:var(--text-primary);stroke-width:2}.viz-mean{fill:var(--surface-1);stroke-width:1.5}
+.viz-legend i.viz-key-band{width:14px;opacity:.25}.viz-legend i.viz-key-dash{width:14px;height:0;border-top:2px dashed;border-radius:0;background:none;vertical-align:3px}
+.viz-legend i.viz-key-box{width:9px;height:11px;border:1.5px solid;background:none;border-radius:1px;vertical-align:-2px}

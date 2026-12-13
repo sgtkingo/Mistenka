@@ -457,7 +457,7 @@ final class Reports
             $open = false;
             foreach ($reviry as $r) if ($isOpen($r['id'], $date)) { $open = true; $capacity += self::capacityOf($r); }
             $index[$date] = count($days);
-            $days[] = ['date' => $date, 'open' => $open, 'capacity' => $capacity, 'tickets' => 0, 'returned' => 0, 'withCatch' => 0, 'catches' => 0, 'weightKg' => 0.0, 'weighed' => 0, 'lengthSum' => 0.0, 'maxLength' => null, 'stockingKg' => 0.0, 'stockingPieces' => 0, 'stockingEvents' => 0];
+            $days[] = ['date' => $date, 'open' => $open, 'capacity' => $capacity, 'tickets' => 0, 'returned' => 0, 'withCatch' => 0, 'catches' => 0, 'weightKg' => 0.0, 'weighed' => 0, 'lengthSum' => 0.0, 'lengths' => [], 'stockingKg' => 0.0, 'stockingPieces' => 0, 'stockingEvents' => 0];
         }
         foreach (Db::all("SELECT fishing_date, returned_at FROM {p}tickets WHERE status = 'issued' AND fishing_date BETWEEN ? AND ? AND {$scope}", $start, $range['to'], $revir, $revir) as $t) {
             $k = $index[$t['fishing_date']];
@@ -471,7 +471,7 @@ final class Reports
             $k = $index[$c['fishing_date']];
             $days[$k]['catches']++;
             $days[$k]['lengthSum'] += (float) $c['length_cm'];
-            $days[$k]['maxLength'] = max($days[$k]['maxLength'] ?? 0, (float) $c['length_cm']);
+            $days[$k]['lengths'][] = (float) $c['length_cm'];
             if ($c['weight_kg']) { $days[$k]['weightKg'] += (float) $c['weight_kg']; $days[$k]['weighed']++; }
             if ($c['returned_at'] && !isset($lucky[$c['ticket_id']])) { $lucky[$c['ticket_id']] = true; $days[$k]['withCatch']++; }
         }
@@ -485,43 +485,108 @@ final class Reports
                 'subdistrict' => $s['subdistrict'] ? Config::subdistrictName(Config::getRevir($config, $s['revir_id']), $s['subdistrict']) : null,
                 'species' => $s['species_name'], 'ageClass' => $s['age_class'], 'kg' => $s['kg'], 'pieces' => $s['pieces']];
         }
+        // Zbývající ryby ze zarybnění (stav ke konci dne, okno se nepoužije): pro každý revír a druh nasazené kusy minus
+        // ulovené kusy stejného druhu na stejném revíru, nejméně 0 – úlovek nad nasazené množství (ryba odjinud) stav nesníží
+        // a nepřenese se na další zarybnění. Počítá se od začátku historie; zarybnění bez počtu kusů se nepočítá.
+        $fishEvents = [];
+        $stockedKeys = [];
+        foreach (Db::all("SELECT revir_id, species_name, date, pieces FROM {p}stocking_events WHERE deleted_at IS NULL AND planned = 0 AND pieces > 0 AND date <= ? AND {$scope} AND (? IS NULL OR species_name = ?)", $range['to'], $revir, $revir, $speciesName, $speciesName) as $x) {
+            $key = $x['revir_id'] . '|' . $x['species_name'];
+            $stockedKeys[$key] = true;
+            $fishEvents[] = ['date' => $x['date'], 'key' => $key, 'pieces' => (int) $x['pieces']];
+        }
+        foreach (Db::all("SELECT t.revir_id, c.species, t.fishing_date FROM {p}catches c JOIN {p}tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND t.fishing_date <= ? AND (? IS NULL OR t.revir_id = ?) AND (? IS NULL OR c.species = ?)", $range['to'], $revir, $revir, $speciesName, $speciesName) as $c) {
+            $key = $c['revir_id'] . '|' . $c['species'];
+            if (isset($stockedKeys[$key])) $fishEvents[] = ['date' => $c['fishing_date'], 'key' => $key, 'pieces' => -1];
+        }
+        usort($fishEvents, fn($a, $b) => strcmp($a['date'], $b['date']) ?: $b['pieces'] <=> $a['pieces']); // v den zarybnění napřed nasazení
+        $fish = ['stock' => [], 'next' => 0, 'remaining' => 0, 'stocked' => 0, 'caught' => 0];
+        $fishUntil = function (string $date) use (&$fish, $fishEvents): array {
+            while ($fish['next'] < count($fishEvents) && $fishEvents[$fish['next']]['date'] <= $date) {
+                $ev = $fishEvents[$fish['next']++];
+                $left = $fish['stock'][$ev['key']] ?? 0;
+                if ($ev['pieces'] > 0) { $fish['stock'][$ev['key']] = $left + $ev['pieces']; $fish['remaining'] += $ev['pieces']; $fish['stocked'] += $ev['pieces']; }
+                elseif ($left > 0) { $fish['stock'][$ev['key']] = $left - 1; $fish['remaining']--; $fish['caught']++; }
+            }
+            return ['remaining' => $fish['remaining'], 'remainingStocked' => $fish['stocked'], 'remainingCaught' => $fish['caught']];
+        };
         // Prefixové součty: okno [s, i] = P[i + 1] − P[s].
         $prefix = [];
         foreach (self::SUM_KEYS as $key) { $prefix[$key] = [0]; foreach ($days as $n => $d) $prefix[$key][] = $prefix[$key][$n] + $d[$key]; }
-        $windowValues = function (int $s, int $i, $knownMax = false) use ($prefix, $days): array {
+        $windowValues = function (int $s, int $i) use ($prefix): array {
             $sum = [];
             foreach (self::SUM_KEYS as $key) $sum[$key] = $prefix[$key][$i + 1] - $prefix[$key][$s];
-            $maxLength = $knownMax;
-            if ($knownMax === false) { $maxLength = null; for ($k = $s; $k <= $i; $k++) if ($days[$k]['maxLength'] !== null) $maxLength = max($maxLength ?? 0, $days[$k]['maxLength']); }
             $lengthSum = $sum['lengthSum'];
             unset($sum['lengthSum']);
-            return array_merge($sum, ['weightKg' => Js::round2($sum['weightKg']), 'maxLength' => $maxLength,
+            return array_merge($sum, ['weightKg' => Js::round2($sum['weightKg']),
                 'pressure' => $sum['capacity'] ? Js::round1($sum['tickets'] / $sum['capacity'] * 100) : null,
                 'successRate' => $sum['returned'] ? Js::round1($sum['withCatch'] / $sum['returned'] * 100) : null,
                 'avgLength' => $sum['catches'] ? Js::round1($lengthSum / $sum['catches']) : null]);
         };
+        // Rozložení délek v okně: histogram přes seřazené různé délky (okno se posouvá jen dopředu – den přidat, den
+        // odebrat), z něj minimum, kvartily (lineární interpolace jako v Excelu PERCENTIL.INC), medián a maximum.
+        $distinct = [];
+        foreach ($days as $d) foreach ($d['lengths'] as $v) $distinct[(string) $v] = $v;
+        $distinct = array_values($distinct);
+        sort($distinct, SORT_NUMERIC);
+        $slot = [];
+        foreach ($distinct as $k => $v) $slot[(string) $v] = $k;
+        $histogram = fn() => ['counts' => array_fill(0, count($distinct), 0), 'n' => 0, 'from' => 0, 'to' => -1];
+        $addDay = function (array &$h, int $k, int $sign) use ($days, $slot) {
+            foreach ($days[$k]['lengths'] as $v) $h['counts'][$slot[(string) $v]] += $sign;
+            $h['n'] += $sign * count($days[$k]['lengths']);
+        };
+        $moveTo = function (array &$h, int $s, int $i) use ($addDay) {
+            if ($h['to'] < $h['from']) { $h['from'] = $s; $h['to'] = $s - 1; }
+            while ($h['to'] < $i) { $h['to']++; $addDay($h, $h['to'], 1); }
+            while ($h['from'] < $s) { $addDay($h, $h['from'], -1); $h['from']++; }
+        };
+        $lengthStats = function (array $h) use ($distinct): array {
+            $n = $h['n'];
+            if (!$n) return ['minLength' => null, 'q1Length' => null, 'medianLength' => null, 'q3Length' => null, 'maxLength' => null];
+            $ranks = [0];
+            foreach ([0.25, 0.5, 0.75] as $q) { $ranks[] = (int) floor(($n - 1) * $q); $ranks[] = (int) ceil(($n - 1) * $q); }
+            $ranks[] = $n - 1;
+            $values = [];
+            $seen = 0;
+            for ($k = 0; $k < count($distinct) && count($values) < count($ranks); $k++) {
+                if (!$h['counts'][$k]) continue;
+                $seen += $h['counts'][$k];
+                while (count($values) < count($ranks) && $ranks[count($values)] < $seen) $values[] = $distinct[$k];
+            }
+            $quantile = function (int $j, float $q) use ($n, $values) { $pos = ($n - 1) * $q; return Js::round1($values[$j] + ($pos - floor($pos)) * ($values[$j + 1] - $values[$j])); };
+            return ['minLength' => $values[0], 'q1Length' => $quantile(1, 0.25), 'medianLength' => $quantile(3, 0.5), 'q3Length' => $quantile(5, 0.75), 'maxLength' => $values[7]];
+        };
         $points = [];
-        $cache = ['s' => -1, 'i' => -1, 'value' => null]; // průběžné maximum pro rostoucí okno (celkem)
+        $sliding = $histogram();
         for ($i = $index[$range['from']]; $i < count($days); $i++) {
             $d = $days[$i];
             $s = $i;
             if ($kind === 'month') $s = max(0, $i - 29);
             if ($kind === 'total') $s = 0;
             $raw = ['stockingKg' => Js::round2($d['stockingKg']), 'stockingPieces' => $d['stockingPieces'], 'stockingEvents' => $d['stockingEvents'], 'open' => $d['open']];
-            $value = false; // false = maximum spočítat v okně
-            if ($kind === 'total') {
-                // Okno se jen prodlužuje (stejný začátek) – maximum stačí doplnit o nový den.
-                if ($cache['s'] === $s && $cache['i'] === $i - 1) $value = $d['maxLength'] === null ? $cache['value'] : max($cache['value'] ?? 0, $d['maxLength']);
-                else { $value = null; for ($k = $s; $k <= $i; $k++) if ($days[$k]['maxLength'] !== null) $value = max($value ?? 0, $days[$k]['maxLength']); }
-                $cache = ['s' => $s, 'i' => $i, 'value' => $value];
-            }
-            $points[] = array_merge(['date' => $d['date'], 'windowFrom' => $days[$s]['date']], $windowValues($s, $i, $value), $raw);
+            $moveTo($sliding, $s, $i);
+            $points[] = array_merge(['date' => $d['date'], 'windowFrom' => $days[$s]['date']], $windowValues($s, $i), $lengthStats($sliding), $raw, $fishUntil($d['date']));
         }
         // Souhrn za období (bez okna).
         $s0 = $index[$range['from']];
         $span = array_slice($days, $s0);
-        $totals = array_merge(['from' => $range['from'], 'to' => $range['to'], 'days' => count($span), 'openDays' => count(array_filter($span, fn($d) => $d['open']))], $windowValues($s0, count($days) - 1), [
-            'stockingKg' => Js::round2(array_sum(array_column($span, 'stockingKg'))), 'stockingPieces' => array_sum(array_column($span, 'stockingPieces')), 'stockingEvents' => count($stocking)]);
+        $spanHistogram = $histogram();
+        $moveTo($spanHistogram, $s0, count($days) - 1);
+        $spanLengths = $lengthStats($spanHistogram);
+        // Jednotlivé úlovky zobrazených dnů (rozptyl délek v grafu): [den, délka].
+        $catchLengths = [];
+        foreach ($span as $d) { $lengths = $d['lengths']; sort($lengths, SORT_NUMERIC); foreach ($lengths as $v) $catchLengths[] = [$d['date'], $v]; }
+        $totals = array_merge(['from' => $range['from'], 'to' => $range['to'], 'days' => count($span), 'openDays' => count(array_filter($span, fn($d) => $d['open']))], $windowValues($s0, count($days) - 1), $spanLengths, [
+            'stockingKg' => Js::round2(array_sum(array_column($span, 'stockingKg'))), 'stockingPieces' => array_sum(array_column($span, 'stockingPieces')), 'stockingEvents' => count($stocking)], $fishUntil($range['to']));
+        $bySpecies = [];
+        foreach ($fish['stock'] as $key => $left) {
+            [$id, $name] = explode('|', (string) $key, 2);
+            $bySpecies[] = ['revirId' => $id, 'revir' => $this->revirName($id), 'species' => $name, 'remaining' => $left];
+        }
+        usort($bySpecies, fn($a, $b) => ($b['remaining'] <=> $a['remaining']) ?: strcmp($a['species'], $b['species']));
+        $totals['remainingBySpecies'] = $bySpecies;
+        $totals['stockingWithoutPieces'] = (int) Db::val("SELECT COUNT(*) AS n FROM {p}stocking_events WHERE deleted_at IS NULL AND planned = 0 AND (pieces IS NULL OR pieces <= 0) AND date <= ? AND {$scope} AND (? IS NULL OR species_name = ?)", $range['to'], $revir, $revir, $speciesName, $speciesName);
         // Druhy pro výběr: z úlovků a zarybnění revíru (celá historie).
         $speciesList = array_merge(
             array_column(Db::all("SELECT DISTINCT c.species AS species_name FROM {p}catches c JOIN {p}tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND (? IS NULL OR t.revir_id = ?)", $revir, $revir), 'species_name'),
@@ -531,7 +596,7 @@ final class Reports
         sort($speciesList, SORT_STRING);
         return array_merge($range, [
             'window' => $kind, 'history' => $history, 'revirId' => $revir, 'revir' => $this->revirName($revir), 'species' => $speciesName, 'generatedAt' => Time::nowIso(),
-            'points' => $points, 'totals' => $totals, 'stocking' => $stocking, 'speciesList' => $speciesList,
+            'points' => $points, 'totals' => $totals, 'stocking' => $stocking, 'catchLengths' => $catchLengths, 'speciesList' => $speciesList,
         ]);
     }
 

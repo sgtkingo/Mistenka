@@ -1631,6 +1631,11 @@ test("přehledy: místenky, tržby, úlovky po druzích, uloveno vs. nasazeno, p
   const day = t.points[2];
   assert.deepEqual([day.windowFrom, day.tickets, day.returned, day.withCatch, day.successRate, day.catches, day.weightKg, day.avgLength, day.maxLength], ["2026-08-03", 2, 2, 1, 50, 3, 2.5, 45, 55]);
   assert.ok(day.pressure === null || day.pressure > 0, "tlak = místenky vůči místům otevřených revírů");
+  // Rozložení délek (30, 50, 55 cm): kvartily lineární interpolací; jednotlivé úlovky pro rozptyl.
+  assert.deepEqual([day.minLength, day.q1Length, day.medianLength, day.q3Length, day.maxLength], [30, 40, 50, 52.5, 55], "min, kvartily, medián, max");
+  assert.deepEqual(t.catchLengths.filter(([date]) => date === "2026-08-03"), [["2026-08-03", 30], ["2026-08-03", 50], ["2026-08-03", 55]]);
+  assert.deepEqual([t.points[1].medianLength, t.points[1].minLength], [null, null], "den bez úlovku");
+  assert.deepEqual([t.totals.minLength, t.totals.medianLength, t.totals.maxLength], [30, 50, 55]);
   assert.deepEqual(t.stocking.map((x) => [x.date, x.species, x.kg]), [["2026-08-01", "kapr obecný", 100]], "jen skutečná, ne plán ani smazaná");
   assert.equal(t.points[0].stockingEvents, 1);
   assert.deepEqual([t.totals.tickets, t.totals.catches, t.totals.stockingKg], [2, 3, 100]);
@@ -1644,6 +1649,18 @@ test("přehledy: místenky, tržby, úlovky po druzích, uloveno vs. nasazeno, p
   assert.deepEqual([total.tickets, total.catches, total.avgLength, total.maxLength], [history.tickets, history.catches, history.avgLength, history.maxLength]);
   const lin = await timeline("from=2026-08-01&to=2026-08-05&revirId=revir-a&window=day&species=l%C3%ADn%20obecn%C3%BD");
   assert.deepEqual([lin.points[2].catches, lin.points[2].avgLength, lin.points[2].withCatch, lin.stocking.length], [1, 30, 1, 0], "filtr druhu");
+  // Zbývající ryby ze zarybnění: stav (ne okno), nasazené kusy − ulovené kusy stejného druhu na revíru, nejméně 0.
+  const fish = await timeline("from=2026-07-31&to=2026-08-03&revirId=revir-a&window=month");
+  const [before, stocked, , caught] = fish.points;
+  assert.equal(stocked.remaining - before.remaining, 200, "zarybnění 200 ks kapra");
+  assert.equal(stocked.remainingStocked - before.remainingStocked, 200);
+  assert.equal(caught.remaining, stocked.remaining - 2, "2 kapři uloveni, lín nebyl nasazen");
+  assert.equal(caught.remainingCaught - stocked.remainingCaught, 2);
+  assert.equal(fish.totals.remaining, caught.remaining);
+  assert.ok(fish.totals.remainingBySpecies.some((x) => x.species === "kapr obecný" && x.revirId === "revir-a"), JSON.stringify(fish.totals.remainingBySpecies));
+  assert.ok(!fish.totals.remainingBySpecies.some((x) => x.species === "lín obecný"), "nenasazený druh se nepočítá");
+  assert.equal((await timeline("from=2026-08-03&to=2026-08-03&revirId=revir-a&window=day")).points[0].remaining, caught.remaining, "stav nezávisí na okně");
+  assert.equal((await timeline("from=2026-08-03&to=2026-08-03&revirId=revir-a&species=l%C3%ADn%20obecn%C3%BD")).totals.remaining, 0);
   const all = await timeline("revirId=revir-a");
   assert.ok(all.from <= "2026-08-01" && all.to >= "2026-08-03", "bez období = celá historie");
   assert.deepEqual([all.history.from, all.history.to], [all.from, all.to], "rozsah historie pro výběr dnů");

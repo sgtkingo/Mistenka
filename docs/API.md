@@ -512,13 +512,22 @@ Sezonu (nebo jiné období) určuje `from`/`to`, ne okno. Neznámé okno = `day`
 
 Součty (místenky, úlovky, hmotnost …) se přes okno sčítají; podíly a průměry jsou vážené přes celé okno. `species` = kanonický název druhu (nabídka `speciesList`): filtruje úlovky, úspěšnost i zarybnění; místenky a tlak ne. `totals` = souhrn za celé období bez okna. `history` = `{ from, to }` rozsah dat revíru bez ohledu na `from`/`to` (od první místenky nebo zarybnění do dneška, případně posledního prodaného dne) – portál podle něj omezuje výběr dnů u „Celé historie“. Neznámý revír `400 unknown_revir`.
 
+**Rozložení délek** v okně (body i `totals`): `minLength`, `maxLength`, kvartily `q1Length`, `q3Length` a `medianLength` (lineární interpolace mezi pořadími jako Excel PERCENTIL.INC, zaokrouhleno na 0,1 cm), `avgLength` průměr; bez úlovku `null`. `catchLengths` = jednotlivé úlovky zobrazených dnů (rozptyl v grafu), seřazené po dnech a délce; `species` je filtruje.
+
+**Zbývající ryby ze zarybnění** (`remaining`, odhad) jsou stav ke konci dne, okno se na ně nepoužije: pro každý revír a druh se od začátku evidence sečtou nasazené kusy skutečných zarybnění a odečte každý úlovek stejného druhu na stejném revíru; stav jednoho revíru a druhu nikdy neklesne pod 0 – úlovek nad nasazené množství (ryba odjinud) ho nesníží ani se neodečte od pozdějšího zarybnění. Zarybnění bez počtu kusů se nepočítá (`totals.stockingWithoutPieces`). `remainingStocked` = nasazené kusy celkem, `remainingCaught` = z nich ulovené (oboje od začátku evidence). `species` filtruje i tento odhad.
+
 ```jsonc
 { "from": "2026-08-01", "to": "2026-08-31", "window": "month", "revirId": null, "revir": "Všechny revíry", "species": null, "generatedAt": "…",
   "points": [{ "date": "2026-08-03", "windowFrom": "2026-07-05", "capacity": 900, "tickets": 96, "pressure": 10.7 /* % = tickets / capacity, null když bylo vše zavřené */,
-               "returned": 90, "withCatch": 55, "successRate": 61.1 /* % odevzdaných s úlovkem */, "catches": 80, "weightKg": 130.4, "weighed": 61, "avgLength": 44.1, "maxLength": 71,
-               "stockingKg": 0, "stockingPieces": 0, "stockingEvents": 0 /* zarybnění přesně ten den (bez okna) */, "open": true }],
-  "totals": { "from": "2026-08-01", "to": "2026-08-31", "days": 31, "openDays": 31, "capacity": 930, "tickets": 120, "pressure": 12.9, "…": "…", "stockingEvents": 1 },
+               "returned": 90, "withCatch": 55, "successRate": 61.1 /* % odevzdaných s úlovkem */, "catches": 80, "weightKg": 130.4, "weighed": 61, "avgLength": 44.1,
+               "minLength": 24, "q1Length": 36.5, "medianLength": 43, "q3Length": 51, "maxLength": 71 /* rozložení délek úlovků v okně */,
+               "stockingKg": 0, "stockingPieces": 0, "stockingEvents": 0 /* zarybnění přesně ten den (bez okna) */, "open": true,
+               "remaining": 412, "remainingStocked": 540, "remainingCaught": 128 /* zbývající ryby ze zarybnění: stav ke konci dne */ }],
+  "totals": { "from": "2026-08-01", "to": "2026-08-31", "days": 31, "openDays": 31, "capacity": 930, "tickets": 120, "pressure": 12.9, "…": "…", "stockingEvents": 1,
+              "remaining": 398, "remainingStocked": 540, "remainingCaught": 142 /* stav k „to“ */, "stockingWithoutPieces": 0,
+              "remainingBySpecies": [{ "revirId": "…", "revir": "…", "species": "kapr obecný", "remaining": 260 }] /* stav k „to“ po revírech a druzích, nejvíc nahoře */ },
   "stocking": [{ "date": "2026-08-01", "revirId": "…", "revir": "…", "subdistrict": null, "species": "kapr obecný", "ageClass": "2", "kg": 100, "pieces": 200 }],   // jen skutečná (ne plán), v období
+  "catchLengths": [["2026-08-03", 30], ["2026-08-03", 50], ["2026-08-03", 55]],   // jednotlivé úlovky zobrazených dnů [den, délka cm]
   "speciesList": ["kapr obecný", "lín obecný"] }
 ```
 
