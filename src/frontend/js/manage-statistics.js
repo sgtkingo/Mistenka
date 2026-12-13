@@ -19,7 +19,7 @@
     days: "Které dny grafy a dlaždice ukazují. Lze jen zúžit v rámci zvoleného rozsahu – datum mimo něj se posune na jeho hranici.",
     species: "Druh filtruje úlovky, hmotnost, délku, úspěšnost a zarybnění. Místenky a rybářský tlak se počítají vždy za všechny rybáře.",
     weather: "Nad grafy malé ikony počasí každého dne (obloha nebo jev – déšť, sníh, mlha…), při dostatku místa i denní teplota. U dlouhého období se ikony proředí; podrobnosti dne jsou vždy v tooltipu. Data: Open-Meteo.",
-    export: "Stáhne ZIP s kompletními daty zobrazených dnů a revíru pro další analýzy a predikční modely: dny.csv (den × revír: místenky, tlak, úlovky po druzích, délky, zarybnění, zbývající ryby, počasí), mistenky.csv (bez osobních údajů), ulovky.csv (jednotlivé ryby) a CTIMNE.txt s popisem sloupců. Všechny druhy, okno se nepoužije. Formát pro strojové zpracování: čárka, desetinná tečka, data ISO, UTF-8.",
+    export: "Stáhne ZIP s kompletními daty zobrazených dnů a revíru pro další analýzy a predikční modely: dny.csv (den × revír: místenky, tlak, úlovky po druzích, délky, zarybnění, zbývající ryby, počasí), mistenky.csv (bez osobních údajů, rybář jako pseudonym), ulovky.csv (jednotlivé ryby) a CTIMNE.txt s popisem sloupců. Všechny druhy, okno se nepoužije. Formát pro strojové zpracování: čárka, desetinná tečka, data ISO, UTF-8.",
     window: "Za jakou dobu se počítá hodnota každého dne v grafech. Součty (úlovky, hmotnost) se sčítají za celé okno, průměry a podíly jsou vážené přes celé okno (ne průměr denních procent). Dlaždice nahoře okno nepoužívají – jsou vždy za všechny zobrazené dny."
   };
   const WEEKDAYS = ["ne", "po", "út", "st", "čt", "pá", "so"];
@@ -231,11 +231,12 @@
       "  catches_<druh> = počet úlovků druhu ten den.",
       "",
       "mistenky.csv – jeden řádek = vystavená místenka, bez osobních údajů",
+      "  angler = pseudonym rybáře (stejný rybář = stejný kód ve všech exportech; z kódu číslo legitimace zjistit nejde; prázdný u anonymizovaných místenek);",
       "  purchased_at = nákup, lead_days = kolik dní před lovem; returned_late, closed_unreturned, no_catch, seized, suspicious;",
       "  catches, weight_kg, weighed, max_length_cm, species (druhy oddělené |).",
       "",
       "ulovky.csv – jeden řádek = úlovek",
-      "  species, length_cm, weight_kg, weight_estimated (1 = hmotnost dopočtená z délky), suspect (1 = odlehlé pozorování).",
+      "  angler (jako v mistenky.csv), species, length_cm, weight_kg, weight_estimated (1 = hmotnost dopočtená z délky), suspect (1 = odlehlé pozorování).",
       "",
       "Počasí: Open-Meteo.com, licence CC BY 4.0 (https://open-meteo.com/)."
     ].join("\r\n") + "\r\n";

@@ -1707,9 +1707,15 @@ test("přehledy: místenky, tržby, úlovky po druzích, uloveno vs. nasazeno, p
   const withFish = sold.rows.find((r) => r.catches === "3");
   assert.deepEqual([withFish.returned, withFish.no_catch, withFish.weight_kg, withFish.max_length_cm, withFish.species], ["1", "0", "2.5", "55", "kapr obecný|lín obecný"]);
   assert.equal(sold.rows.find((r) => r !== withFish).no_catch, "1");
+  // Pseudonym rybáře: krátký HMAC čísla legitimace (tajná sůl), stálý napříč exporty, různý pro různé rybáře.
+  assert.ok(sold.rows.every((r) => /^[0-9a-f]{10}$/.test(r.angler)), JSON.stringify(sold.rows.map((r) => r.angler)));
+  assert.notEqual(sold.rows[0].angler, sold.rows[1].angler, "dva různí rybáři");
+  assert.ok(!sold.rows.some((r) => ["74000001", "74000002"].includes(r.angler)), "ne číslo legitimace");
+  assert.deepEqual((await csv("kind=tickets&from=2026-08-03&to=2026-08-03&revirId=revir-a")).rows.map((r) => r.angler), sold.rows.map((r) => r.angler), "stálý");
   const fishRows = (await csv("kind=catches&from=2026-08-03&to=2026-08-03&revirId=revir-a")).rows;
   assert.deepEqual(fishRows.map((r) => [r.species, r.length_cm]), [["kapr obecný", "50"], ["kapr obecný", "55"], ["lín obecný", "30"]]);
   assert.equal(fishRows[0].ticket_id, withFish.ticket_id, "úlovky jdou spojit s místenkou");
+  assert.ok(fishRows.every((r) => r.angler === withFish.angler), "pseudonym i u úlovků");
   assert.equal((await csv("kind=nic")).status, 400);
   assert.equal((await csv("kind=days", "")).status, 401, "jen správce");
   const everything = await csv("kind=catches");

@@ -628,6 +628,16 @@ final class Reports
             $w['precipitationMm'], $w['pressureHpa'], $w['sunrise'], $w['sunset'], $rise !== null && $set !== null ? $set - $rise : null, $w['final']];
     }
 
+    // Pseudonym rybáře (sloupec angler): prvních 10 znaků HMAC-SHA256 čísla legitimace s tajnou solí z meta
+    // (vznikne při prvním exportu, je v záloze). Stejný rybář = stejný kód napříč exporty; bez soli z kódu číslo
+    // legitimace zjistit nejde. Anonymizovaná místenka (po lhůtě uchování) pseudonym nemá.
+    private static function anglerOf(): callable
+    {
+        Db::exec("INSERT IGNORE INTO {p}meta (name, value) VALUES ('stats_pseudonym_salt', ?)", bin2hex(random_bytes(32)));
+        $salt = (string) Db::metaGet('stats_pseudonym_salt');
+        return fn($memberId) => (string) $memberId !== '' ? substr(hash_hmac('sha256', (string) $memberId, $salt), 0, 10) : null;
+    }
+
     public function exportCsv($kind, $from, $to, $revirId): array
     {
         $kind = Js::s($kind);
@@ -647,14 +657,16 @@ final class Reports
         $args = [$revir, $revir, $rf, $rf, $rt, $rt];
 
         if ($kind === 'catches') {
-            $rows = array_map(fn($c) => [(int) $c['id'], (int) $c['ticket_id'], $c['fishing_date'], self::isoWeekday($c['fishing_date']), $c['revir_id'], $c['subdistrict'], $c['species'],
+            $angler = self::anglerOf();
+            $rows = array_map(fn($c) => [(int) $c['id'], (int) $c['ticket_id'], $angler($c['member_id']), $c['fishing_date'], self::isoWeekday($c['fishing_date']), $c['revir_id'], $c['subdistrict'], $c['species'],
                 $c['length_cm'], $c['weight_kg'], $c['weight_kg'] === null ? null : (int) $c['weight_estimated'], $c['suspect'] ? 1 : 0],
-                Db::all("SELECT c.id, c.ticket_id, t.fishing_date, t.revir_id, t.subdistrict, c.species, c.length_cm, c.weight_kg, c.weight_estimated, c.suspect
+                Db::all("SELECT c.id, c.ticket_id, t.member_id, t.fishing_date, t.revir_id, t.subdistrict, c.species, c.length_cm, c.weight_kg, c.weight_estimated, c.suspect
                     FROM {p}catches c JOIN {p}tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND {$scope} ORDER BY t.fishing_date, c.ticket_id, c.id", ...$args));
-            return ['filename' => $filename, 'csv' => self::csvOf(['catch_id', 'ticket_id', 'date', 'weekday', 'revir_id', 'subdistrict', 'species', 'length_cm', 'weight_kg', 'weight_estimated', 'suspect'], $rows)];
+            return ['filename' => $filename, 'csv' => self::csvOf(['catch_id', 'ticket_id', 'angler', 'date', 'weekday', 'revir_id', 'subdistrict', 'species', 'length_cm', 'weight_kg', 'weight_estimated', 'suspect'], $rows)];
         }
 
         if ($kind === 'tickets') {
+            $angler = self::anglerOf();
             $of = [];
             foreach (Db::all("SELECT c.ticket_id, c.species, c.length_cm, c.weight_kg FROM {p}catches c JOIN {p}tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND {$scope} ORDER BY c.id", ...$args) as $c) {
                 $x = $of[$c['ticket_id']] ?? ['n' => 0, 'kg' => 0.0, 'weighed' => 0, 'max' => null, 'species' => []];
@@ -668,11 +680,11 @@ final class Reports
             foreach (Db::all("SELECT t.* FROM {p}tickets t WHERE t.status = 'issued' AND {$scope} ORDER BY t.fishing_date, t.id", ...$args) as $t) {
                 $x = $of[$t['id']] ?? ['n' => 0, 'kg' => 0.0, 'weighed' => 0, 'max' => null, 'species' => []];
                 $bought = Time::pragueToday(new \DateTimeImmutable($t['created_at']));
-                $rows[] = [(int) $t['id'], $t['fishing_date'], self::isoWeekday($t['fishing_date']), $t['revir_id'], $t['subdistrict'], $t['created_at'], self::daysBetween($bought, $t['fishing_date']),
+                $rows[] = [(int) $t['id'], $angler($t['member_id']), $t['fishing_date'], self::isoWeekday($t['fishing_date']), $t['revir_id'], $t['subdistrict'], $t['created_at'], self::daysBetween($bought, $t['fishing_date']),
                     $t['voucher_code'] ? 1 : 0, round((int) $t['price_halere']) / 100, $t['returned_at'] ? 1 : 0, $t['returned_at'], (int) $t['return_late'] ? 1 : 0, $t['closed_at'] ? 1 : 0,
                     (int) $t['no_catch'] ? 1 : 0, $t['seized_at'] ? 1 : 0, (int) $t['suspicious'] ? 1 : 0, $x['n'], round($x['kg'], 3), $x['weighed'], $x['max'], implode('|', $x['species'])];
             }
-            return ['filename' => $filename, 'csv' => self::csvOf(['ticket_id', 'date', 'weekday', 'revir_id', 'subdistrict', 'purchased_at', 'lead_days', 'voucher', 'price_czk', 'returned', 'returned_at', 'returned_late', 'closed_unreturned', 'no_catch', 'seized', 'suspicious', 'catches', 'weight_kg', 'weighed', 'max_length_cm', 'species'], $rows)];
+            return ['filename' => $filename, 'csv' => self::csvOf(['ticket_id', 'angler', 'date', 'weekday', 'revir_id', 'subdistrict', 'purchased_at', 'lead_days', 'voucher', 'price_czk', 'returned', 'returned_at', 'returned_late', 'closed_unreturned', 'no_catch', 'seized', 'suspicious', 'catches', 'weight_kg', 'weighed', 'max_length_cm', 'species'], $rows)];
         }
 
         // days: řada dne po revírech (timeline s oknem Den), místa z rybářského tlaku, úlovky po druzích.

@@ -1,5 +1,6 @@
 "use strict";
 // Zarybnění, přehledy a uzávěrky (B6). Smlouva v docs/API.md, sekce „Zarybnění a přehledy“.
+const crypto = require("node:crypto");
 const { transaction } = require("./db");
 const time = require("./time");
 const emails = require("./emails");
@@ -512,6 +513,15 @@ function createReports({ db, config, appUrl, weather = null }) {
     return [w.tempMax, w.tempMin, w.windKmh, w.gustsKmh, w.windDir, w.wind, w.cloudCover, w.weatherCode, w.sky, w.conditions, w.precipitationMm, w.pressureHpa, w.sunrise, w.sunset, rise !== null && set !== null ? set - rise : null, w.final];
   };
 
+  // Pseudonym rybáře (sloupec angler): prvních 10 znaků HMAC-SHA256 čísla legitimace s tajnou solí z meta
+  // (vznikne při prvním exportu, je v záloze). Stejný rybář = stejný kód napříč exporty; bez soli z kódu číslo
+  // legitimace zjistit nejde. Anonymizovaná místenka (po lhůtě uchování) pseudonym nemá.
+  function anglerOf() {
+    db.prepare("INSERT INTO meta (key, value) VALUES ('stats_pseudonym_salt', ?) ON CONFLICT (key) DO NOTHING").run(crypto.randomBytes(32).toString("hex"));
+    const salt = db.prepare("SELECT value FROM meta WHERE key = 'stats_pseudonym_salt'").get().value;
+    return (memberId) => (memberId ? crypto.createHmac("sha256", salt).update(String(memberId)).digest("hex").slice(0, 10) : null);
+  }
+
   function exportCsv({ kind, from, to, revirId } = {}) {
     if (!EXPORT_KINDS.includes(kind)) throw new ApiError(400, "invalid_kind", "Neznámý export (days | tickets | catches).");
     const revir = validRevir(revirId);
@@ -525,13 +535,15 @@ function createReports({ db, config, appUrl, weather = null }) {
     const scopeArgs = [revir, revir, range?.from ?? null, range?.from ?? null, range?.to ?? null, range?.to ?? null];
 
     if (kind === "catches") {
-      const rows = db.prepare(`SELECT c.id, c.ticket_id, t.fishing_date, t.revir_id, t.subdistrict, c.species, c.length_cm, c.weight_kg, c.weight_estimated, c.suspect
+      const angler = anglerOf();
+      const rows = db.prepare(`SELECT c.id, c.ticket_id, t.member_id, t.fishing_date, t.revir_id, t.subdistrict, c.species, c.length_cm, c.weight_kg, c.weight_estimated, c.suspect
         FROM catches c JOIN tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND ${scope} ORDER BY t.fishing_date, c.ticket_id, c.id`).all(...scopeArgs)
-        .map((c) => [c.id, c.ticket_id, c.fishing_date, isoWeekday(c.fishing_date), c.revir_id, c.subdistrict, c.species, c.length_cm, c.weight_kg, c.weight_kg === null ? null : c.weight_estimated, c.suspect ? 1 : 0]);
-      return { filename, csv: csvOf(["catch_id", "ticket_id", "date", "weekday", "revir_id", "subdistrict", "species", "length_cm", "weight_kg", "weight_estimated", "suspect"], rows) };
+        .map((c) => [c.id, c.ticket_id, angler(c.member_id), c.fishing_date, isoWeekday(c.fishing_date), c.revir_id, c.subdistrict, c.species, c.length_cm, c.weight_kg, c.weight_kg === null ? null : c.weight_estimated, c.suspect ? 1 : 0]);
+      return { filename, csv: csvOf(["catch_id", "ticket_id", "angler", "date", "weekday", "revir_id", "subdistrict", "species", "length_cm", "weight_kg", "weight_estimated", "suspect"], rows) };
     }
 
     if (kind === "tickets") {
+      const angler = anglerOf();
       const catchesOf = new Map();
       for (const c of db.prepare(`SELECT c.ticket_id, c.species, c.length_cm, c.weight_kg FROM catches c JOIN tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND ${scope} ORDER BY c.id`).all(...scopeArgs)) {
         const x = catchesOf.get(c.ticket_id) || { n: 0, kg: 0, weighed: 0, max: null, species: [] };
@@ -544,11 +556,11 @@ function createReports({ db, config, appUrl, weather = null }) {
       const rows = db.prepare(`SELECT t.* FROM tickets t WHERE t.status = 'issued' AND ${scope} ORDER BY t.fishing_date, t.id`).all(...scopeArgs).map((t) => {
         const x = catchesOf.get(t.id) || { n: 0, kg: 0, weighed: 0, max: null, species: [] };
         const bought = time.pragueToday(new Date(t.created_at));
-        return [t.id, t.fishing_date, isoWeekday(t.fishing_date), t.revir_id, t.subdistrict, t.created_at, daysBetween(bought, t.fishing_date), t.voucher_code ? 1 : 0, Math.round(t.price_halere) / 100,
+        return [t.id, angler(t.member_id), t.fishing_date, isoWeekday(t.fishing_date), t.revir_id, t.subdistrict, t.created_at, daysBetween(bought, t.fishing_date), t.voucher_code ? 1 : 0, Math.round(t.price_halere) / 100,
           t.returned_at ? 1 : 0, t.returned_at, t.return_late ? 1 : 0, t.closed_at ? 1 : 0, t.no_catch ? 1 : 0, t.seized_at ? 1 : 0, t.suspicious ? 1 : 0,
           x.n, Math.round(x.kg * 1000) / 1000, x.weighed, x.max, x.species.join("|")];
       });
-      return { filename, csv: csvOf(["ticket_id", "date", "weekday", "revir_id", "subdistrict", "purchased_at", "lead_days", "voucher", "price_czk", "returned", "returned_at", "returned_late", "closed_unreturned", "no_catch", "seized", "suspicious", "catches", "weight_kg", "weighed", "max_length_cm", "species"], rows) };
+      return { filename, csv: csvOf(["ticket_id", "angler", "date", "weekday", "revir_id", "subdistrict", "purchased_at", "lead_days", "voucher", "price_czk", "returned", "returned_at", "returned_late", "closed_unreturned", "no_catch", "seized", "suspicious", "catches", "weight_kg", "weighed", "max_length_cm", "species"], rows) };
     }
 
     // days: řada dne po revírech (timeline s oknem Den), místa z rybářského tlaku, úlovky po druzích.
