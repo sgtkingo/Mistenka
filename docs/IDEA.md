@@ -41,4 +41,6 @@ Do databáze budeme logovat i jaké bylo ten den počasí - teploty den, noc, v�
 
 Přidej vliv počasí ke statistice (volitelně přes chbox) - malé ikonky do grafu nahoru. Přidáme také možnost stáhnout kompletní statistické data jako CSV. (budeme nad nimi stavět predikční modely, takže čím více dat, tím lépe) 
 
+Ještě nám chybí statistika: Průměrný počet úlovků
+
 Predikce: Když už sbíráme tolik dat, můžeme zkusit nějaké predikce.  Zkusíme sadu modelů a variant features, s cílem predikovat jaká je výhledová úspěšnost lovu na den dopředu. Testovat to budee na backrollu, ale zatím máme jen malý vzorek, sázím na DCT nebo nádstavby nad LR - modely musí být malé a rychlé. 

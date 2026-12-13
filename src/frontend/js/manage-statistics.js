@@ -19,7 +19,7 @@
     days: "Které dny grafy a dlaždice ukazují. Lze jen zúžit v rámci zvoleného rozsahu – datum mimo něj se posune na jeho hranici.",
     species: "Druh filtruje úlovky, hmotnost, délku, úspěšnost a zarybnění. Místenky a rybářský tlak se počítají vždy za všechny rybáře.",
     weather: "Nad grafy malé ikony počasí každého dne (obloha nebo jev – déšť, sníh, mlha…), při dostatku místa i denní teplota. U dlouhého období se ikony proředí; podrobnosti dne jsou vždy v tooltipu. Data: Open-Meteo.",
-    export: "Stáhne ZIP s kompletními daty zobrazených dnů a revíru pro další analýzy a predikční modely: dny.csv (den × revír: místenky, tlak, úlovky po druzích, délky, zarybnění, zbývající ryby, počasí), mistenky.csv (bez osobních údajů, rybář jako pseudonym), ulovky.csv (jednotlivé ryby) a CTIMNE.txt s popisem sloupců. Všechny druhy, okno se nepoužije. Formát pro strojové zpracování: čárka, desetinná tečka, data ISO, UTF-8.",
+    export: "Stáhne ZIP se dvěma soubory CSV za zobrazené dny podle nastavení (rozsah, revír, druh, okno): hodnoty grafů po dnech (místenky, tlak, odevzdání, úlovky, hmotnost, délky, zarybnění, zbývající ryby, počasí) a záznamy o skutečném zarybnění. Čistá čísla bez formátování: čárka jako oddělovač, desetinná tečka, data ISO, UTF-8.",
     top: "Za zobrazené dny a revír; druh filtruje úlovky. Nejvíc ryb = počet úlovků (při shodě hmotnost, pak nejdelší ryba). Největší ryba = nejdelší úlovek rybáře (při shodě hmotnost). Nejefektivnější = úlovků na vystavenou místenku, jen rybáři s aspoň 3 místenkami (jeden šťastný den nerozhoduje). Jméno je z poslední místenky rybáře v období, kód pod ním je pseudonym ze sloupce angler v exportu dat.",
     window: "Za jakou dobu se počítá hodnota každého dne v grafech. Součty (úlovky, hmotnost) se sčítají za celé okno, průměry a podíly jsou vážené přes celé okno (ne průměr denních procent). Dlaždice nahoře okno nepoužívají – jsou vždy za všechny zobrazené dny."
   };
@@ -33,18 +33,12 @@
   const cm = (n) => (n === null || n === undefined ? "—" : `${num(n)} cm`);
   // Počasí dne (Open-Meteo): stručně do tabulky a podrobně do tooltipu; null = počasí ten den neznáme.
   const isVal = (v) => v !== null && v !== undefined;
-  const WEATHER_SOURCE = '<p class="stat-source">Počasí: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0)</p>';
   // Ikona dne: jev (bouřka, sníh, déšť, mrholení, mlha), jinak obloha podle průměrné oblačnosti.
   const CONDITION_ICONS = { "bouřka": "⛈️", "sníh": "🌨️", "mrznoucí déšť": "🌧️", "déšť": "🌧️", "mrholení": "🌦️", "mlha": "🌫️" };
   const SKY_ICONS = { "slunečno": "☀️", "polojasno": "🌤️", "oblačno": "⛅", "zataženo": "☁️" };
   const weatherIcon = (w) => CONDITION_ICONS[w.conditions] || SKY_ICONS[w.sky] || "·";
   const deg = (v) => (isVal(v) ? `${num(v)} °C` : "—");
   const skyText = (w) => [w.sky, w.conditions].filter(Boolean).join(", ");
-  const weatherCell = (w) => {
-    if (!w) return "—";
-    const rest = [skyText(w), isVal(w.windKmh) ? `${w.wind ? `${w.wind} ` : ""}${num(w.windKmh, 0)} km/h` : ""].filter(Boolean).join(" · ");
-    return `<span class="stat-weather"><b>${esc(`${isVal(w.tempMax) ? num(w.tempMax) : "—"} / ${deg(w.tempMin)}`)}</b>${rest ? `<small>${esc(rest)}</small>` : ""}</span>`;
-  };
   const weatherLines = (w) => (w ? [
     `Počasí: den ${deg(w.tempMax)}, noc ${deg(w.tempMin)}${skyText(w) ? ` · ${esc(skyText(w))}` : ""}`,
     [isVal(w.windKmh) ? `Vítr ${w.wind ? `${w.wind} ` : ""}${num(w.windKmh, 0)} km/h${isVal(w.gustsKmh) ? `, nárazy ${num(w.gustsKmh, 0)}` : ""}` : "", isVal(w.precipitationMm) && w.precipitationMm > 0 ? `srážky ${num(w.precipitationMm)} mm` : "", isVal(w.pressureHpa) ? `${num(w.pressureHpa, 0)} hPa` : ""].filter(Boolean).join(" · "),
@@ -60,7 +54,6 @@
   const WEATHER_KEY = "mistenkaStatWeather";
   const storedWeather = () => { try { return localStorage.getItem(WEATHER_KEY) === "1"; } catch { return false; } };
   const state = { range: "all", from: "", to: "", bounds: null, window: "month", revirId: "", species: "", weather: storedWeather() };
-  const EXPORTS = [["days", "dny.csv"], ["tickets", "mistenky.csv"], ["catches", "ulovky.csv"]];
   let request = 0;
   let shown = null; // naposledy vykreslená data (pro export do PDF)
 
@@ -186,7 +179,29 @@
       qs("#statPdf").disabled = false;
     } catch (error) { if (id === request) out.innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }
   }
-  // Export dat: tři CSV ze serveru (zobrazené dny a revír, všechny druhy, bez okna) + popis sloupců v jednom ZIPu.
+  // Export dat (jeden ZIP, js/zip.js): dva CSV za zobrazené dny – hodnoty grafů po dnech (body okna tak, jak jsou na stránce) a záznamy
+  // o skutečném zarybnění (GET /manage/stocking po letech, stejný revír a druh). Nic se nepřepočítává, jen čistá čísla.
+  const csvCell = (v) => {
+    if (v === null || v === undefined) return "";
+    const text = typeof v === "boolean" ? (v ? "1" : "0") : String(v);
+    return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  };
+  const csvOf = (header, rows) => [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+  const DAY_COLUMNS = [
+    ["date", (p) => p.date], ["window_from", (p) => p.windowFrom], ["open", (p) => p.open], ["tickets", (p) => p.tickets],
+    ["pressure", (p) => p.pressure], ["pressure_days", (p) => p.pressureDays], ["day_pressure", (p) => p.dayPressure], ["expected_tickets", (p) => p.expectedTickets],
+    ["returned", (p) => p.returned], ["with_catch", (p) => p.withCatch], ["success_rate_pct", (p) => p.successRate], ["catches", (p) => p.catches],
+    ["weight_kg", (p) => p.weightKg], ["weighed", (p) => p.weighed], ["avg_length_cm", (p) => p.avgLength], ["min_length_cm", (p) => p.minLength],
+    ["q1_length_cm", (p) => p.q1Length], ["median_length_cm", (p) => p.medianLength], ["q3_length_cm", (p) => p.q3Length], ["max_length_cm", (p) => p.maxLength],
+    ["stocking_kg", (p) => p.stockingKg], ["stocking_pieces", (p) => p.stockingPieces], ["stocking_events", (p) => p.stockingEvents],
+    ["remaining_fish", (p) => p.remaining], ["remaining_stocked", (p) => p.remainingStocked], ["remaining_caught", (p) => p.remainingCaught],
+    ["temp_max_c", (p) => p.weather?.tempMax], ["temp_min_c", (p) => p.weather?.tempMin], ["wind_kmh", (p) => p.weather?.windKmh], ["gusts_kmh", (p) => p.weather?.gustsKmh],
+    ["wind_dir_deg", (p) => p.weather?.windDir], ["wind_dir", (p) => p.weather?.wind], ["cloud_cover_pct", (p) => p.weather?.cloudCover], ["weather_code", (p) => p.weather?.weatherCode],
+    ["sky", (p) => p.weather?.sky], ["conditions", (p) => p.weather?.conditions], ["precipitation_mm", (p) => p.weather?.precipitationMm], ["pressure_hpa", (p) => p.weather?.pressureHpa],
+    ["sunrise", (p) => p.weather?.sunrise], ["sunset", (p) => p.weather?.sunset]
+  ];
+  const STOCKING_COLUMNS = [["id", "id"], ["date", "date"], ["revir_id", "revirId"], ["revir", "revir"], ["subdistrict", "subdistrict"], ["species", "species"], ["age_class", "ageClass"],
+    ["kg", "kg"], ["pieces", "pieces"], ["cost_czk", (s) => (s.costHalere === null || s.costHalere === undefined ? null : s.costHalere / 100)], ["supplier", "supplier"], ["note", "note"]];
   async function exportData() {
     const data = shown;
     if (!data) return;
@@ -195,52 +210,24 @@
     button.disabled = true;
     button.textContent = "Připravuji…";
     try {
-      const base = (window.MISTENKA_ENV && window.MISTENKA_ENV.apiBase) || "/api";
-      const files = [];
-      for (const [kind, name] of EXPORTS) {
-        const params = new URLSearchParams({ kind, from: data.from, to: data.to, ...(state.revirId ? { revirId: state.revirId } : {}) });
-        const response = await fetch(`${base}/manage/stats/export.csv${base.includes("?") ? "&" : "?"}${params}`, { credentials: "same-origin" });
-        if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || `HTTP ${response.status}`);
-        files.push({ name, data: new Uint8Array(await response.arrayBuffer()) });
+      const stocking = [];
+      for (let year = Number(data.from.slice(0, 4)); year <= Number(data.to.slice(0, 4)); year += 1) {
+        const res = await api("/manage/stocking", { query: { year, planned: "0", ...(state.revirId ? { revirId: state.revirId } : {}) } });
+        stocking.push(...res.stocking.filter((x) => x.date >= data.from && x.date <= data.to && (!state.species || x.species === state.species)));
       }
-      files.push({ name: "CTIMNE.txt", data: readme(data) });
-      const zip = await window.MistenkaZip.build(files);
-      window.MistenkaPdf.download(zip, `mistenka-data-${data.from}_${data.to}${state.revirId ? `-${state.revirId}` : ""}.zip`);
+      stocking.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id));
+      const tag = `${data.from}_${data.to}${state.revirId ? `-${state.revirId}` : ""}`;
+      const zip = await window.MistenkaZip.build([
+        { name: `statistiky-dny-${tag}-okno-${data.window}.csv`, data: csvOf(DAY_COLUMNS.map(([h]) => h), data.points.map((p) => DAY_COLUMNS.map(([, f]) => f(p)))) },
+        { name: `zarybneni-${tag}.csv`, data: csvOf(STOCKING_COLUMNS.map(([h]) => h), stocking.map((x) => STOCKING_COLUMNS.map(([, f]) => (typeof f === "function" ? f(x) : x[f])))) }
+      ]);
+      window.MistenkaPdf.download(zip, `statistiky-${tag}-okno-${data.window}.zip`);
     } catch (error) {
       window.Mistenka.showToast(`Data se nepodařilo stáhnout: ${error.message}`, "error");
     } finally {
       button.textContent = label;
       button.disabled = false;
     }
-  }
-  // Popis souborů a sloupců (přibalený do ZIPu); podrobně v docs/API.md → Export statistických dat.
-  function readme(data) {
-    return [
-      "Místenka – statistická data",
-      `Období: ${data.from} – ${data.to} · revír: ${data.revir} · vytvořeno ${new Date().toLocaleString("cs-CZ")}`,
-      "",
-      "Formát: CSV, UTF-8, oddělovač čárka, desetinná tečka, data YYYY-MM-DD, okamžiky ISO 8601 v UTC, 0/1 = ne/ano, prázdná buňka = neznámo.",
-      "Spojení: ulovky.ticket_id = mistenky.ticket_id; mistenky a ulovky s dny přes date + revir_id.",
-      "",
-      "dny.csv – jeden řádek = den × revír (hodnoty dne, žádné okno)",
-      "  weekday 1 = pondělí … 7 = neděle; open = revír ten den otevřený; capacity = místa; tickets = vystavené místenky;",
-      "  expected_tickets = obvyklý počet místenek (obsazenost 30 dní před dnem × místa); pressure = rybářský tlak dne (tickets / expected_tickets);",
-      "  returned, with_catch = odevzdané a z nich s úlovkem; catches, weight_kg, weighed = úlovky, jejich hmotnost a počet vážených;",
-      "  *_length_cm = rozložení délek dne; stocking_* = skutečné zarybnění ten den; remaining_* = odhad zbývajících ryb ze zarybnění ke konci dne;",
-      "  počasí: temp_max_c / temp_min_c (den / noc), wind_kmh, gusts_kmh, wind_dir_deg + wind_dir (odkud vane), cloud_cover_pct, weather_code (WMO),",
-      "  sky, conditions, precipitation_mm, pressure_hpa, sunrise, sunset (místní čas), daylight_min, weather_final (0 = den ještě neskončil);",
-      "  catches_<druh> = počet úlovků druhu ten den.",
-      "",
-      "mistenky.csv – jeden řádek = vystavená místenka, bez osobních údajů",
-      "  angler = pseudonym rybáře (stejný rybář = stejný kód ve všech exportech; z kódu číslo legitimace zjistit nejde; prázdný u anonymizovaných místenek);",
-      "  purchased_at = nákup, lead_days = kolik dní před lovem; returned_late, closed_unreturned, no_catch, seized, suspicious;",
-      "  catches, weight_kg, weighed, max_length_cm, species (druhy oddělené |).",
-      "",
-      "ulovky.csv – jeden řádek = úlovek",
-      "  angler (jako v mistenky.csv), species, length_cm, weight_kg, weight_estimated (1 = hmotnost dopočtená z délky), suspect (1 = odlehlé pozorování).",
-      "",
-      "Počasí: Open-Meteo.com, licence CC BY 4.0 (https://open-meteo.com/)."
-    ].join("\r\n") + "\r\n";
   }
   function fillSpecies(list) {
     const select = qs("#statSpecies");
@@ -339,7 +326,6 @@
   function render(data) {
     const out = qs("#statOut");
     const { points, window: win } = data;
-    const isDay = win === "day";
     out.innerHTML = `
       <h2 class="manage-h2 stat-h2">Souhrn za ${esc(formatCzDate(data.from))} – ${esc(formatCzDate(data.to))} <small class="muted-inline">${esc(`${data.revir}${speciesNote()} · ${dayCount(data.from, data.to)} dní`)}</small></h2>
       <div class="kpi-grid stat-kpis">${tilesOf(data).map(([label, value, hint]) => `<div class="kpi"><small>${esc(label)}</small><b>${esc(value)}</b>${hint ? `<em>${esc(hint)}</em>` : ""}</div>`).join("")}</div>
@@ -351,13 +337,12 @@
         <div class="viz-card" data-chart="success"></div>
         <div class="viz-card" data-chart="remaining"></div>
       </div>
-      <p class="field-help">Najetím na graf uvidíte hodnoty dne a za jaké dny se počítají. Čárkovaná ryska ▼ = skutečné zarybnění${state.species ? " zvoleného druhu" : ""} (ne plán); v tooltipu je, co se nasadilo.</p>
+      <p class="field-help">Najetím na graf uvidíte hodnoty dne a za jaké dny se počítají. Čárkovaná ryska ▼ = skutečné zarybnění${state.species ? " zvoleného druhu" : ""} (ne plán); v tooltipu je, co se nasadilo.${points.some((p) => p.weather) ? ' Počasí: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0).' : ""}</p>
       ${data.stocking.length ? `<h2 class="manage-h2">Zarybnění v období</h2><div id="statStocking"></div>` : ""}
       ${remainingRows(data).length ? `<h2 class="manage-h2">Zbývající ryby podle druhu <small class="muted-inline">odhad k ${esc(formatCzDate(data.to))}</small></h2>
         <table class="data-table"><thead><tr><th>Revír</th><th>Druh</th><th>Zbývá</th></tr></thead><tbody>${remainingRows(data).map(([revir, species, left]) => `<tr><td data-label="Revír">${esc(revir)}</td><td data-label="Druh"><b>${esc(species)}</b></td><td data-label="Zbývá">${esc(left)}</td></tr>`).join("")}</tbody></table>` : ""}
       ${topBoards(data).some((b) => b.rows.length) ? `<h2 class="manage-h2">Nejúspěšnější rybáři${infoTip(TIPS.top)} <small class="muted-inline">${esc(`${data.revir}${speciesNote()}`)} · za zobrazené dny</small></h2>
-        <div class="stat-top">${topBoards(data).map((b) => `<section class="stat-top-card"><h3>${esc(b.title)}</h3>${b.rows.length ? `<ol>${b.rows.map((r, i) => `<li><span class="stat-medal">${MEDALS[i]}</span><div class="stat-top-body"><div class="stat-top-line"><b class="stat-top-name">${esc(r.name)}</b><b class="stat-top-num">${esc(r.value)}</b></div><small class="stat-top-detail">${esc(r.detail)} · <span class="stat-code" title="Kód rybáře ve sloupci angler v exportu dat">${esc(r.angler)}</span></small></div></li>`).join("")}</ol>` : `<p class="muted">${esc(b.empty)}</p>`}</section>`).join("")}</div>` : ""}
-      <details class="invite-box stat-table"><summary>Tabulka po dnech (hodnoty okna)</summary><div id="statTable"></div></details>`;
+        <div class="stat-top">${topBoards(data).map((b) => `<section class="stat-top-card"><h3>${esc(b.title)}</h3>${b.rows.length ? `<ol>${b.rows.map((r, i) => `<li><span class="stat-medal">${MEDALS[i]}</span><div class="stat-top-body"><div class="stat-top-line"><b class="stat-top-name">${esc(r.name)}</b><b class="stat-top-num">${esc(r.value)}</b></div><small class="stat-top-detail">${esc(r.detail)} · <span class="stat-code" title="Kód rybáře (pseudonym)">${esc(r.angler)}</span></small></div></li>`).join("")}</ol>` : `<p class="muted">${esc(b.empty)}</p>`}</section>`).join("")}</div>` : ""}`;
     for (const def of chartDefs(data)) charts.timeline(qs(`[data-chart="${def.key}"]`, out), def);
 
     if (data.stocking.length) {
@@ -368,16 +353,6 @@
       };
       draw();
     }
-    // Tabulkové zobrazení grafů: hodnoty okna ve dnech, kdy okno něco obsahuje (nejnovější nahoře).
-    const labels = labelsOf(points);
-    const rows = points.map((p, i) => ({ p, label: labels[i].full })).filter(({ p }) => p.tickets || p.catches || p.stockingEvents).reverse();
-    const table = qs("#statTable");
-    const drawTable = () => {
-      table.innerHTML = rows.length ? `<table class="data-table"><thead><tr><th>Den</th>${isDay ? "" : "<th>Okno od</th>"}<th>Místenky</th><th>Tlak</th><th>Odevzdané</th><th>Úspěšnost</th><th>Úlovky</th><th>Hmotnost</th><th>Ø délka</th><th>Medián</th><th>Min–max</th><th>Zarybnění ten den</th><th>Zbývá ryb</th><th>Počasí</th></tr></thead><tbody>${pagerFor(table, "Stránky tabulky statistik", drawTable).slice(rows).map(({ p, label }) => `
-        <tr><td data-label="Den"><b>${esc(label)}</b></td>${isDay ? "" : `<td data-label="Okno od">${esc(formatCzDate(p.windowFrom))}</td>`}<td data-label="Místenky">${p.tickets}</td><td data-label="Tlak">${p.pressure === null ? "—" : `${esc(pressureLabel(p.pressure))} <small class="muted-inline">${esc(times(p.pressure))}</small>`}</td><td data-label="Odevzdané">${p.returned}</td><td data-label="Úspěšnost">${esc(pct(p.successRate))}</td>
-        <td data-label="Úlovky">${p.catches}</td><td data-label="Hmotnost">${esc(kg(p.weightKg))}</td><td data-label="Ø délka">${esc(cm(p.avgLength))}</td><td data-label="Medián">${esc(cm(p.medianLength))}</td><td data-label="Min–max">${p.catches ? esc(`${num(p.minLength)}–${num(p.maxLength)} cm`) : "—"}</td><td data-label="Zarybnění">${p.stockingEvents ? esc(amount(p.stockingKg, p.stockingPieces) || `${p.stockingEvents}×`) : ""}</td><td data-label="Zbývá ryb">${p.remaining} ks</td><td data-label="Počasí">${weatherCell(p.weather)}</td></tr>`).join("")}</tbody></table>${points.some((p) => p.weather) ? WEATHER_SOURCE : ""}` : '<p class="muted">Žádná data.</p>';
-    };
-    drawTable();
   }
 
   // Nejúspěšnější rybáři: tři žebříčky (nejvíc ryb, největší ryba, nejefektivnější) – název, řádky { name, angler, value, detail }.
