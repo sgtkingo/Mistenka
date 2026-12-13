@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 
-const SCHEMA_VERSION = 22;
+const SCHEMA_VERSION = 23; // v23: počasí po dnech (weather_days)
 
 // Sloupce tabulky users (sdílí vytvoření i migrace).
 const USERS_COLUMNS = `
@@ -421,6 +421,27 @@ function openDatabase(dataDir, { autoRecover = true } = {}) {
       resolved_at TEXT,
       updated_at TEXT,
       updated_by INTEGER
+    );
+    -- Počasí po dnech na revíru (lib/weather.js): z Open-Meteo podle GPS revíru, nebo z přiloženého souboru
+    -- config/weather/<revír>.json. final = 0: den ještě neskončil, příští stažení ho přepíše.
+    CREATE TABLE IF NOT EXISTS weather_days (
+      revir_id TEXT NOT NULL,
+      date TEXT NOT NULL,                      -- YYYY-MM-DD (místní den)
+      temp_max REAL,                           -- °C, nejvyšší za den
+      temp_min REAL,                           -- °C, nejnižší (noc)
+      wind_kmh REAL,                           -- nejvyšší rychlost větru, km/h
+      gusts_kmh REAL,                          -- nejsilnější nárazy, km/h
+      wind_dir INTEGER,                        -- převládající směr, odkud vane (°)
+      cloud_cover INTEGER,                     -- průměrná oblačnost, %
+      weather_code INTEGER,                    -- kód počasí WMO (déšť, sníh, mlha …)
+      precipitation_mm REAL,                   -- srážky za den, mm
+      pressure_hpa REAL,                       -- průměrný tlak přepočtený na hladinu moře, hPa
+      sunrise TEXT,                            -- HH:MM místního času
+      sunset TEXT,
+      final INTEGER NOT NULL DEFAULT 1,
+      source TEXT NOT NULL,
+      fetched_at TEXT NOT NULL,
+      PRIMARY KEY (revir_id, date)
     );
     -- Žádosti „Jsem porybný“ (notifikace pro správce). unverified = čeká na ověření e-mailu žadatele.
     CREATE TABLE IF NOT EXISTS warden_requests (

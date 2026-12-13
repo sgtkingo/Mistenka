@@ -7,7 +7,7 @@ defined('ABSPATH') || exit;
 
 final class Db
 {
-    public const SCHEMA_VERSION = 23; // v23: odběr novinek (users.newsletter_*), oznámení zarybnění (stocking_events.notify_pending, notified_at)
+    public const SCHEMA_VERSION = 24; // v24: počasí po dnech (weather_days); v23: odběr novinek (users.newsletter_*), oznámení zarybnění (stocking_events.notify_pending, notified_at)
 
     // Sloupce, které se z $wpdb (vrací řetězce) převádějí na čísla – výstup API musí mít čísla jako Node.
     private const INT = ['id', 'ticket_id', 'user_id', 'price_halere', 'amount_due_halere', 'return_late', 'no_catch', 'seized_by', 'cancelled_by',
@@ -233,7 +233,7 @@ final class Db
     {
         return ['meta', 'users', 'sessions', 'auth_tokens', 'audit_events', 'tickets', 'settings_versions', 'stocking_events', 'stocking_budgets',
             'backups', 'season_reports', 'ticket_checks', 'limit_violations', 'member_blocks', 'announcements', 'seasons', 'closures',
-            'ticket_tokens', 'catches', 'vouchers', 'bank_transactions', 'email_outbox', 'email_accounts', 'warden_requests', 'bug_reports', 'rate_limits'];
+            'ticket_tokens', 'catches', 'vouchers', 'bank_transactions', 'email_outbox', 'email_accounts', 'warden_requests', 'bug_reports', 'rate_limits', 'weather_days'];
     }
 
     // Vytvoření a aktualizace tabulek (dbDelta) – při aktivaci a po aktualizaci pluginu.
@@ -623,6 +623,26 @@ final class Db
   PRIMARY KEY  (id),
   KEY user_id (user_id,id),
   KEY action_token (action_token_hash)
+) $c;";
+        // Počasí po dnech na revíru (includes/Weather.php): teploty, vítr, oblačnost, kód WMO, srážky, tlak, východ a západ slunce.
+        $sql[] = "CREATE TABLE {$p}weather_days (
+  revir_id VARCHAR(64) NOT NULL,
+  date DATE NOT NULL,
+  temp_max DOUBLE NULL,
+  temp_min DOUBLE NULL,
+  wind_kmh DOUBLE NULL,
+  gusts_kmh DOUBLE NULL,
+  wind_dir SMALLINT NULL,
+  cloud_cover SMALLINT NULL,
+  weather_code SMALLINT NULL,
+  precipitation_mm DOUBLE NULL,
+  pressure_hpa DOUBLE NULL,
+  sunrise CHAR(5) NULL,
+  sunset CHAR(5) NULL,
+  final TINYINT NOT NULL DEFAULT 1,
+  source VARCHAR(40) NULL,
+  fetched_at $ts NULL,
+  PRIMARY KEY  (revir_id,date)
 ) $c;";
         $sql[] = "CREATE TABLE {$p}rate_limits (
   bucket VARCHAR(191) NOT NULL,

@@ -170,6 +170,10 @@ def bundle_config(z, org_file):
             revir["speciesRules"] = species_ref(revir["speciesRules"])
         z.writestr(f"{name}/config/reviry/{rid}.json", dump(revir))
         entries.append(f"reviry/{rid}.json")
+        # Počasí od začátku lovu (scripts/weather-seed.py) – úloha „weather“ ho po instalaci naimportuje do databáze.
+        weather_file = os.path.join(base, "weather", f"{rid}.json")
+        if os.path.exists(weather_file):
+            z.write(weather_file, f"{name}/config/weather/{rid}.json")
     org["reviry"] = entries
     org["payment"]["provider"] = "fio"
     z.writestr(f"{name}/config/organization.json", dump(org))

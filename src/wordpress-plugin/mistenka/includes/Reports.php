@@ -540,6 +540,7 @@ final class Reports
             $quantile = function (int $j, float $q) use ($n, $values) { $pos = ($n - 1) * $q; return Js::round1($values[$j] + ($pos - floor($pos)) * ($values[$j + 1] - $values[$j])); };
             return ['minLength' => $values[0], 'q1Length' => $quantile(1, 0.25), 'medianLength' => $quantile(3, 0.5), 'q3Length' => $quantile(5, 0.75), 'maxLength' => $values[7]];
         };
+        $weatherOf = $this->app->weather->byDate($revir, $range['from'], $range['to']); // počasí dne (includes/Weather.php)
         $points = [];
         $sliding = $histogram();
         for ($i = $index[$range['from']]; $i < count($days); $i++) {
@@ -549,7 +550,7 @@ final class Reports
             if ($kind === 'total') $s = 0;
             $raw = ['dayPressure' => $d['dayPressure'], 'expectedTickets' => $d['expectedTickets'], 'stockingKg' => Js::round2($d['stockingKg']), 'stockingPieces' => $d['stockingPieces'], 'stockingEvents' => $d['stockingEvents'], 'open' => $d['open']];
             $moveTo($sliding, $s, $i);
-            $points[] = array_merge(['date' => $d['date'], 'windowFrom' => $days[$s]['date']], $windowValues($s, $i), $lengthStats($sliding), $raw, $fishUntil($d['date']));
+            $points[] = array_merge(['date' => $d['date'], 'windowFrom' => $days[$s]['date']], $windowValues($s, $i), $lengthStats($sliding), $raw, $fishUntil($d['date']), ['weather' => $weatherOf[$d['date']] ?? null]);
         }
         // Souhrn za období (bez okna).
         $s0 = $index[$range['from']];

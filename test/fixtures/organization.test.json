@@ -12,6 +12,7 @@
       "phone": "+420 723 471 816"
     }
   },
+  "weather": { "fetch": false },
   "payment": {
     "provider": "fake",
     "accountNumber": "2401876543",

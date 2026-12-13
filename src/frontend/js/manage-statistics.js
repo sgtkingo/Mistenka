@@ -28,6 +28,21 @@
   const pct = (n) => (n === null || n === undefined ? "—" : `${num(n)} %`);
   const times = (n) => (n === null || n === undefined ? "—" : `${num(n, 2)}×`); // rybářský tlak vůči obvyklému
   const cm = (n) => (n === null || n === undefined ? "—" : `${num(n)} cm`);
+  // Počasí dne (Open-Meteo): stručně do tabulky a podrobně do tooltipu; null = počasí ten den neznáme.
+  const isVal = (v) => v !== null && v !== undefined;
+  const WEATHER_SOURCE = '<p class="stat-source">Počasí: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0)</p>';
+  const deg = (v) => (isVal(v) ? `${num(v)} °C` : "—");
+  const skyText = (w) => [w.sky, w.conditions].filter(Boolean).join(", ");
+  const weatherCell = (w) => {
+    if (!w) return "—";
+    const rest = [skyText(w), isVal(w.windKmh) ? `${w.wind ? `${w.wind} ` : ""}${num(w.windKmh, 0)} km/h` : ""].filter(Boolean).join(" · ");
+    return `<span class="stat-weather"><b>${esc(`${isVal(w.tempMax) ? num(w.tempMax) : "—"} / ${deg(w.tempMin)}`)}</b>${rest ? `<small>${esc(rest)}</small>` : ""}</span>`;
+  };
+  const weatherLines = (w) => (w ? [
+    `Počasí: den ${deg(w.tempMax)}, noc ${deg(w.tempMin)}${skyText(w) ? ` · ${esc(skyText(w))}` : ""}`,
+    [isVal(w.windKmh) ? `Vítr ${w.wind ? `${w.wind} ` : ""}${num(w.windKmh, 0)} km/h${isVal(w.gustsKmh) ? `, nárazy ${num(w.gustsKmh, 0)}` : ""}` : "", isVal(w.precipitationMm) && w.precipitationMm > 0 ? `srážky ${num(w.precipitationMm)} mm` : "", isVal(w.pressureHpa) ? `${num(w.pressureHpa, 0)} hPa` : ""].filter(Boolean).join(" · "),
+    w.sunrise && w.sunset ? `Slunce ${w.sunrise}–${w.sunset}` : ""
+  ].filter(Boolean).map((l) => `<small>${l}</small>`) : []);
   const amount = (kgValue, pieces) => [kgValue ? kg(kgValue) : "", pieces ? `${pieces} ks` : ""].filter(Boolean).join(" · ");
   const dayCount = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000) + 1;
   const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
@@ -196,7 +211,7 @@
     const tipFor = (lines) => (i) => {
       const p = points[i];
       const head = `<b>${esc(labels[i].full)}</b>${windowText(p) ? `<br><small>${esc(windowText(p))}</small>` : ""}`;
-      return `${head}${lines(p).map((l) => `<br>${l}`).join("")}${stockTip(p)}`;
+      return `${head}${[...lines(p), ...weatherLines(p.weather)].map((l) => `<br>${l}`).join("")}${stockTip(p)}`;
     };
     const common = { labels, markers, labelGap: n > 400 ? 64 : 50 };
     const pressureTop = Math.max(2, Math.ceil(Math.max(0, ...points.map((p) => p.pressure || 0)) * 2) / 2);
@@ -279,9 +294,9 @@
     const rows = points.map((p, i) => ({ p, label: labels[i].full })).filter(({ p }) => p.tickets || p.catches || p.stockingEvents).reverse();
     const table = qs("#statTable");
     const drawTable = () => {
-      table.innerHTML = rows.length ? `<table class="data-table"><thead><tr><th>Den</th>${isDay ? "" : "<th>Okno od</th>"}<th>Místenky</th><th>Tlak</th><th>Odevzdané</th><th>Úspěšnost</th><th>Úlovky</th><th>Hmotnost</th><th>Ø délka</th><th>Medián</th><th>Min–max</th><th>Zarybnění ten den</th><th>Zbývá ryb</th></tr></thead><tbody>${pagerFor(table, "Stránky tabulky statistik", drawTable).slice(rows).map(({ p, label }) => `
+      table.innerHTML = rows.length ? `<table class="data-table"><thead><tr><th>Den</th>${isDay ? "" : "<th>Okno od</th>"}<th>Místenky</th><th>Tlak</th><th>Odevzdané</th><th>Úspěšnost</th><th>Úlovky</th><th>Hmotnost</th><th>Ø délka</th><th>Medián</th><th>Min–max</th><th>Zarybnění ten den</th><th>Zbývá ryb</th><th>Počasí</th></tr></thead><tbody>${pagerFor(table, "Stránky tabulky statistik", drawTable).slice(rows).map(({ p, label }) => `
         <tr><td data-label="Den"><b>${esc(label)}</b></td>${isDay ? "" : `<td data-label="Okno od">${esc(formatCzDate(p.windowFrom))}</td>`}<td data-label="Místenky">${p.tickets}</td><td data-label="Tlak">${p.pressure === null ? "—" : `${esc(pressureLabel(p.pressure))} <small class="muted-inline">${esc(times(p.pressure))}</small>`}</td><td data-label="Odevzdané">${p.returned}</td><td data-label="Úspěšnost">${esc(pct(p.successRate))}</td>
-        <td data-label="Úlovky">${p.catches}</td><td data-label="Hmotnost">${esc(kg(p.weightKg))}</td><td data-label="Ø délka">${esc(cm(p.avgLength))}</td><td data-label="Medián">${esc(cm(p.medianLength))}</td><td data-label="Min–max">${p.catches ? esc(`${num(p.minLength)}–${num(p.maxLength)} cm`) : "—"}</td><td data-label="Zarybnění">${p.stockingEvents ? esc(amount(p.stockingKg, p.stockingPieces) || `${p.stockingEvents}×`) : ""}</td><td data-label="Zbývá ryb">${p.remaining} ks</td></tr>`).join("")}</tbody></table>` : '<p class="muted">Žádná data.</p>';
+        <td data-label="Úlovky">${p.catches}</td><td data-label="Hmotnost">${esc(kg(p.weightKg))}</td><td data-label="Ø délka">${esc(cm(p.avgLength))}</td><td data-label="Medián">${esc(cm(p.medianLength))}</td><td data-label="Min–max">${p.catches ? esc(`${num(p.minLength)}–${num(p.maxLength)} cm`) : "—"}</td><td data-label="Zarybnění">${p.stockingEvents ? esc(amount(p.stockingKg, p.stockingPieces) || `${p.stockingEvents}×`) : ""}</td><td data-label="Zbývá ryb">${p.remaining} ks</td><td data-label="Počasí">${weatherCell(p.weather)}</td></tr>`).join("")}</tbody></table>${points.some((p) => p.weather) ? WEATHER_SOURCE : ""}` : '<p class="muted">Žádná data.</p>';
     };
     drawTable();
   }

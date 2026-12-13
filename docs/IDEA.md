@@ -39,4 +39,6 @@ Krok průměrné délky ryby budeme ukazovat i median a min max - v denním pře
 
 Do databáze budeme logovat i jaké bylo ten den počasí - teploty den, noc, vítr, oblačno/zataženo/slunečno, východ-západ. Zjisti počasí od začátku lovu 5.12. až do dneska a pošleme to spolu s buildem jako injection DB.
 
-Predikce: Když už sbíráme tolik dat, můžeme zkusit nějaké predikce. Prvně přidáme možnost stáhnout statistické data jako CSV. Já ti je stáhnu a poskytnu. Zkusíme sadu modelů a variant features, s cílem predikovat jaká je výhledová úspěšnost lovu na den dopředu. Testovat to budee na backrollu, ale zatím máme jen malý vzorek, sázím na DCT nebo nádstavby nad LR - modely musí být malé a rychlé. 
+Prvně přidáme možnost stáhnout statistické data jako CSV. 
+
+Predikce: Když už sbíráme tolik dat, můžeme zkusit nějaké predikce. Já ti je stáhnu a poskytnu. Zkusíme sadu modelů a variant features, s cílem predikovat jaká je výhledová úspěšnost lovu na den dopředu. Testovat to budee na backrollu, ale zatím máme jen malý vzorek, sázím na DCT nebo nádstavby nad LR - modely musí být malé a rychlé. 

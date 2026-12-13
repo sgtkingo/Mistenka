@@ -1,0 +1,8 @@
+{
+  "revirId": "revir-a",
+  "source": "open-meteo",
+  "days": [
+    { "date": "2026-08-02", "tempMax": 24.5, "tempMin": 13.2, "windKmh": 9.4, "gustsKmh": 21.6, "windDir": 120, "cloudCover": 40, "weatherCode": 2, "precipitationMm": 0, "pressureHpa": 1018.2, "sunrise": "05:21", "sunset": "20:41" },
+    { "date": "2026-08-03", "tempMax": 19.1, "tempMin": 14.8, "windKmh": 18.7, "gustsKmh": 39.2, "windDir": 250, "cloudCover": 90, "weatherCode": 61, "precipitationMm": 6.3, "pressureHpa": 1006.5, "sunrise": "2026-08-03T05:23", "sunset": "2026-08-03T20:39" }
+  ]
+}

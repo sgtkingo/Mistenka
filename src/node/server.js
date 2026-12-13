@@ -38,6 +38,7 @@ const { createAccounts } = require("./lib/accounts");
 const { createOperations } = require("./lib/operations");
 const { createSettings } = require("./lib/settings");
 const { createReports } = require("./lib/reports");
+const { createWeather } = require("./lib/weather");
 const { createBackups } = require("./lib/backups");
 const { createRetention } = require("./lib/retention");
 const { createMailAccounts } = require("./lib/mail-accounts");
@@ -80,7 +81,8 @@ function buildContext({ dataDir, test = false, payments = "fake" }) {
   const mailAccounts = createMailAccounts({ db, config, dataDir: DATA_DIR, mailer });
   const service = createService({ db, config, provider, mailer, appUrl: APP_URL, operations, settings, mailAccounts, vsRange: VS_RANGES[test ? "test" : "production"] });
   const accounts = createAccounts({ db, config, appUrl: APP_URL });
-  const reports = createReports({ db, config, appUrl: APP_URL });
+  const weather = createWeather({ db, config }); // počasí po dnech na revírech (Open-Meteo, přiložený soubor z buildu)
+  const reports = createReports({ db, config, appUrl: APP_URL, weather });
   // Hlášení chyb → GitHub issues: token a repozitář z portálu (zašifrovaně v provozní databázi) nebo z proměnných
   // prostředí; testovací kontext používá provozní nastavení.
   const githubToken = test ? prod.githubToken : createGithubToken({ db, dataDir });
@@ -95,6 +97,7 @@ function buildContext({ dataDir, test = false, payments = "fake" }) {
   const retention = createRetention({ db, config, backups });
   service.addJob("retention", () => retention.run()); // GDPR: anonymizace a mazání po uplynutí lhůt
   service.addJob("accounts", () => accounts.cleanup());
+  service.addJob("weather", () => weather.run());
   return { test, payments, config, db, provider, fioToken, githubToken, mapTiles, settings, operations, mailAccounts, service, accounts, reports, bugs, backups };
 }
 

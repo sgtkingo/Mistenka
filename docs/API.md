@@ -127,6 +127,24 @@ Místenka vzniká vždy jako objednávka. S poukazem nebo při ceně 0 Kč je ro
 
 Není součástí API. Frontend ji načítá přímo z [Open-Meteo](https://open-meteo.com) podle `gps` revíru (`src/frontend/js/weather.js`); bez `gps` nebo při chybě se nezobrazí.
 
+## Počasí po dnech (záznam)
+
+Skutečné počasí každého dne na revíru se ukládá do tabulky `weather_days` (Node `lib/weather.js`, WordPress `includes/Weather.php`) a vrací se v bodech statistik (`weather`). Zdroj je [Open-Meteo](https://open-meteo.com) (data CC BY 4.0, bez klíče) podle `gps` revíru, jinak prvního podrevíru s GPS; denní hodnoty v čase Europe/Prague.
+
+Plánovaná úloha `weather` (nejvýš jednou za 3 hodiny):
+
+1. naimportuje přiložený soubor `config/weather/<revír>.json` ze složky konfigurace (`{ revirId, source, days: [{ date, tempMax, tempMin, windKmh, gustsKmh, windDir, cloudCover, weatherCode, precipitationMm, pressureHpa, sunrise, sunset }] }`); dny, které už v databázi jsou, nepřepíše. Soubor vytvoří `python scripts/weather-seed.py --from <začátek lovu>` a lokální build ho přibalí do ZIPu (MO-specifické, v gitu není),
+2. stáhne chybějící dny od první vystavené místenky revíru (nejvýš 92 dní zpět, víc Open-Meteo nedrží) do dneška; dnešek je `final: false` a stahuje se znovu, dokud neskončí.
+
+`weather.fetch: false` v konfiguraci serveru vypne stahování (testy), import souboru běží dál. Zdroj je uveden na webu u předpovědi (karta počasí) a ve Statistikách pod tabulkou po dnech („Open-Meteo · CC BY 4.0“).
+
+```jsonc
+"weather": { "date": "2026-12-11", "final": true, "tempMax": 5.8, "tempMin": 0.2 /* °C den / noc */, "windKmh": 21.8, "gustsKmh": 42.1, "windDir": 255,
+             "wind": "Z" /* odkud vane: S SV V JV J JZ Z SZ */, "cloudCover": 93 /* % */, "sky": "zataženo" /* slunečno <20 % · polojasno <50 · oblačno <85 · zataženo */,
+             "weatherCode": 71 /* WMO */, "conditions": "sníh" /* bouřka · sníh · mrznoucí déšť · déšť · mrholení · mlha · null */,
+             "precipitationMm": 7.7, "pressureHpa": 1000.4, "sunrise": "07:33", "sunset": "15:44" }
+```
+
 ## Endpointy
 
 ### `GET /config`
@@ -524,7 +542,8 @@ Součty (místenky, úlovky, hmotnost …) se přes okno sčítají; podíly a p
                "returned": 90, "withCatch": 55, "successRate": 61.1 /* % odevzdaných s úlovkem */, "catches": 80, "weightKg": 130.4, "weighed": 61, "avgLength": 44.1,
                "minLength": 24, "q1Length": 36.5, "medianLength": 43, "q3Length": 51, "maxLength": 71 /* rozložení délek úlovků v okně */,
                "stockingKg": 0, "stockingPieces": 0, "stockingEvents": 0 /* zarybnění přesně ten den (bez okna) */, "open": true,
-               "remaining": 412, "remainingStocked": 540, "remainingCaught": 128 /* zbývající ryby ze zarybnění: stav ke konci dne */ }],
+               "remaining": 412, "remainingStocked": 540, "remainingCaught": 128 /* zbývající ryby ze zarybnění: stav ke konci dne */,
+               "weather": { "tempMax": 24.5, "tempMin": 13.2, "sky": "polojasno", "…": "…" } /* počasí toho dne (bez okna), viz Počasí po dnech; neznámé = null */ }],
   "totals": { "from": "2026-08-01", "to": "2026-08-31", "days": 31, "openDays": 31, "tickets": 120, "pressure": 1.05, "pressureDays": 31, "…": "…", "stockingEvents": 1,
               "remaining": 398, "remainingStocked": 540, "remainingCaught": 142 /* stav k „to“ */, "stockingWithoutPieces": 0,
               "remainingBySpecies": [{ "revirId": "…", "revir": "…", "species": "kapr obecný", "remaining": 260 }] /* stav k „to“ po revírech a druzích, nejvíc nahoře */ },
@@ -677,7 +696,8 @@ V tomto pořadí; Node je spouští v intervalu, WordPress cron hostingu přes `
 6. automatické uzávěrky skončených sezon (+ trvalá záloha),
 7. denní záloha během sezony,
 8. uchovávání osobních údajů (anonymizace a mazání po lhůtách),
-9. odeslání fronty e-mailů.
+9. počasí revírů (import `config/weather/<revír>.json`, stažení chybějících dnů z Open-Meteo, nejvýš jednou za 3 h),
+10. odeslání fronty e-mailů.
 
 `POST /jobs/run` vyžaduje hlavičku `X-Mistenka-Cron-Key` s tajným klíčem z konfigurace serveru; bez něj `404`.
 

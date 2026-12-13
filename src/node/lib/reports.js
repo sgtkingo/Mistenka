@@ -18,7 +18,7 @@ const AGE_CLASSES = ["plůdek", "0", "1", "2", "3", "4", "tržní", "generační
 // Starý zápis „K2“ (kapr) → „2“.
 const normalizeAgeClass = (value) => { const v = String(value || "").trim(); return /^k[0-4]$/i.test(v) ? v.slice(1) : v; };
 
-function createReports({ db, config, appUrl }) {
+function createReports({ db, config, appUrl, weather = null }) {
   const pressure = createPressure({ db, config });
   const revirName = (id) => (id ? getRevir(config, id)?.name || id : "Všechny revíry");
   const audit = (actor, action, targetType, targetId, detail = null) => db.prepare("INSERT INTO audit_events (at, actor_user_id, action, target_type, target_id, detail) VALUES (?, ?, ?, ?, ?, ?)")
@@ -398,6 +398,7 @@ function createReports({ db, config, appUrl }) {
     }
     const points = [];
     const sliding = histogram();
+    const weatherOf = weather ? weather.byDate(revir, range.from, range.to) : new Map(); // počasí dne (lib/weather.js)
     for (let i = index.get(range.from); i < days.length; i += 1) {
       const d = days[i];
       let s = i;
@@ -405,7 +406,7 @@ function createReports({ db, config, appUrl }) {
       if (kind === "total") s = 0;
       const raw = { dayPressure: d.dayPressure, expectedTickets: d.expectedTickets, stockingKg: round2(d.stockingKg), stockingPieces: d.stockingPieces, stockingEvents: d.stockingEvents, open: d.open };
       moveTo(sliding, s, i);
-      points.push({ date: d.date, windowFrom: days[s].date, ...windowValues(s, i), ...lengthStats(sliding), ...raw, ...fishUntil(d.date) });
+      points.push({ date: d.date, windowFrom: days[s].date, ...windowValues(s, i), ...lengthStats(sliding), ...raw, ...fishUntil(d.date), weather: weatherOf.get(d.date) || null });
     }
     function windowValues(s, i) {
       const sum = Object.fromEntries(SUM_KEYS.map((k) => [k, prefix[k][i + 1] - prefix[k][s]]));

@@ -27,6 +27,7 @@ final class App
     public Retention $retention;
     public Mailer $mailer;
     public Bugs $bugs;
+    public Weather $weather;
     private bool $outboxDirty = false;
 
     public static function get(): App
@@ -48,6 +49,7 @@ final class App
         $this->operations = new Operations($this);
         $this->service = new Service($this);
         $this->accounts = new Accounts($this);
+        $this->weather = new Weather($this->config);
         $this->reports = new Reports($this);
         $this->backups = new Backups($this);
         $this->retention = new Retention($this);
@@ -103,6 +105,7 @@ final class App
             $step('reminders', fn() => $this->service->sendReminders());
             $step('closed', fn() => $this->service->closeOverdue());
             $step('accounts', fn() => $this->accounts->cleanup());
+            $step('weather', fn() => $this->weather->run()); // počasí revírů (Open-Meteo, nejvýš jednou za 3 h)
             $step('seasons', fn() => $this->reports->closeSeasons());
             $step('stockingNews', fn() => $this->reports->notifyStocking()); // oznámení zarybnění odběratelům novinek
             $step('backups', fn() => $this->backups->daily());

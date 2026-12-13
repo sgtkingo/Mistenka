@@ -1673,6 +1673,14 @@ test("přehledy: místenky, tržby, úlovky po druzích, uloveno vs. nasazeno, p
   assert.ok(!fish.totals.remainingBySpecies.some((x) => x.species === "lín obecný"), "nenasazený druh se nepočítá");
   assert.equal((await timeline("from=2026-08-03&to=2026-08-03&revirId=revir-a&window=day")).points[0].remaining, caught.remaining, "stav nezávisí na okně");
   assert.equal((await timeline("from=2026-08-03&to=2026-08-03&revirId=revir-a&species=l%C3%ADn%20obecn%C3%BD")).totals.remaining, 0);
+  // Počasí: přiložený soubor config/weather/<revír>.json se naimportuje úlohou (stahování je v testech vypnuté).
+  await call("POST", "/dev/jobs");
+  const rainy = (await timeline("from=2026-08-02&to=2026-08-03&revirId=revir-a&window=day")).points;
+  const w = rainy[1].weather;
+  assert.deepEqual([w.date, w.tempMax, w.tempMin, w.windKmh, w.gustsKmh, w.wind, w.cloudCover, w.sky, w.weatherCode, w.conditions, w.precipitationMm, w.pressureHpa, w.sunrise, w.sunset],
+    ["2026-08-03", 19.1, 14.8, 18.7, 39.2, "Z", 90, "zataženo", 61, "déšť", 6.3, 1006.5, "05:23", "20:39"], JSON.stringify(w));
+  assert.deepEqual([rainy[0].weather.sky, rainy[0].weather.conditions, rainy[0].weather.wind], ["polojasno", null, "JV"]);
+  assert.equal((await timeline("from=2026-08-04&to=2026-08-04&revirId=revir-a")).points[0].weather, null, "den bez počasí");
   const all = await timeline("revirId=revir-a");
   assert.ok(all.from <= "2026-08-01" && all.to >= "2026-08-03", "bez období = celá historie");
   assert.deepEqual([all.history.from, all.history.to], [all.from, all.to], "rozsah historie pro výběr dnů");
