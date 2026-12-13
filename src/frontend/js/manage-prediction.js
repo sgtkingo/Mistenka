@@ -174,7 +174,9 @@
       facts.push([`Od zarybnění${infoTip(TIPS.since)}`, since.days === 0 ? `v den zarybnění${since.planned ? " <small>(plánované)</small>" : ""}`
         : `${since.days} ${plural(since.days, "den", "dny", "dní")} <small>· ${since.fishedDays} ${plural(since.fishedDays, "lovný den", "lovné dny", "lovných dní")} · ${since.anglers} ${plural(since.anglers, "rybář", "rybáři", "rybářů")}${since.planned ? " · plánované" : ""}</small>`]);
     }
-    return `<section class="pred-day">${head}
+    // Podbarvení karty podle šance: 0 % červená → 50 % žlutá → 100 % zelená, matně do pozadí (číslo nese hodnotu i bez barvy).
+    const tint = sf ? ` pred-tinted" style="--pred-hue:${Math.round(1.2 * Math.max(0, Math.min(100, sf.value)))}` : "";
+    return `<section class="pred-day${tint}">${head}
       <div class="pred-hero"><b>${sf ? `${num(sf.value, 0)} %` : "—"}</b><small>šance na úlovek${infoTip(TIPS.success)}</small></div>
       ${meter}${sf && sf.low !== null ? `<p class="pred-range">obvykle ${num(sf.low, 0)}–${num(sf.high, 0)} %</p>` : ""}
       <dl class="pred-facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>${stocking}</section>`;

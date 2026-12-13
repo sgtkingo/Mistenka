@@ -702,6 +702,7 @@ th .info-tip::after{bottom:auto;top:calc(100% + 8px);left:auto;right:-6px;transf
 .stat-tabs{margin-bottom:16px}
 .pred-days{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:8px 0}
 .pred-day{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:var(--paper);display:flex;flex-direction:column;gap:8px;min-width:0}
+.pred-tinted{--pred-tint:hsl(var(--pred-hue) 65% 45%);background:color-mix(in srgb,var(--pred-tint) 9%,var(--paper));border-color:color-mix(in srgb,var(--pred-tint) 28%,var(--line))}
 .pred-day header{display:flex;align-items:baseline;gap:8px}.pred-day header small{color:var(--muted)}
 .pred-weather{margin-left:auto;font-size:13px;white-space:nowrap;cursor:default}
 .pred-hero b{display:block;font-size:34px;line-height:1.1;font-variant-numeric:tabular-nums}.pred-hero small{display:inline-flex;align-items:center;color:var(--muted);font-size:12px}
