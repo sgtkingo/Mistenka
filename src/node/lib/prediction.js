@@ -27,10 +27,11 @@ const MIN_RETURNED = 0.75; // den má výsledek, když je odevzdaná aspoň tato
 const HISTORY_DAYS = 21;
 const LOOKBACK_DAYS = 60; // řada pro predikci: lagy z posledních dní
 const MIN_LEAF = 3;
+const STOCK_WINDOW = 90; // zbývající ryby jen z nasazení za posledních 90 dní (starší už rozplavané nebo ulovené)
 const TARGETS = ["pressure", "cpue", "length", "success"];
 const MODEL_IDS = ["mean", "last", "ewma", "lr1", "lr10", "tree", "lrtree", "gb", "lrgb"];
 const ENSEMBLE = "ensemble";
-const FEATURES = ["h", "lag", "ewma", "weekend", "openRun", "stockShare", "remaining", "sinceStock", "stockRecent", "presold", "presoldShare",
+const FEATURES = ["h", "lag", "ewma", "weekend", "openRun", "stockShare90", "remaining90", "sinceStock", "stockRecent", "fishedSince", "anglersSince", "presold", "presoldShare",
   "tMean", "tDelta", "airPressure", "pDelta", "wind", "rain", "cloud"];
 const MODELS = [
   { id: ENSEMBLE, label: "Multimodel", kind: "ensemble" },
@@ -239,14 +240,19 @@ function createPrediction({ db, config, reports }) {
   const setMeta = (key, value) => db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(key, value);
   const audit = (actor, action, detail) => db.prepare("INSERT INTO audit_events (at, actor_user_id, action, target_type, target_id, detail) VALUES (?, ?, ?, ?, ?, ?)")
     .run(time.now().toISOString(), actor?.id ?? null, action, "prediction", "model", JSON.stringify(detail));
-  const stored = () => { try { return JSON.parse(meta(META_KEY) || "null"); } catch { return null; } };
+  // Model s jinou sadou features (starší verze) nejde použít: bere se jako nenatrénovaný.
+  const storedRaw = () => { try { return JSON.parse(meta(META_KEY) || "null"); } catch { return null; } };
+  const stored = () => {
+    const m = storedRaw();
+    return m && Array.isArray(m.features) && m.features.join() === FEATURES.join() ? m : null;
+  };
 
   // ---------- data ----------
   // Denní řada revíru from–to: výsledky dne, zbývající ryby, počasí, zarybnění a předprodej místenek.
   function seriesOf(revirId, from, to, today) {
     const t = reports.timeline({ from, to, revirId, window: "day" });
     const days = t.points.map((p) => ({ date: p.date, open: p.open, tickets: p.tickets, returned: p.returned, withCatch: p.withCatch, catches: p.catches,
-      avgLength: p.avgLength, dayPressure: p.dayPressure, expectedTickets: p.expectedTickets, remaining: p.remaining, remainingStocked: p.remainingStocked, weather: p.weather }));
+      avgLength: p.avgLength, dayPressure: p.dayPressure, expectedTickets: p.expectedTickets, weather: p.weather }));
     // Zarybnění: skutečná do dneška, u budoucích dnů plánovaná (vliv nasazení i dopředu).
     const stocking = db.prepare("SELECT date, pieces, kg, species_name, planned FROM stocking_events WHERE deleted_at IS NULL AND revir_id = ? AND date <= ? AND ((planned = 0 AND date <= ?) OR (planned = 1 AND date > ?)) ORDER BY date, id")
       .all(revirId, to, today, today);
@@ -256,9 +262,78 @@ function createPrediction({ db, config, reports }) {
       if (!sold.has(r.fishing_date)) sold.set(r.fishing_date, []);
       sold.get(r.fishing_date).push(time.pragueToday(new Date(r.created_at)));
     }
+    // Vystavené místenky po dnech za celou historii (lovné dny a rybáři od zarybnění, i před začátkem řady).
+    const fished = db.prepare("SELECT fishing_date AS date, COUNT(*) AS n FROM tickets WHERE status = 'issued' AND revir_id = ? AND fishing_date <= ? GROUP BY fishing_date ORDER BY fishing_date")
+      .all(revirId, to);
+    const fishedDates = fished.map((r) => r.date);
+    const fishedSum = [0];
+    for (const r of fished) fishedSum.push(fishedSum.at(-1) + r.n);
+    // Nasazené kusy (skutečná zarybnění) a úlovky po druzích za celou historii: prefixové součty po dnech.
+    const stocked = prefixByKey(stocking.filter((x) => !x.planned && x.pieces > 0).map((x) => ({ key: x.species_name, date: x.date, n: x.pieces })));
+    const caught = prefixByKey(db.prepare("SELECT c.species AS key, t.fishing_date AS date, COUNT(*) AS n FROM catches c JOIN tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND t.revir_id = ? AND t.fishing_date <= ? GROUP BY c.species, t.fishing_date ORDER BY t.fishing_date")
+      .all(revirId, to));
     let run = 0;
     for (const d of days) { run = d.open ? run + 1 : 0; d.openRun = run; }
-    return { revirId, days, stocking, sold, today };
+    return { revirId, days, stocking, sold, today, fishedDates, fishedSum, stocked, caught };
+  }
+  // Řádky { key, date, n } seřazené podle data → Map key → { dates, sum } (sum[k] = součet prvních k dnů).
+  function prefixByKey(rows) {
+    const out = new Map();
+    for (const r of rows) {
+      if (!out.has(r.key)) out.set(r.key, { dates: [], sum: [0] });
+      const e = out.get(r.key);
+      if (e.dates.at(-1) === r.date) e.sum[e.sum.length - 1] += r.n;
+      else { e.dates.push(r.date); e.sum.push(e.sum.at(-1) + r.n); }
+    }
+    return out;
+  }
+  const sumBetween = (e, from, to) => (e ? e.sum[bound(e.dates, to, true)] - e.sum[bound(e.dates, from, false)] : 0);
+  // Zbývající ryby ke konci dne date jen z nasazení za posledních 90 dní: pro každý druh nasazené kusy v okně
+  // minus úlovky toho druhu od prvního nasazení v okně, nejméně 0. Revír zatím bez zarybnění: null.
+  function stockLeftOf(s, date) {
+    const from = time.addDays(date, -(STOCK_WINDOW - 1));
+    let stocked = 0;
+    let left = 0;
+    let ever = false;
+    for (const [species, e] of s.stocked) {
+      if (e.dates[0] > date) continue;
+      ever = true;
+      const a = bound(e.dates, from, false);
+      const b = bound(e.dates, date, true);
+      if (b <= a) continue;
+      const n = e.sum[b] - e.sum[a];
+      stocked += n;
+      left += Math.max(0, n - sumBetween(s.caught.get(species), e.dates[a], date));
+    }
+    return ever ? { stocked, left } : null;
+  }
+  // První index v seřazeném poli dat, jehož datum je > date (při strict) nebo >= date.
+  function bound(dates, date, strict) {
+    let lo = 0;
+    let hi = dates.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (strict ? dates[mid] <= date : dates[mid] < date) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  }
+  // Stav od posledního zarybnění (≤ cílový den T) do konce dne před dnem predikce O:
+  // kalendářní dny do T, lovné dny (dny s vystavenou místenkou) a rybáři (místenky) v intervalu [zarybnění, O − 1].
+  // Zarybnění po O − 1 (např. plánované) ještě nikdo nelovil: 0. Bez zarybnění null.
+  function sinceStockOf(s, o, i) {
+    const T = s.days[i];
+    const last = s.stocking.filter((x) => x.date <= T.date).at(-1);
+    if (!last) return null;
+    const until = time.addDays(s.days[o].date, -1);
+    let fishedDays = 0;
+    let anglers = 0;
+    if (last.date <= until) {
+      const a = bound(s.fishedDates, last.date, false);
+      const b = bound(s.fishedDates, until, true);
+      fishedDays = Math.max(0, b - a);
+      anglers = Math.max(0, s.fishedSum[b] - s.fishedSum[a]);
+    }
+    return { date: last.date, planned: Boolean(last.planned), days: dayDiff(last.date, T.date), fishedDays, anglers };
   }
   const TARGET_VALUE = {
     pressure: (d, s) => (d.open && d.date < s.today && isNum(d.dayPressure) ? d.dayPressure : null),
@@ -287,19 +362,19 @@ function createPrediction({ db, config, reports }) {
   function featuresOf(s, lags, o, i) {
     const T = s.days[i];
     const prev = s.days[i - 1] || null;
-    const before = o > 0 ? s.days[o - 1] : null; // stav ke konci dne před dnem predikce
     const w = T.weather || {};
     const pw = prev?.weather || {};
-    const lastStock = s.stocking.filter((x) => x.date <= T.date).at(-1);
-    const sinceStock = lastStock ? Math.min(365, dayDiff(lastStock.date, T.date)) : 365;
+    const since = sinceStockOf(s, o, i);
+    const stockLeft = stockLeftOf(s, time.addDays(s.days[o].date, -1)); // stav ke konci dne před dnem predikce
+    const sinceStock = since ? Math.min(365, since.days) : 365;
     const weekFrom = time.addDays(T.date, -6);
     const recent = s.stocking.filter((x) => x.date >= weekFrom && x.date <= T.date).reduce((n, x) => n + (x.pieces || 0), 0);
     const presold = (s.sold.get(T.date) || []).filter((d) => d <= s.days[o].date).length;
     const weekday = new Date(`${T.date}T12:00:00Z`).getUTCDay();
     return [
       i - o, lags.last[o], lags.ewma[o], weekday === 0 || weekday === 6 ? 1 : 0, Math.log1p(T.openRun),
-      before && before.remainingStocked > 0 ? before.remaining / before.remainingStocked : null, before ? Math.log1p(before.remaining) : null,
-      Math.log1p(sinceStock), Math.log1p(recent), Math.log1p(presold), isNum(T.expectedTickets) && T.expectedTickets > 0 ? presold / T.expectedTickets : null,
+      stockLeft ? (stockLeft.stocked > 0 ? stockLeft.left / stockLeft.stocked : 0) : null, stockLeft ? Math.log1p(stockLeft.left) : null,
+      Math.log1p(sinceStock), Math.log1p(recent), since ? Math.log1p(since.fishedDays) : null, since ? Math.log1p(since.anglers) : null, Math.log1p(presold), isNum(T.expectedTickets) && T.expectedTickets > 0 ? presold / T.expectedTickets : null,
       tempMean(w), diff(tempMean(w), tempMean(pw)), isNum(w.pressureHpa) ? w.pressureHpa : null, diff(w.pressureHpa, pw.pressureHpa),
       isNum(w.windKmh) ? w.windKmh : null, isNum(w.precipitationMm) ? Math.log1p(Math.max(0, w.precipitationMm)) : null, isNum(w.cloudCover) ? w.cloudCover : null
     ];
@@ -455,7 +530,7 @@ function createPrediction({ db, config, reports }) {
     if (!model && now - checked < 86400000) return { skipped: "málo dat (zkusí se zítra)" };
     setMeta(CHECK_KEY, time.now().toISOString());
     try {
-      const s = train({ from: model?.from || null, to: null, mode: "auto" });
+      const s = train({ from: (model || storedRaw())?.from || null, to: null, mode: "auto" });
       return { trained: true, days: s.days };
     } catch (error) {
       if (error.code === "not_enough_data") return { skipped: error.message };
@@ -485,7 +560,7 @@ function createPrediction({ db, config, reports }) {
     if (!revir) throw new ApiError(400, "unknown_revir", "Revír neexistuje.");
     const today = time.pragueToday();
     // Vypnutá predikce: jen stav a nastavení, nic se nepočítá.
-    if (!settings().enabled) return { enabled: false, revirId: id, revir: revir.name, today, status: status(), models: MODELS, quality: {}, weights: null, history: [], stocking: [], days: [], forecasts: {} };
+    if (!settings().enabled) return { enabled: false, revirId: id, revir: revir.name, today, status: status(), models: MODELS, quality: {}, weights: null, history: [], stocking: [], stockLeft: null, days: [], forecasts: {} };
     const model = stored();
     const s = seriesOf(id, time.addDays(today, -LOOKBACK_DAYS), time.addDays(today, HORIZONS), today);
     const o = s.days.findIndex((d) => d.date === today);
@@ -508,7 +583,7 @@ function createPrediction({ db, config, reports }) {
       const d = s.days[o + h];
       if (!d) continue;
       const presold = (s.sold.get(d.date) || []).length;
-      days.push({ date: d.date, h, open: d.open, presold, expectedTickets: d.expectedTickets, weather: d.weather, stocking: stockingOf(d.date) });
+      days.push({ date: d.date, h, open: d.open, presold, expectedTickets: d.expectedTickets, weather: d.weather, stocking: stockingOf(d.date), sinceStocking: sinceStockOf(s, o, o + h) });
       if (!model || !d.open) { for (const m of Object.keys(forecasts)) forecasts[m].push(null); continue; }
       const raw = {};
       for (const t of TARGETS) {
@@ -539,7 +614,7 @@ function createPrediction({ db, config, reports }) {
       }
     }
     return { enabled: true, revirId: id, revir: revir.name, today, status: status(model), models: MODELS, quality, weights: model ? Object.fromEntries(TARGETS.map((t) => [t, model.targets[t].weights.map((w) => Object.fromEntries(Object.entries(w).map(([k, v]) => [k, round(v, 3)])))])) : null,
-      history, stocking, days, forecasts };
+      history, stocking, stockLeft: stockLeftOf(s, time.addDays(today, -1)), days, forecasts };
   }
   function errorOf(q, h) {
     const e = q?.byH?.[h - 1];

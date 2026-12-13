@@ -9,7 +9,7 @@
   const REVIR_KEY = "mistenkaPredRevir";
   const WEEKDAYS = ["ne", "po", "út", "st", "čt", "pá", "so"];
   const DAY_NAMES = ["Zítra", "Pozítří", "Za 3 dny"];
-  const FEATURES_TEXT = "poslední výsledky revíru a jejich klouzavý průměr, víkend, kolikátý den je revír v kuse otevřený, podíl nasazených ryb, které ještě zbývají, dny od zarybnění a nasazené kusy za poslední týden (u budoucích dnů plánované zarybnění), předprodané místenky na cílový den a počasí cílového dne (teplota a její změna, tlak vzduchu a jeho změna, vítr, srážky, oblačnost – dopředu předpověď Open-Meteo)";
+  const FEATURES_TEXT = "poslední výsledky revíru a jejich klouzavý průměr, víkend, kolikátý den je revír v kuse otevřený, podíl ryb z nasazení za posledních 90 dní, které ještě zbývají, dny od zarybnění, lovné dny a rybáři od zarybnění, nasazené kusy za poslední týden (u budoucích dnů plánované zarybnění), předprodané místenky na cílový den a počasí cílového dne (teplota a její změna, tlak vzduchu a jeho změna, vítr, srážky, oblačnost – dopředu předpověď Open-Meteo)";
   const MODEL_INFO = {
     ensemble: "Vážený průměr všech modelů. Váha modelu = jak přesně předpovídal v backtestu (pro každý horizont zvlášť: zítra, pozítří, za 3 dny). Obvykle nejspolehlivější volba.",
     mean: "Průměr všech dní v tréninku. Na nic nereaguje – je to laťka, kterou by měl překonat každý chytřejší model.",
@@ -26,10 +26,11 @@
   const TIPS = {
     success: "Šance na úlovek = pravděpodobnost, že odevzdaná místenka bude mít aspoň jednu rybu. Spojuje dva odhady: přímý model úspěšnosti a odhad z předpovězených úlovků na místenku (1 − e^(−úlovky), jako by ryby braly náhodně). Váhy podle toho, který z nich v backtestu chyboval méně. Rozpětí = obvyklá chyba modelu v backtestu.",
     pressure: "Kolikrát víc nebo míň rybářů bude, než bývá (1× = jako obvykle). Počítá s předprodanými místenkami – ty se přičítají až do dne lovu, proto je předpověď na zítřek přesnější. ≈ rybářů = tlak × obvyklý počet místenek toho dne.",
+    since: "Od posledního zarybnění (u budoucích dnů i plánovaného): kolik dní uplyne do cílového dne, kolik dní se od něj na revíru opravdu lovilo (aspoň jedna místenka) a kolik místenek se za ně vystavilo – obojí jen do včerejška. Ryby ubývají spíš lovem než časem, proto model zná i lovné dny a rybáře.",
     cpue: "Kolik ryb připadne na jednu odevzdanou místenku (všechny druhy). Klesá, jak ubývá nasazených ryb; po zarybnění roste.",
     length: "Průměrná délka úlovku v cm (všechny druhy dohromady).",
     quality: "Backtest: model se pro každý z posledních dní učil jen z dní, které už tehdy měly výsledek, a předpověděl 1–3 dny dopředu; porovnáno se skutečností. Chyba = průměrná odchylka (MAE) v jednotkách cíle – nižší je lepší. Dovednost = o kolik je chyba menší než u laťky „Poslední den“ (průměr přes cíle). Počasí se v backtestu bere skutečné, ostrá předpověď počasí přidá ještě svou chybu. Řádkem vyberete model.",
-    train: "Přetrénování na celé historii použije všechny dny od první místenky. Rozsah se hodí, když starší data neodpovídají současnosti (jiné zarybnění, jiný revír). Den se počítá, když je odevzdaná aspoň ¾ místenek; trénink potřebuje aspoň 5 takových dní.",
+    train: "Bez vyplněného data se přetrénuje na celé historii (všechny dny od první místenky). Rozsah (stačí jen začátek nebo jen konec) se hodí, když starší data neodpovídají současnosti (jiné zarybnění, jiný revír). Den se počítá, když je odevzdaná aspoň ¾ místenek; trénink potřebuje aspoň 5 takových dní.",
     period: "Jak často se modely samy doučí na nových datech (stejný začátek rozsahu, data až do včerejška): ručně = jen tlačítkem, týdně = 7 dní po posledním tréninku, měsíčně = po 30 dnech, jednou za sezonu = při otevření nové sezony (naučí se i z celé minulé sezony).",
     enabled: "Vypnutá predikce nic nepočítá ani automaticky nedoučuje. Natrénované modely zůstanou uložené – po zapnutí se hned použijí."
   };
@@ -168,10 +169,15 @@
       ["Ø délka", f.length ? `${num(f.length.value, 0)} cm` : "—"],
       ["Předprodáno", `${d.presold} ${plural(d.presold, "místenka", "místenky", "místenek")}`]
     ];
+    const since = d.sinceStocking;
+    if (since) {
+      facts.push([`Od zarybnění${infoTip(TIPS.since)}`, since.days === 0 ? `v den zarybnění${since.planned ? " <small>(plánované)</small>" : ""}`
+        : `${since.days} ${plural(since.days, "den", "dny", "dní")} <small>· ${since.fishedDays} ${plural(since.fishedDays, "lovný den", "lovné dny", "lovných dní")} · ${since.anglers} ${plural(since.anglers, "rybář", "rybáři", "rybářů")}${since.planned ? " · plánované" : ""}</small>`]);
+    }
     return `<section class="pred-day">${head}
       <div class="pred-hero"><b>${sf ? `${num(sf.value, 0)} %` : "—"}</b><small>šance na úlovek${infoTip(TIPS.success)}</small></div>
       ${meter}${sf && sf.low !== null ? `<p class="pred-range">obvykle ${num(sf.low, 0)}–${num(sf.high, 0)} %</p>` : ""}
-      <dl class="pred-facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>${stocking}</section>`;
+      <dl class="pred-facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>${stocking}</section>`;
   }
 
   // Grafy: historie (plná čára) + předpověď (čárkovaně) s pásem obvyklé chyby; dnes zvýrazněný.
@@ -261,30 +267,28 @@
         <small>Data ${esc(formatCzDate(s.dataFrom))} – ${esc(formatCzDate(s.dataTo))}: ${s.days} ${plural(s.days, "den", "dny", "dní")} s výsledkem, ${s.samples.cpue} vzorků (den × horizont)${nextText ? ` · ${esc(nextText)}` : ""}</small></p>` : ""}
       <div class="stat-field pred-period"><label class="field-label" for="predPeriod">Automatické doučení${infoTip(TIPS.period)}</label>
         <select id="predPeriod">${PERIODS.map(([k, label]) => `<option value="${k}"${k === s.settings.period ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></div>
-      <div class="pred-train-actions">
-        <button class="primary-button" type="button" id="predTrainAll">Přetrénovat na celé historii</button>
-        <span class="pred-train-or">nebo na rozsahu</span>
-        <div class="stat-dates"><input id="predFrom" class="date-input" inputmode="numeric" maxlength="10" placeholder="od" aria-label="Od" value="${esc(s.from ? formatCzDate(s.from) : "")}"><span>–</span><input id="predTo" class="date-input" inputmode="numeric" maxlength="10" placeholder="do" aria-label="Do" value="${esc(s.to ? formatCzDate(s.to) : "")}"></div>
-        <button class="secondary-button" type="button" id="predTrainRange">Přetrénovat na rozsahu</button>
+      <span class="field-label" id="predRangeLabel">Rozsah dat <small class="muted-inline">nevyplněno = celá historie</small></span>
+      <div class="pred-train-actions" role="group" aria-labelledby="predRangeLabel">
+        <div class="stat-dates"><input id="predFrom" class="date-input" inputmode="numeric" maxlength="10" placeholder="od začátku" aria-label="Od" value="${esc(s.from ? formatCzDate(s.from) : "")}"><span>–</span><input id="predTo" class="date-input" inputmode="numeric" maxlength="10" placeholder="do včerejška" aria-label="Do" value="${esc(s.to ? formatCzDate(s.to) : "")}"></div>
+        <button class="primary-button" type="button" id="predTrain">Přetrénovat</button>
       </div></section>`;
   }
   function bindTrain() {
     qs("#predPeriod").addEventListener("change", (e) => saveSettings({ period: e.target.value }, `Automatické doučení: ${PERIODS.find(([k]) => k === e.target.value)[1].toLowerCase()}.`));
-    qs("#predTrainAll").addEventListener("click", (e) => train(e.currentTarget, {}));
-    qs("#predTrainRange").addEventListener("click", (e) => {
+    // Prázdná data = celá historie, jinak rozsah (stačí jedna mez).
+    qs("#predTrain").addEventListener("click", (e) => {
       const fromText = qs("#predFrom").value.trim();
       const toText = qs("#predTo").value.trim();
       const from = fromText ? parseCzDate(fromText) : null;
       const to = toText ? parseCzDate(toText) : null;
       if ((fromText && !from) || (toText && !to)) return showToast("Zadejte datum ve tvaru den.měsíc.rok.", "error");
-      if (!from && !to) return showToast("Zadejte začátek nebo konec rozsahu.", "error");
       if (from && to && to < from) return showToast("Konec rozsahu musí být po začátku.", "error");
-      train(e.currentTarget, { from, to });
+      train(e.currentTarget, from || to ? { from, to } : {});
     });
   }
   async function train(button, body) {
     const label = button.textContent;
-    qsa("#predTrainAll, #predTrainRange").forEach((b) => { b.disabled = true; });
+    button.disabled = true;
     button.textContent = "Trénuji…";
     try {
       const res = await api("/manage/prediction/train", { method: "POST", body });
@@ -293,7 +297,7 @@
     } catch (error) {
       showToast(error.message, "error");
       button.textContent = label;
-      qsa("#predTrainAll, #predTrainRange").forEach((b) => { b.disabled = false; });
+      button.disabled = false;
     }
   }
 

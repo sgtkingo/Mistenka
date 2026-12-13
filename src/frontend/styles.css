@@ -716,7 +716,7 @@ th .info-tip::after{bottom:auto;top:calc(100% + 8px);left:auto;right:-6px;transf
 .pred-empty{border:1px dashed var(--line);border-radius:10px;padding:16px;margin-bottom:12px}.pred-empty p{margin:6px 0 0;color:var(--muted);font-size:14px}
 .pred-quality tr[data-model-row]{cursor:pointer}.pred-quality tr[data-model-row]:hover td{background:#f6f9fd}.pred-quality tr.is-selected td{background:#eaf2fc}.pred-quality tr[data-model-row]:focus-visible{outline:2px solid #2a78d6;outline-offset:-2px}
 .pred-train{margin-top:22px;border-top:1px solid var(--line)}.pred-train-status{font-size:13px;margin:0 0 12px;line-height:1.6}.pred-train-status small{color:var(--muted)}
-.pred-train-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}.pred-train-or{color:var(--muted);font-size:13px}.pred-train-actions .date-wrap{width:150px}
+.pred-train-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}.pred-train-actions .date-wrap{width:150px}
 @media(max-width:900px){.pred-days{grid-template-columns:1fr}}
 .pred-switch .switch{display:flex;height:47px;margin-bottom:16px}.pred-period{margin:0 0 14px;align-items:flex-start}.pred-period select{width:auto}
 .stat-field[hidden]{display:none}

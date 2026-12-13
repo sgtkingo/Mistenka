@@ -2679,6 +2679,20 @@ test("predikce: jen správce, málo dat, trénink na rozsahu, předpověď 3 dn�
   assert.equal(p.history.at(-1).date, "2026-10-13");
   assert.equal(p.history.at(-2).cpue, 0.67);
   for (const t of ["pressure", "cpue", "length", "success"]) for (const w of p.weights[t]) assert.ok(Math.abs(Object.values(w).reduce((a, b) => a + b, 0) - 1) < 0.01, t);
+  // Od zarybnění: kalendářní dny do cílového dne, lovné dny a rybáři jen do včerejška; plánované zarybnění ještě nikdo nelovil.
+  const stock = (body) => call("POST", "/manage/stocking", { body: { revirId: "revir-a", species: "kapr", ...body }, session });
+  assert.equal((await stock({ date: "2026-10-09", pieces: 100 })).status, 201);
+  assert.equal((await stock({ date: "2026-10-15", pieces: 50, planned: true })).status, 201);
+  const withStock = (await call("GET", "/manage/prediction?revirId=revir-a", { session })).data;
+  // Zbývající ryby z nasazení za 90 dní ke včerejšku: + 100 kaprů, ulovení kapři od prvního kapra v okně (1. 8.) se odečtou jako dřív.
+  assert.equal(withStock.stockLeft.stocked - p.stockLeft.stocked, 100);
+  assert.equal(withStock.stockLeft.left - p.stockLeft.left, 100);
+  const since = withStock.days.map((d) => d.sinceStocking);
+  assert.deepEqual(since, [
+    { date: "2026-10-09", planned: false, days: 5, fishedDays: 4, anglers: 12 },
+    { date: "2026-10-15", planned: true, days: 0, fishedDays: 0, anglers: 0 },
+    { date: "2026-10-15", planned: true, days: 1, fishedDays: 0, anglers: 0 }
+  ]);
   // Týdenní doučení: po 7 dnech úloha přetrénuje se stejným začátkem rozsahu.
   await setClock("2026-10-21T08:00:00Z");
   await call("POST", "/dev/jobs");
@@ -2703,7 +2717,10 @@ test("predikce: jen správce, málo dat, trénink na rozsahu, předpověď 3 dn�
   await setClock("2026-11-30T08:00:00Z");
   await call("POST", "/dev/jobs");
   ({ session } = await managerAccount());
-  assert.equal((await call("GET", "/manage/prediction?revirId=revir-a", { session })).data.status.trainedAt, after.trainedAt, "ručně: úloha nedoučuje");
+  const late = (await call("GET", "/manage/prediction?revirId=revir-a", { session })).data;
+  assert.equal(late.status.trainedAt, after.trainedAt, "ručně: úloha nedoučuje");
+  // 29. 11.: srpnová nasazení jsou mimo 90denní okno, zbývá jen 9. 10. (100 kaprů) minus kapři ulovení 9.–12. 10. (9 ks); plán z 15. 10. se nerealizoval.
+  assert.deepEqual(late.stockLeft, { stocked: 100, left: 91 });
   const off = await call("PUT", "/manage/prediction/settings", { body: { enabled: false }, session });
   assert.deepEqual(off.data.settings, { enabled: false, period: "manual" });
   const disabled = (await call("GET", "/manage/prediction?revirId=revir-a", { session })).data;

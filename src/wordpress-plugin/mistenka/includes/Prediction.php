@@ -17,12 +17,13 @@ final class Prediction
     private const HISTORY_DAYS = 21;
     private const LOOKBACK_DAYS = 60;
     private const MIN_LEAF = 3;
+    private const STOCK_WINDOW = 90; // zbývající ryby jen z nasazení za posledních 90 dní (starší už rozplavané nebo ulovené)
     private const TARGETS = ['pressure', 'cpue', 'length', 'success'];
     private const MODEL_IDS = ['mean', 'last', 'ewma', 'lr1', 'lr10', 'tree', 'lrtree', 'gb', 'lrgb'];
     private const ENSEMBLE = 'ensemble';
-    private const FEATURES = ['h', 'lag', 'ewma', 'weekend', 'openRun', 'stockShare', 'remaining', 'sinceStock', 'stockRecent', 'presold', 'presoldShare',
+    private const FEATURES = ['h', 'lag', 'ewma', 'weekend', 'openRun', 'stockShare90', 'remaining90', 'sinceStock', 'stockRecent', 'fishedSince', 'anglersSince', 'presold', 'presoldShare',
         'tMean', 'tDelta', 'airPressure', 'pDelta', 'wind', 'rain', 'cloud'];
-    private const NF = 18;
+    private const NF = 20;
     private const MODELS = [
         ['id' => 'ensemble', 'label' => 'Multimodel', 'kind' => 'ensemble'],
         ['id' => 'mean', 'label' => 'Průměr', 'kind' => 'baseline'],
@@ -329,12 +330,19 @@ final class Prediction
         return 100 * (1 - exp(-max(0.0, $cpue)));
     }
 
-    private function stored(): ?array
+    private function storedRaw(): ?array
     {
         $raw = Db::metaGet(self::META_KEY);
         if (!$raw) return null;
         $doc = json_decode($raw, true);
         return is_array($doc) ? $doc : null;
+    }
+
+    // Model s jinou sadou features (starší verze) nejde použít: bere se jako nenatrénovaný.
+    private function stored(): ?array
+    {
+        $m = $this->storedRaw();
+        return $m && is_array($m['features'] ?? null) && $m['features'] === self::FEATURES ? $m : null;
     }
 
     // ---------- data ----------
@@ -346,7 +354,7 @@ final class Prediction
         foreach ($t['points'] as $p) {
             $run = $p['open'] ? $run + 1 : 0;
             $days[] = ['date' => $p['date'], 'open' => (bool) $p['open'], 'tickets' => (int) $p['tickets'], 'returned' => (int) $p['returned'], 'withCatch' => (int) $p['withCatch'], 'catches' => (int) $p['catches'],
-                'avgLength' => $p['avgLength'], 'dayPressure' => $p['dayPressure'], 'expectedTickets' => $p['expectedTickets'], 'remaining' => (int) $p['remaining'], 'remainingStocked' => (int) $p['remainingStocked'],
+                'avgLength' => $p['avgLength'], 'dayPressure' => $p['dayPressure'], 'expectedTickets' => $p['expectedTickets'],
                 'weather' => $p['weather'], 'openRun' => $run];
         }
         $stocking = [];
@@ -357,7 +365,92 @@ final class Prediction
         foreach (Db::all("SELECT fishing_date, created_at FROM {p}tickets WHERE status = 'issued' AND revir_id = ? AND fishing_date BETWEEN ? AND ?", $revirId, $from, $to) as $r) {
             $sold[$r['fishing_date']][] = Time::pragueToday(Time::parse($r['created_at']));
         }
-        return ['revirId' => $revirId, 'days' => $days, 'stocking' => $stocking, 'sold' => $sold, 'today' => $today];
+        // Vystavené místenky po dnech za celou historii (lovné dny a rybáři od zarybnění, i před začátkem řady).
+        $fishedDates = [];
+        $fishedSum = [0];
+        foreach (Db::all("SELECT fishing_date AS date, COUNT(*) AS n FROM {p}tickets WHERE status = 'issued' AND revir_id = ? AND fishing_date <= ? GROUP BY fishing_date ORDER BY fishing_date", $revirId, $to) as $r) {
+            $fishedDates[] = $r['date'];
+            $fishedSum[] = end($fishedSum) + (int) $r['n'];
+        }
+        // Nasazené kusy (skutečná zarybnění) a úlovky po druzích za celou historii: prefixové součty po dnech.
+        $stockRows = [];
+        foreach ($stocking as $x) if (!$x['planned'] && ($x['pieces'] ?? 0) > 0) $stockRows[] = ['key' => $x['species_name'], 'date' => $x['date'], 'n' => $x['pieces']];
+        $catchRows = Db::all("SELECT c.species AS `key`, t.fishing_date AS date, COUNT(*) AS n FROM {p}catches c JOIN {p}tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND t.revir_id = ? AND t.fishing_date <= ? GROUP BY c.species, t.fishing_date ORDER BY t.fishing_date", $revirId, $to);
+        return ['revirId' => $revirId, 'days' => $days, 'stocking' => $stocking, 'sold' => $sold, 'today' => $today, 'fishedDates' => $fishedDates, 'fishedSum' => $fishedSum,
+            'stocked' => self::prefixByKey($stockRows), 'caught' => self::prefixByKey($catchRows)];
+    }
+
+    // Řádky [key, date, n] seřazené podle data → key → [dates, sum] (sum[k] = součet prvních k dnů).
+    private static function prefixByKey(array $rows): array
+    {
+        $out = [];
+        foreach ($rows as $r) {
+            $k = (string) $r['key'];
+            if (!isset($out[$k])) $out[$k] = ['dates' => [], 'sum' => [0]];
+            $last = count($out[$k]['dates']) - 1;
+            if ($last >= 0 && $out[$k]['dates'][$last] === $r['date']) $out[$k]['sum'][$last + 1] += (int) $r['n'];
+            else { $out[$k]['dates'][] = $r['date']; $out[$k]['sum'][] = end($out[$k]['sum']) + (int) $r['n']; }
+        }
+        return $out;
+    }
+
+    private static function sumBetween(?array $e, string $from, string $to): int
+    {
+        return $e ? $e['sum'][self::bound($e['dates'], $to, true)] - $e['sum'][self::bound($e['dates'], $from, false)] : 0;
+    }
+
+    // Zbývající ryby ke konci dne date jen z nasazení za posledních 90 dní: pro každý druh nasazené kusy v okně
+    // minus úlovky toho druhu od prvního nasazení v okně, nejméně 0. Revír zatím bez zarybnění: null.
+    private static function stockLeftOf(array $s, string $date): ?array
+    {
+        $from = Time::addDays($date, -(self::STOCK_WINDOW - 1));
+        $stocked = 0;
+        $left = 0;
+        $ever = false;
+        foreach ($s['stocked'] as $species => $e) {
+            if ($e['dates'][0] > $date) continue;
+            $ever = true;
+            $a = self::bound($e['dates'], $from, false);
+            $b = self::bound($e['dates'], $date, true);
+            if ($b <= $a) continue;
+            $n = $e['sum'][$b] - $e['sum'][$a];
+            $stocked += $n;
+            $left += max(0, $n - self::sumBetween($s['caught'][(string) $species] ?? null, $e['dates'][$a], $date));
+        }
+        return $ever ? ['stocked' => $stocked, 'left' => $left] : null;
+    }
+
+    // První index v seřazeném poli dat, jehož datum je > date (při strict) nebo >= date.
+    private static function bound(array $dates, string $date, bool $strict): int
+    {
+        $lo = 0;
+        $hi = count($dates);
+        while ($lo < $hi) {
+            $mid = ($lo + $hi) >> 1;
+            if ($strict ? $dates[$mid] <= $date : $dates[$mid] < $date) $lo = $mid + 1; else $hi = $mid;
+        }
+        return $lo;
+    }
+
+    // Stav od posledního zarybnění (≤ cílový den T) do konce dne před dnem predikce O:
+    // kalendářní dny do T, lovné dny (dny s vystavenou místenkou) a rybáři (místenky) v intervalu [zarybnění, O − 1].
+    // Zarybnění po O − 1 (např. plánované) ještě nikdo nelovil: 0. Bez zarybnění null.
+    private static function sinceStockOf(array $s, int $o, int $i): ?array
+    {
+        $T = $s['days'][$i];
+        $last = null;
+        foreach ($s['stocking'] as $x) if ($x['date'] <= $T['date']) $last = $x;
+        if (!$last) return null;
+        $until = Time::addDays($s['days'][$o]['date'], -1);
+        $fishedDays = 0;
+        $anglers = 0;
+        if ($last['date'] <= $until) {
+            $a = self::bound($s['fishedDates'], $last['date'], false);
+            $b = self::bound($s['fishedDates'], $until, true);
+            $fishedDays = max(0, $b - $a);
+            $anglers = max(0, $s['fishedSum'][$b] - $s['fishedSum'][$a]);
+        }
+        return ['date' => $last['date'], 'planned' => (bool) $last['planned'], 'days' => self::dayDiff($last['date'], $T['date']), 'fishedDays' => $fishedDays, 'anglers' => $anglers];
     }
 
     private static function hasResult(array $d, array $s): bool
@@ -409,26 +502,25 @@ final class Prediction
     {
         $T = $s['days'][$i];
         $prev = $s['days'][$i - 1] ?? null;
-        $before = $o > 0 ? $s['days'][$o - 1] : null;
         $w = $T['weather'] ?? [];
         $pw = $prev['weather'] ?? [];
         $w = is_array($w) ? $w : [];
         $pw = is_array($pw) ? $pw : [];
-        $lastStock = null;
         $recent = 0;
         $weekFrom = Time::addDays($T['date'], -6);
         foreach ($s['stocking'] as $x) {
-            if ($x['date'] <= $T['date']) $lastStock = $x;
             if ($x['date'] >= $weekFrom && $x['date'] <= $T['date']) $recent += $x['pieces'] ?? 0;
         }
-        $sinceStock = $lastStock ? min(365, self::dayDiff($lastStock['date'], $T['date'])) : 365;
+        $since = self::sinceStockOf($s, $o, $i);
+        $stockLeft = self::stockLeftOf($s, Time::addDays($s['days'][$o]['date'], -1)); // stav ke konci dne před dnem predikce
+        $sinceStock = $since ? min(365, $since['days']) : 365;
         $presold = 0;
         foreach ($s['sold'][$T['date']] ?? [] as $d) if ($d <= $s['days'][$o]['date']) $presold++;
         $weekday = (int) gmdate('w', strtotime($T['date'] . ' 12:00:00 UTC'));
         return [
             $i - $o, $lags['last'][$o], $lags['ewma'][$o], $weekday === 0 || $weekday === 6 ? 1 : 0, log1p($T['openRun']),
-            $before && $before['remainingStocked'] > 0 ? $before['remaining'] / $before['remainingStocked'] : null, $before ? log1p($before['remaining']) : null,
-            log1p($sinceStock), log1p($recent), log1p($presold), self::isNum($T['expectedTickets']) && $T['expectedTickets'] > 0 ? $presold / $T['expectedTickets'] : null,
+            $stockLeft ? ($stockLeft['stocked'] > 0 ? $stockLeft['left'] / $stockLeft['stocked'] : 0) : null, $stockLeft ? log1p($stockLeft['left']) : null,
+            log1p($sinceStock), log1p($recent), $since ? log1p($since['fishedDays']) : null, $since ? log1p($since['anglers']) : null, log1p($presold), self::isNum($T['expectedTickets']) && $T['expectedTickets'] > 0 ? $presold / $T['expectedTickets'] : null,
             self::tempMean($w), self::diff(self::tempMean($w), self::tempMean($pw)), self::isNum($w['pressureHpa'] ?? null) ? (float) $w['pressureHpa'] : null, self::diff($w['pressureHpa'] ?? null, $pw['pressureHpa'] ?? null),
             self::isNum($w['windKmh'] ?? null) ? (float) $w['windKmh'] : null, self::isNum($w['precipitationMm'] ?? null) ? log1p(max(0, (float) $w['precipitationMm'])) : null, self::isNum($w['cloudCover'] ?? null) ? (float) $w['cloudCover'] : null,
         ];
@@ -663,7 +755,7 @@ final class Prediction
         if (!$model && $now - $checked < 86400000) return ['skipped' => 'málo dat (zkusí se zítra)'];
         Db::metaSet(self::CHECK_KEY, Time::nowIso());
         try {
-            $s = $this->train($model['from'] ?? null, null, 'auto');
+            $s = $this->train(($model ?? $this->storedRaw())['from'] ?? null, null, 'auto');
             return ['trained' => true, 'days' => $s['days']];
         } catch (ApiError $e) {
             if ($e->apiCode === 'not_enough_data') return ['skipped' => $e->getMessage()];
@@ -703,7 +795,7 @@ final class Prediction
         $today = Time::pragueToday();
         // Vypnutá predikce: jen stav a nastavení, nic se nepočítá.
         if (!$this->settings()['enabled']) return ['enabled' => false, 'revirId' => $id, 'revir' => $revir['name'], 'today' => $today, 'status' => $this->status(), 'models' => self::MODELS,
-            'quality' => (object) [], 'weights' => null, 'history' => [], 'stocking' => [], 'days' => [], 'forecasts' => (object) []];
+            'quality' => (object) [], 'weights' => null, 'history' => [], 'stocking' => [], 'stockLeft' => null, 'days' => [], 'forecasts' => (object) []];
         $model = $this->stored();
         $s = $this->seriesOf($id, Time::addDays($today, -self::LOOKBACK_DAYS), Time::addDays($today, self::HORIZONS), $today);
         $o = 0;
@@ -734,7 +826,7 @@ final class Prediction
             if (!$d) continue;
             $dayStock = [];
             foreach ($s['stocking'] as $x) if ($x['date'] === $d['date']) $dayStock[] = ['species' => $x['species_name'], 'pieces' => $x['pieces'], 'kg' => $x['kg'], 'planned' => (bool) $x['planned']];
-            $days[] = ['date' => $d['date'], 'h' => $h, 'open' => $d['open'], 'presold' => count($s['sold'][$d['date']] ?? []), 'expectedTickets' => $d['expectedTickets'], 'weather' => $d['weather'], 'stocking' => $dayStock];
+            $days[] = ['date' => $d['date'], 'h' => $h, 'open' => $d['open'], 'presold' => count($s['sold'][$d['date']] ?? []), 'expectedTickets' => $d['expectedTickets'], 'weather' => $d['weather'], 'stocking' => $dayStock, 'sinceStocking' => self::sinceStockOf($s, $o, $o + $h)];
             if (!$model || !$d['open']) { foreach ($all as $m) $forecasts[$m][] = null; continue; }
             $raw = [];
             foreach (self::TARGETS as $t) {
@@ -775,7 +867,7 @@ final class Prediction
             }
         }
         return ['enabled' => true, 'revirId' => $id, 'revir' => $revir['name'], 'today' => $today, 'status' => $this->status($model), 'models' => self::MODELS, 'quality' => (object) $quality, 'weights' => $weights,
-            'history' => $history, 'stocking' => $stocking, 'days' => $days, 'forecasts' => $forecasts];
+            'history' => $history, 'stocking' => $stocking, 'stockLeft' => self::stockLeftOf($s, Time::addDays($today, -1)), 'days' => $days, 'forecasts' => $forecasts];
     }
 
     private static function errorOf(?array $q, int $h): ?float
