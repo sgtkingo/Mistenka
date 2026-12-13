@@ -27,7 +27,7 @@
     success: "Šance na úlovek = pravděpodobnost, že odevzdaná místenka bude mít aspoň jednu rybu. Spojuje dva odhady: přímý model úspěšnosti a odhad z předpovězených úlovků na místenku (1 − e^(−úlovky), jako by ryby braly náhodně). Váhy podle toho, který z nich v backtestu chyboval méně. Rozpětí = obvyklá chyba modelu v backtestu.",
     pressure: "Kolikrát víc nebo míň rybářů bude, než bývá (1× = jako obvykle). Počítá s předprodanými místenkami – ty se přičítají až do dne lovu, proto je předpověď na zítřek přesnější. ≈ rybářů = tlak × obvyklý počet místenek toho dne.",
     since: "Od posledního zarybnění (u budoucích dnů i plánovaného): kolik dní uplyne do cílového dne, kolik dní se od něj na revíru opravdu lovilo (aspoň jedna místenka) a kolik místenek se za ně vystavilo – obojí jen do včerejška. Ryby ubývají spíš lovem než časem, proto model zná i lovné dny a rybáře.",
-    cpue: "Kolik ryb připadne na jednu odevzdanou místenku (všechny druhy). Klesá, jak ubývá nasazených ryb; po zarybnění roste.",
+    cpue: "Kolik ryb v průměru uloví jeden rybář za den (na jednu odevzdanou místenku, všechny druhy). Rozpětí = obvyklá chyba modelu v backtestu. Klesá, jak ubývá nasazených ryb; po zarybnění roste.",
     length: "Průměrná délka úlovku v cm (všechny druhy dohromady).",
     quality: "Backtest: model se pro každý z posledních dní učil jen z dní, které už tehdy měly výsledek, a předpověděl 1–3 dny dopředu; porovnáno se skutečností. Chyba = průměrná odchylka (MAE) v jednotkách cíle – nižší je lepší. Dovednost = o kolik je chyba menší než u laťky „Poslední den“ (průměr přes cíle). Počasí se v backtestu bere skutečné, ostrá předpověď počasí přidá ještě svou chybu. Řádkem vyberete model.",
     train: "Bez vyplněného data se přetrénuje na celé historii (všechny dny od první místenky). Rozsah (stačí jen začátek nebo jen konec) se hodí, když starší data neodpovídají současnosti (jiné zarybnění, jiný revír). Den se počítá, když je odevzdaná aspoň ¾ místenek; trénink potřebuje aspoň 5 takových dní.",
@@ -165,7 +165,7 @@
     const meter = sf ? `<div class="pred-meter" role="img" aria-label="${esc(`Šance na úlovek ${num(sf.value, 0)} %`)}">${sf.low !== null ? `<span class="pred-meter-band" style="left:${sf.low}%;width:${Math.max(0, sf.high - sf.low)}%"></span>` : ""}<span class="pred-meter-fill" style="width:${sf.value}%"></span></div>` : "";
     const facts = [
       ["Rybářský tlak", f.pressure ? `${esc(pressureLabel(f.pressure.value))} <small>(${times(f.pressure.value)}${f.tickets !== null ? `, ≈ ${num(f.tickets, 0)} ${plural(Math.round(f.tickets), "rybář", "rybáři", "rybářů")}` : ""})</small>` : "—"],
-      ["Úlovky", f.cpue ? `${num(f.cpue.value, 1)} <small>na místenku</small>` : "—"],
+      ["Úlovky celkem", f.cpue && f.tickets !== null ? `<span title="úlovky na rybáře × odhadovaný počet rybářů">≈ ${num(f.cpue.value * f.tickets, 0)} ${plural(Math.round(f.cpue.value * f.tickets), "ryba", "ryby", "ryb")}</span>` : "—"],
       ["Ø délka", f.length ? `${num(f.length.value, 0)} cm` : "—"],
       ["Předprodáno", `${d.presold} ${plural(d.presold, "místenka", "místenky", "místenek")}`]
     ];
@@ -177,7 +177,8 @@
     // Podbarvení karty podle šance: 0 % červená → 50 % žlutá → 100 % zelená, matně do pozadí (číslo nese hodnotu i bez barvy).
     const tint = sf ? ` pred-tinted" style="--pred-hue:${Math.round(1.2 * Math.max(0, Math.min(100, sf.value)))}` : "";
     return `<section class="pred-day${tint}">${head}
-      <div class="pred-hero"><b>${sf ? `${num(sf.value, 0)} %` : "—"}</b><small>šance na úlovek${infoTip(TIPS.success)}</small></div>
+      <div class="pred-heroes"><div class="pred-hero"><b>${sf ? `${num(sf.value, 0)} %` : "—"}</b><small>šance na úlovek${infoTip(TIPS.success)}</small></div>
+        <div class="pred-hero pred-hero-cpue"><b>${f.cpue ? num(f.cpue.value, 1) : "—"}</b><small>úlovky na rybáře${infoTip(TIPS.cpue)}</small>${f.cpue && f.cpue.low !== null ? `<span class="pred-range">obvykle ${num(f.cpue.low, 1)}–${num(f.cpue.high, 1)}</span>` : ""}</div></div>
       ${meter}${sf && sf.low !== null ? `<p class="pred-range">obvykle ${num(sf.low, 0)}–${num(sf.high, 0)} %</p>` : ""}
       <dl class="pred-facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>${stocking}</section>`;
   }
