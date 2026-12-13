@@ -6,6 +6,7 @@ const time = require("./time");
 const { getRevir, revirRules, subdistrictName } = require("./config");
 const { spayd } = require("./payments");
 const emails = require("./emails");
+const { createPressure } = require("./pressure");
 const { GROUPS, groupOf, noticeRecipients } = require("./mail-accounts");
 const { paging, ApiError, normalizeMemberId, validEmail, validMemberId, validName, validBirthDate } = require("./validate");
 
@@ -63,6 +64,7 @@ function catchOutlier(species, length, weight, weightEstimated, plausibility) {
 const { ticketPdf, slipOf, receiptOf } = require("./ticket-pdf");
 
 function createService({ db, config, provider, mailer, appUrl, operations, settings, mailAccounts, vsRange = [1_000_000_000, 9_000_000_000] }) {
+  const pressure = createPressure({ db, config });
   // ---------- pomocné ----------
   function makeCode() {
     for (;;) {
@@ -673,13 +675,10 @@ function createService({ db, config, provider, mailer, appUrl, operations, setti
         for (const c of rows) { catches += 1; weight += c.weight_kg || 0; lengthSum += c.length_cm; maxLength = Math.max(maxLength, c.length_cm); }
       }
       const recordDay = db.prepare("SELECT COUNT(c.id) AS n FROM tickets t JOIN catches c ON c.ticket_id = t.id WHERE t.status = 'issued' GROUP BY t.fishing_date ORDER BY n DESC LIMIT 1").get()?.n || 0;
-      // Rybářský tlak: vystavené místenky toho dne vůči místům na revírech otevřených ten den (podrevíry v prodeji, jinak revír).
-      const issued = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE status = 'issued' AND fishing_date = ?").get(date).n;
-      const capacityOf = (r) => ((r.saleSubdistricts || []).length ? r.saleSubdistricts.reduce((sum, s) => sum + s.dailyCapacity, 0) : r.dailyCapacity);
-      const open = config.reviry.filter((r) => operations.dayStatus(r.id, date).open);
-      const capacity = (open.length ? open : config.reviry).reduce((sum, r) => sum + capacityOf(r), 0);
+      // Rybářský tlak vůči obvyklému (lib/pressure.js): obsazenost dne / obsazenost za 30 dní před ním; obvyklý počet rybářů.
+      const day = pressure.daily(null, date, date)[0];
       lastDay = {
-        date, anglers: tickets.length, issued, capacity, pressure: capacity ? Math.round((issued / capacity) * 100) : null,
+        date, anglers: tickets.length, issued: day.tickets, pressure: day.pressure, expectedAnglers: day.expectedTickets,
         catches, totalWeight: round(weight),
         avgPerAngler: tickets.length ? round1(catches / tickets.length) : 0, avgLength: catches ? round1(lengthSum / catches) : null,
         successRate: tickets.length ? Math.round((successful / tickets.length) * 100) : null,

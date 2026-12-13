@@ -57,7 +57,7 @@
   function frame(container, title, legend, draw, info = "") {
     const render = () => {
       const width = Math.max(260, container.clientWidth || 600);
-      container.innerHTML = `<div class="viz-head"><b>${esc(title)}${info ? infoTip(info) : ""}</b>${legend ? `<div class="viz-legend">${legend.map((l) => `<span>${l.stock ? '<i class="viz-key-stock"></i>' : l.box ? `<i class="viz-key-box" style="border-color:var(${l.color})"></i>` : l.band ? `<i class="viz-key-band" style="background:var(${l.color})"></i>` : l.dash ? `<i class="viz-key-dash" style="border-color:var(${l.color})"></i>` : l.dot ? `<i class="viz-key-dot" style="background:var(${l.color})"></i>` : l.line ? `<i class="viz-key-line" style="background:var(${l.color})"></i>` : `<i style="background:var(${l.color})"></i>`}${esc(l.name)}</span>`).join("")}</div>` : ""}</div>`;
+      container.innerHTML = `<div class="viz-head"><b>${esc(title)}${info ? infoTip(info) : ""}</b>${legend ? `<div class="viz-legend">${legend.map((l) => `<span>${l.stock ? '<i class="viz-key-stock"></i>' : l.ref ? '<i class="viz-key-ref"></i>' : l.box ? `<i class="viz-key-box" style="border-color:var(${l.color})"></i>` : l.band ? `<i class="viz-key-band" style="background:var(${l.color})"></i>` : l.dash ? `<i class="viz-key-dash" style="border-color:var(${l.color})"></i>` : l.dot ? `<i class="viz-key-dot" style="background:var(${l.color})"></i>` : l.line ? `<i class="viz-key-line" style="background:var(${l.color})"></i>` : `<i style="background:var(${l.color})"></i>`}${esc(l.name)}</span>`).join("")}</div>` : ""}</div>`;
       container.append(draw(width));
       // Tooltip: zásah je celý řádek/sloupec, ne jen tenká značka.
       container.querySelectorAll("g[data-tip]").forEach((el) => { // jen body grafu, ne info-tipy
@@ -202,7 +202,7 @@
   function timeline(container, { title, info = "", labels, series, axes, markers = [], highlight = null, tip, labelGap = 50, emptyText = "Žádná data." }) {
     const hasData = series.some((s) => seriesValues(s).some((v) => v !== 0));
     if (!labels.length || (!hasData && !markers.length)) return empty(container, title, emptyText, info);
-    const legend = [...(series.length > 1 ? series.map((s) => ({ name: s.name, color: s.color, line: s.kind === "line" && !s.dash, dash: s.kind === "line" && s.dash, dot: s.kind === "dots" || s.kind === "scatter", band: s.kind === "band", box: s.kind === "box" })) : []), ...(markers.length ? [{ name: "Zarybnění", stock: true }] : [])];
+    const legend = [...(series.length > 1 ? series.map((s) => ({ name: s.name, color: s.color, line: s.kind === "line" && !s.dash, dash: s.kind === "line" && s.dash, dot: s.kind === "dots" || s.kind === "scatter", band: s.kind === "band", box: s.kind === "box" })) : []), ...(axes.left.reference?.label ? [{ name: axes.left.reference.label, ref: true }] : []), ...(markers.length ? [{ name: "Zarybnění", stock: true }] : [])];
     frame(container, title, legend.length ? legend : null, (width) => {
       const dual = Boolean(axes.right);
       const height = 230;
@@ -218,7 +218,7 @@
       const valuesOf = (axis) => series.filter((s) => s.axis === axis).flatMap(seriesValues);
       const maxOf = (axis) => Math.max(0, ...valuesOf(axis));
       let leftMin = 0;
-      let leftMax = axes.left.max ?? niceMax(maxOf("left"));
+      let leftMax = axes.left.max ?? niceMax(Math.max(maxOf("left"), axes.left.reference?.value ?? 0));
       let leftTicks = axes.left.ticks || ticks(leftMax);
       const fitted = valuesOf("left");
       if (axes.left.fit && fitted.length) {
@@ -250,6 +250,12 @@
       // Zarybnění pod daty: ryska přes celou výšku, trojúhelník nad grafem.
       const stockIdx = new Set(markers.map((m) => m.index));
       html += [...stockIdx].map((i) => `<line class="viz-stock" x1="${cx(i)}" x2="${cx(i)}" y1="${top - 4}" y2="${top + plotH}"/><path class="viz-stock-mark" d="M${cx(i) - 5},${top - 11}h10l-5,7Z"/>`).join("");
+      // Srovnávací úroveň (např. obvyklý tlak = 1): přerušovaná čára přes graf, popisek v legendě.
+      const ref = axes.left.reference;
+      if (ref && ref.value >= leftMin && ref.value <= leftMax) {
+        const y = yOf(ref.value, "left");
+        html += `<line class="viz-reference" x1="${left}" x2="${left + plotW}" y1="${y}" y2="${y}"/>`;
+      }
       // Pásy (rozpětí) pod vším ostatním: souvislé úseky dnů s hodnotou.
       for (const s of series.filter((x) => x.kind === "band")) {
         let run = [];

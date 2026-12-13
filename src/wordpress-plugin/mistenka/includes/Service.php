@@ -883,13 +883,10 @@ final class Service
             }
             $record = Db::row("SELECT COUNT(c.id) AS n FROM {p}tickets t JOIN {p}catches c ON c.ticket_id = t.id WHERE t.status = 'issued' GROUP BY t.fishing_date ORDER BY n DESC LIMIT 1");
             $n = count($tickets);
-            // Rybářský tlak: vystavené místenky toho dne vůči místům na revírech otevřených ten den (podrevíry v prodeji, jinak revír).
-            $issued = (int) Db::val("SELECT COUNT(*) AS n FROM {p}tickets WHERE status = 'issued' AND fishing_date = ?", $date);
-            $capacityOf = fn($r) => !empty($r['saleSubdistricts']) ? array_sum(array_column($r['saleSubdistricts'], 'dailyCapacity')) : $r['dailyCapacity'];
-            $open = array_values(array_filter($config['reviry'], fn($r) => $this->app->operations->dayStatus($r['id'], $date)['open']));
-            $capacity = array_sum(array_map($capacityOf, $open ?: $config['reviry']));
+            // Rybářský tlak vůči obvyklému (Pressure.php): obsazenost dne / obsazenost za 30 dní před ním; obvyklý počet rybářů.
+            $day = Pressure::daily($config, null, $date, $date)[0];
             $lastDay = [
-                'date' => $date, 'anglers' => $n, 'issued' => $issued, 'capacity' => $capacity, 'pressure' => $capacity ? (int) round($issued / $capacity * 100) : null,
+                'date' => $date, 'anglers' => $n, 'issued' => $day['tickets'], 'pressure' => $day['pressure'], 'expectedAnglers' => $day['expectedTickets'],
                 'catches' => $catches, 'totalWeight' => $round($weight),
                 'avgPerAngler' => $n ? round($catches / $n, 1) : 0, 'avgLength' => $catches ? round($lengthSum / $catches, 1) : null,
                 'successRate' => $n ? (int) round($successful / $n * 100) : null,

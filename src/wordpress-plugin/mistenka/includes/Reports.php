@@ -346,6 +346,8 @@ final class Reports
             'revenueHalere' => array_sum(array_map(fn($t) => $t['paid_at'] ? $t['amount_due_halere'] : 0, $issued)),
             'anglers' => count(array_unique(array_column($issued, 'member_id'))),
         ];
+        // Rybářský tlak vůči obvyklému: průměr denních tlaků období (Pressure.php); pressureDays = dny s hodnotou.
+        $summary = array_merge($summary, Pressure::average(Pressure::daily($this->app->config, $revir, $range['from'], $range['to'])));
         $catches = $issued ? Db::all("SELECT c.*, t.fishing_date, t.revir_id, t.subdistrict FROM {p}catches c JOIN {p}tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND t.fishing_date BETWEEN ? AND ? AND (? IS NULL OR t.revir_id = ?)", $range['from'], $range['to'], $revir, $revir) : [];
         $catchRows = self::speciesRows($catches);
         $stocking = Db::all("SELECT * FROM {p}stocking_events WHERE deleted_at IS NULL AND planned = 0 AND date BETWEEN ? AND ? AND {$scope}", $range['from'], $range['to'], $revir, $revir);
@@ -400,14 +402,7 @@ final class Reports
     // končí – day, month (klouzavých 30 dní), total (od začátku, kumulativně). Sezonu vybírá období from/to.
     private const WINDOWS = ['day', 'month', 'total'];
     private const MAX_DAYS = 3700;
-    private const SUM_KEYS = ['capacity', 'tickets', 'returned', 'withCatch', 'catches', 'weightKg', 'weighed', 'lengthSum'];
-
-    private static function capacityOf(array $r): int
-    {
-        $subs = $r['saleSubdistricts'] ?? [];
-        if ($subs) return array_sum(array_map(fn($s) => (int) ($s['dailyCapacity'] ?? 0), $subs));
-        return (int) ($r['dailyCapacity'] ?? 0);
-    }
+    private const SUM_KEYS = ['pressureSum', 'pressureDays', 'tickets', 'returned', 'withCatch', 'catches', 'weightKg', 'weighed', 'lengthSum'];
 
     private static function daysBetween(string $a, string $b): int
     {
@@ -434,30 +429,17 @@ final class Reports
         if ($to === '') $to = $history['to'];
         $range = self::validRange($from, $to);
         if (self::daysBetween($range['from'], $range['to']) + 1 > self::MAX_DAYS) throw new ApiError(400, 'invalid_date', 'Období může mít nejvýš 10 let.');
-        // Sezony a uzavření (otevřené dny revírů pro rybářský tlak).
-        $allSeasons = Db::all('SELECT revir_id, opens_on, closes_on FROM {p}seasons WHERE deleted_at IS NULL ORDER BY opens_on');
-        $applies = fn(array $row, string $id) => !$row['revir_id'] || $row['revir_id'] === $id;
-        $covers = fn(array $s, string $date) => $s['opens_on'] <= $date && (!$s['closes_on'] || $date <= $s['closes_on']);
         // Začátek dat: okno prvního dne sahá před období.
         $start = $range['from'];
         if ($kind === 'month') $start = Time::addDays($range['from'], -29);
         if ($kind === 'total' && $first && $first < $start) $start = $first;
-        $reviry = $revir ? [Config::getRevir($config, $revir)] : $config['reviry'];
-        $closures = Db::all('SELECT revir_id, date_from, date_to FROM {p}closures WHERE deleted_at IS NULL AND date_to >= ? AND date_from <= ?', $start, $range['to']);
-        $isOpen = function (string $id, string $date) use ($allSeasons, $closures, $applies, $covers): bool {
-            foreach ($closures as $c) if ($applies($c, $id) && $c['date_from'] <= $date && $date <= $c['date_to']) return false;
-            foreach ($allSeasons as $s) if ($applies($s, $id) && $covers($s, $date)) return true;
-            return false;
-        };
-        // Denní řada od začátku dat do konce období.
+        // Denní řada od začátku dat do konce období; otevřené dny a rybářský tlak dne vůči obvyklému.
         $days = [];
         $index = [];
-        for ($date = $start; $date <= $range['to']; $date = Time::addDays($date, 1)) {
-            $capacity = 0;
-            $open = false;
-            foreach ($reviry as $r) if ($isOpen($r['id'], $date)) { $open = true; $capacity += self::capacityOf($r); }
-            $index[$date] = count($days);
-            $days[] = ['date' => $date, 'open' => $open, 'capacity' => $capacity, 'tickets' => 0, 'returned' => 0, 'withCatch' => 0, 'catches' => 0, 'weightKg' => 0.0, 'weighed' => 0, 'lengthSum' => 0.0, 'lengths' => [], 'stockingKg' => 0.0, 'stockingPieces' => 0, 'stockingEvents' => 0];
+        foreach (Pressure::daily($config, $revir, $start, $range['to']) as $p) {
+            $index[$p['date']] = count($days);
+            $days[] = ['date' => $p['date'], 'open' => $p['open'], 'dayPressure' => $p['pressure'], 'expectedTickets' => $p['expectedTickets'],
+                'pressureSum' => $p['pressure'] ?? 0.0, 'pressureDays' => $p['pressure'] === null ? 0 : 1, 'tickets' => 0, 'returned' => 0, 'withCatch' => 0, 'catches' => 0, 'weightKg' => 0.0, 'weighed' => 0, 'lengthSum' => 0.0, 'lengths' => [], 'stockingKg' => 0.0, 'stockingPieces' => 0, 'stockingEvents' => 0];
         }
         foreach (Db::all("SELECT fishing_date, returned_at FROM {p}tickets WHERE status = 'issued' AND fishing_date BETWEEN ? AND ? AND {$scope}", $start, $range['to'], $revir, $revir) as $t) {
             $k = $index[$t['fishing_date']];
@@ -517,9 +499,10 @@ final class Reports
             $sum = [];
             foreach (self::SUM_KEYS as $key) $sum[$key] = $prefix[$key][$i + 1] - $prefix[$key][$s];
             $lengthSum = $sum['lengthSum'];
-            unset($sum['lengthSum']);
+            $pressureSum = $sum['pressureSum'];
+            unset($sum['lengthSum'], $sum['pressureSum']);
             return array_merge($sum, ['weightKg' => Js::round2($sum['weightKg']),
-                'pressure' => $sum['capacity'] ? Js::round1($sum['tickets'] / $sum['capacity'] * 100) : null,
+                'pressure' => $sum['pressureDays'] ? Js::round2($pressureSum / $sum['pressureDays']) : null,
                 'successRate' => $sum['returned'] ? Js::round1($sum['withCatch'] / $sum['returned'] * 100) : null,
                 'avgLength' => $sum['catches'] ? Js::round1($lengthSum / $sum['catches']) : null]);
         };
@@ -564,7 +547,7 @@ final class Reports
             $s = $i;
             if ($kind === 'month') $s = max(0, $i - 29);
             if ($kind === 'total') $s = 0;
-            $raw = ['stockingKg' => Js::round2($d['stockingKg']), 'stockingPieces' => $d['stockingPieces'], 'stockingEvents' => $d['stockingEvents'], 'open' => $d['open']];
+            $raw = ['dayPressure' => $d['dayPressure'], 'expectedTickets' => $d['expectedTickets'], 'stockingKg' => Js::round2($d['stockingKg']), 'stockingPieces' => $d['stockingPieces'], 'stockingEvents' => $d['stockingEvents'], 'open' => $d['open']];
             $moveTo($sliding, $s, $i);
             $points[] = array_merge(['date' => $d['date'], 'windowFrom' => $days[$s]['date']], $windowValues($s, $i), $lengthStats($sliding), $raw, $fishUntil($d['date']));
         }

@@ -269,7 +269,7 @@ Dokud neexistuje žádný admin, server při startu vypíše do konzole jednorá
 | `POST /me/warden-request` 👤 | `{ note? }` | `{ user }` – žádost „Jsem porybný“ (viz Notifikace); `409 already_warden`, `request_pending` |
 | `GET /me/limits?revirId=` 👤 | – | `{ date, revirId, limits: [...], blocked }` – týdenní a měsíční limity člena k dnešku (bez čísla legitimace prázdné) |
 | `GET /me/stats` 👤 | – | `{ visits, returned, catches, totalWeight, avgLength, successRate, biggest, heaviest, bestTrip, species: [{ species, count, maxLength }], years: [{ year, visits, catches }] }` – osobní statistika z vystavených místenek účtu, jejichž den lovu nastal. `biggest`/`heaviest`: `{ species, length, weight, date, revir, subdistrict }`; `bestTrip` (nejvíc úlovků): `{ date, revir, subdistrict, catches, weight, avgLength }`; `avgLength` = průměrná délka úlovků v cm; `successRate` = % odevzdaných místenek s úlovkem (null bez odevzdání) |
-| `GET /me/community` 👤 | – | `{ lastDay, biggest, bestTrip }` – „Jak se posledně dařilo ostatním?“, bez osobních údajů, za všechny revíry. `lastDay` = poslední den lovu před dneškem s odevzdanými místenkami: `{ date, anglers, catches, totalWeight, avgPerAngler, avgLength, successRate, maxLength, maxPerTicket, recordDayCatches }` (null bez dat). `biggest`: `{ species, length, weight, date, revir, subdistrict }`; `bestTrip` (nejvíc úlovků, při shodě vyšší hmotnost): `{ date, revir, subdistrict, catches, weight, avgLength }` |
+| `GET /me/community` 👤 | – | `{ lastDay, biggest, bestTrip }` – „Jak se posledně dařilo ostatním?“, bez osobních údajů, za všechny revíry. `lastDay` = poslední den lovu před dneškem s odevzdanými místenkami: `{ date, anglers, issued, pressure, expectedAnglers, catches, totalWeight, avgPerAngler, avgLength, successRate, maxLength, maxPerTicket, recordDayCatches }` (null bez dat); `issued` = vystavené místenky toho dne, `pressure` = rybářský tlak vůči obvyklému (viz **Rybářský tlak** u přehledů; null bez srovnání), `expectedAnglers` = obvyklý počet rybářů toho dne. `biggest`: `{ species, length, weight, date, revir, subdistrict }`; `bestTrip` (nejvíc úlovků, při shodě vyšší hmotnost): `{ date, revir, subdistrict, catches, weight, avgLength }` |
 | `POST /me/2fa/setup` 👤 | – | `{ secret, otpauthUrl }` (TOTP, SHA-1, 6 číslic, 30 s); `409 two_factor_enabled` |
 | `POST /me/2fa/enable` 👤 | `{ otp }` | `{ user, recoveryCodes }` (10 záložních kódů, zobrazí se jen teď); `400 invalid_otp`, `409 two_factor_not_setup` |
 | `POST /me/2fa/disable` 👤 | `{ otp }` (kód z aplikace nebo záložní) | `{ user }`; `400 invalid_otp`; admin → `409 two_factor_required` |
@@ -492,7 +492,8 @@ Pro `manager`/`admin` (🛠).
 ```jsonc
 { "from": "2026-01-01", "to": "2026-12-31", "revirId": null, "revir": "Všechny revíry", "generatedAt": "…",
   "summary": { "sold": 120, "returned": 110, "returnedLate": 6, "noCatch": 40, "awaitingReturn": 2, "returnDeadline": "2026-12-07", "unreturned": 2, "upcoming": 6, "seized": 1,
-               "cancelled": 2 /* zaplacené a zrušené */, "vouchers": 3, "revenueHalere": 2340000, "anglers": 61 },
+               "cancelled": 2 /* zaplacené a zrušené */, "vouchers": 3, "revenueHalere": 2340000, "anglers": 61,
+               "pressure": 1.08, "pressureDays": 92 /* rybářský tlak vůči obvyklému: průměr denních tlaků období, dny s hodnotou */ },
   "catches": { "total": 95, "weightKg": 180.4, "bySpecies": [{ "species": "kapr obecný", "count": 50, "weightKg": 140.2, "weighed": 44, "estimated": 30, "avgLength": 52.1, "maxLength": 69 }] },
   "stocking": { "costHalere": 2120000, "bySpecies": [{ "species": "kapr obecný", "pieces": 300, "kg": 150, "costHalere": 1800000 }] },
   "balance": [{ "species": "kapr obecný", "caughtCount": 50, "caughtKg": 140.2, "stockedPieces": 300, "stockedKg": 150, "balanceKg": 9.8 }],   // uloveno vs. nasazeno
@@ -518,12 +519,13 @@ Součty (místenky, úlovky, hmotnost …) se přes okno sčítají; podíly a p
 
 ```jsonc
 { "from": "2026-08-01", "to": "2026-08-31", "window": "month", "revirId": null, "revir": "Všechny revíry", "species": null, "generatedAt": "…",
-  "points": [{ "date": "2026-08-03", "windowFrom": "2026-07-05", "capacity": 900, "tickets": 96, "pressure": 10.7 /* % = tickets / capacity, null když bylo vše zavřené */,
+  "points": [{ "date": "2026-08-03", "windowFrom": "2026-07-05", "tickets": 96, "pressure": 1.12, "pressureDays": 30 /* průměr denních tlaků okna */,
+               "dayPressure": 1.3, "expectedTickets": 3.1 /* tlak dne a obvyklý počet místenek toho dne (bez okna) */,
                "returned": 90, "withCatch": 55, "successRate": 61.1 /* % odevzdaných s úlovkem */, "catches": 80, "weightKg": 130.4, "weighed": 61, "avgLength": 44.1,
                "minLength": 24, "q1Length": 36.5, "medianLength": 43, "q3Length": 51, "maxLength": 71 /* rozložení délek úlovků v okně */,
                "stockingKg": 0, "stockingPieces": 0, "stockingEvents": 0 /* zarybnění přesně ten den (bez okna) */, "open": true,
                "remaining": 412, "remainingStocked": 540, "remainingCaught": 128 /* zbývající ryby ze zarybnění: stav ke konci dne */ }],
-  "totals": { "from": "2026-08-01", "to": "2026-08-31", "days": 31, "openDays": 31, "capacity": 930, "tickets": 120, "pressure": 12.9, "…": "…", "stockingEvents": 1,
+  "totals": { "from": "2026-08-01", "to": "2026-08-31", "days": 31, "openDays": 31, "tickets": 120, "pressure": 1.05, "pressureDays": 31, "…": "…", "stockingEvents": 1,
               "remaining": 398, "remainingStocked": 540, "remainingCaught": 142 /* stav k „to“ */, "stockingWithoutPieces": 0,
               "remainingBySpecies": [{ "revirId": "…", "revir": "…", "species": "kapr obecný", "remaining": 260 }] /* stav k „to“ po revírech a druzích, nejvíc nahoře */ },
   "stocking": [{ "date": "2026-08-01", "revirId": "…", "revir": "…", "subdistrict": null, "species": "kapr obecný", "ageClass": "2", "kg": 100, "pieces": 200 }],   // jen skutečná (ne plán), v období
@@ -531,7 +533,7 @@ Součty (místenky, úlovky, hmotnost …) se přes okno sčítají; podíly a p
   "speciesList": ["kapr obecný", "lín obecný"] }
 ```
 
-Rybářský tlak = vystavené místenky vůči místům (denní kapacita revíru, u podrevírů v prodeji jejich součet) na revírech otevřených v daný den (sezona, bez mimořádného uzavření) – stejně jako v komunitních statistikách; kapacity jsou současné, ne historické. Úspěšnost = odevzdané místenky s aspoň jedním úlovkem (zvoleného druhu) / odevzdané místenky. Hmotnost jen z vyplněných nebo dopočtených hodnot.
+**Rybářský tlak** (přehledy, statistiky v čase, `/me/community`) = kolikrát víc nebo míň rybářů bylo, než bývá: obsazenost dne (vystavené místenky / místa revírů otevřených ten den – denní kapacita revíru, u podrevírů v prodeji jejich součet; sezona revíru nebo MO, bez mimořádného uzavření; kapacity současné) vydělená obvyklou obsazeností = místenky / místa za **30 dní před dnem** (bez něj), nejdřív od první vystavené místenky (kratší historie = tolik dní, kolik je). 1 = jako obvykle, 1,5 = o polovinu víc; zaokrouhleno na 0,01. Null, když je den zavřený nebo předchozí dny nemají místa či místenky. Obvyklý počet místenek dne = obvyklá obsazenost × místa toho dne. Za okno nebo období = průměr denních tlaků (dny s hodnotou, `pressureDays`). Úspěšnost = odevzdané místenky s aspoň jedním úlovkem (zvoleného druhu) / odevzdané místenky. Hmotnost jen z vyplněných nebo dopočtených hodnot.
 
 **Uzávěrky** – uložená statistika za období. Automatická (`kind: "season"`) vznikne plánovanou úlohou (jednou) až po lhůtě pro odevzdání posledního dne sezony – den po `closesOn + lateReturnDays`, takže je konečná se všemi odevzdanými úlovky; příjemci upozornění dostanou e-mail `season_report` a vznikne trvalá záloha; ruční (`kind: "manual"`) za libovolné období.
 

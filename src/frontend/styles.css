@@ -694,3 +694,4 @@ th .info-tip::after{bottom:auto;top:calc(100% + 8px);left:auto;right:-6px;transf
 .viz-whisker{stroke-width:1}.viz-box{fill-opacity:.22;stroke-width:1}.viz-median{stroke:var(--text-primary);stroke-width:2}.viz-mean{fill:var(--surface-1);stroke-width:1.5}
 .viz-legend i.viz-key-band{width:14px;opacity:.25}.viz-legend i.viz-key-dash{width:14px;height:0;border-top:2px dashed;border-radius:0;background:none;vertical-align:3px}
 .viz-legend i.viz-key-box{width:9px;height:11px;border:1.5px solid;background:none;border-radius:1px;vertical-align:-2px}
+.viz-reference{stroke:var(--text-secondary);stroke-width:1;stroke-dasharray:5 4;opacity:.7}.viz-legend i.viz-key-ref{width:14px;height:0;border-top:1.5px dashed var(--text-secondary);border-radius:0;background:none;opacity:.8;vertical-align:3px}

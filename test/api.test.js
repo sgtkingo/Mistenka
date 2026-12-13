@@ -968,8 +968,10 @@ test("osobní statistika rybáře v účtu", async () => {
   assert.ok(!JSON.stringify(community).includes(account.memberId), "žádné osobní údaje");
   assert.equal((await call("GET", "/me/community")).status, 401);
   assert.equal(community.enabled, true);
-  assert.ok(community.lastDay.capacity > 0 && community.lastDay.issued >= community.lastDay.anglers, JSON.stringify(community.lastDay));
-  assert.equal(community.lastDay.pressure, Math.round((community.lastDay.issued / community.lastDay.capacity) * 100));
+  // Rybářský tlak = vystavené místenky vůči obvyklému počtu (obsazenost za 30 dní před dnem × místa toho dne).
+  const last = community.lastDay;
+  assert.ok(last.issued >= last.anglers && !("capacity" in last), JSON.stringify(last));
+  assert.ok(last.pressure === null || (last.expectedAnglers > 0 && Math.abs(last.pressure - last.issued / last.expectedAnglers) < 0.05), JSON.stringify(last));
   // Správa může veřejnou statistiku vypnout (nastavení organizace, výchozí zapnuto).
   const { session: mgr } = await managerAccount();
   const orgDoc = (await call("GET", "/manage/settings", { session: mgr })).data.organization.data;
@@ -1630,7 +1632,10 @@ test("přehledy: místenky, tržby, úlovky po druzích, uloveno vs. nasazeno, p
   assert.deepEqual(t.points.map((p) => p.date), ["2026-08-01", "2026-08-02", "2026-08-03", "2026-08-04", "2026-08-05"]);
   const day = t.points[2];
   assert.deepEqual([day.windowFrom, day.tickets, day.returned, day.withCatch, day.successRate, day.catches, day.weightKg, day.avgLength, day.maxLength], ["2026-08-03", 2, 2, 1, 50, 3, 2.5, 45, 55]);
-  assert.ok(day.pressure === null || day.pressure > 0, "tlak = místenky vůči místům otevřených revírů");
+  // Rybářský tlak dne = místenky / obvyklý počet (obsazenost za 30 dní před dnem × místa dne); okno = průměr denních tlaků.
+  assert.ok(day.dayPressure === null || Math.abs(day.dayPressure - day.tickets / day.expectedTickets) < 0.05, JSON.stringify(day));
+  assert.equal(day.pressure, day.dayPressure, "okno den = tlak dne");
+  assert.ok(!("capacity" in day), "tlak už není obsazenost míst");
   // Rozložení délek (30, 50, 55 cm): kvartily lineární interpolací; jednotlivé úlovky pro rozptyl.
   assert.deepEqual([day.minLength, day.q1Length, day.medianLength, day.q3Length, day.maxLength], [30, 40, 50, 52.5, 55], "min, kvartily, medián, max");
   assert.deepEqual(t.catchLengths.filter(([date]) => date === "2026-08-03"), [["2026-08-03", 30], ["2026-08-03", 50], ["2026-08-03", 55]]);
@@ -1642,7 +1647,14 @@ test("přehledy: místenky, tržby, úlovky po druzích, uloveno vs. nasazeno, p
   assert.ok(t.speciesList.includes("kapr obecný") && t.speciesList.includes("lín obecný"), JSON.stringify(t.speciesList));
   // Klouzavý měsíc = součet 30 dní do daného dne (sahá i před období); celkem = od začátku historie.
   const month = await timeline("from=2026-08-05&to=2026-08-05&revirId=revir-a&window=month");
-  const month30 = (await timeline("from=2026-07-07&to=2026-08-05&revirId=revir-a&window=day")).totals;
+  const month30days = await timeline("from=2026-07-07&to=2026-08-05&revirId=revir-a&window=day");
+  const month30 = month30days.totals;
+  const dayValues = month30days.points.map((p) => p.dayPressure).filter((v) => v !== null);
+  assert.ok(dayValues.length > 0, "tlak jde spočítat");
+  const avg = dayValues.length ? Math.round((dayValues.reduce((a, b) => a + b, 0) / dayValues.length) * 100) / 100 : null;
+  assert.deepEqual([month.points[0].pressure, month.points[0].pressureDays, month30.pressure], [avg, dayValues.length, avg], "okno a souhrn = průměr denních tlaků");
+  const summary = (await call("GET", "/manage/stats?from=2026-07-07&to=2026-08-05&revirId=revir-a", { session })).data.summary;
+  assert.deepEqual([summary.pressure, summary.pressureDays], [avg, dayValues.length], "přehled: průměr denních tlaků období");
   assert.deepEqual([month.points[0].windowFrom, month.points[0].tickets, month.points[0].catches, month.points[0].withCatch], ["2026-07-07", month30.tickets, month30.catches, month30.withCatch]);
   const total = (await timeline("from=2026-08-04&to=2026-08-05&revirId=revir-a&window=total")).points[1];
   const history = (await timeline("to=2026-08-05&revirId=revir-a&window=day")).totals;

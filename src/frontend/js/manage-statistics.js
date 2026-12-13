@@ -26,6 +26,7 @@
   const num = (n, digits = 1) => (Math.round((Number(n) || 0) * 10 ** digits) / 10 ** digits).toLocaleString("cs-CZ", { maximumFractionDigits: digits });
   const kg = (n) => `${num(n, 2)} kg`;
   const pct = (n) => (n === null || n === undefined ? "—" : `${num(n)} %`);
+  const times = (n) => (n === null || n === undefined ? "—" : `${num(n, 2)}×`); // rybářský tlak vůči obvyklému
   const cm = (n) => (n === null || n === undefined ? "—" : `${num(n)} cm`);
   const amount = (kgValue, pieces) => [kgValue ? kg(kgValue) : "", pieces ? `${pieces} ks` : ""].filter(Boolean).join(" · ");
   const dayCount = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000) + 1;
@@ -169,7 +170,7 @@
     const t = data.totals;
     return [
       ["Místenky", `${t.tickets}`, `Ø ${num(t.tickets / Math.max(1, t.openDays))} za otevřený den`],
-      ["Rybářský tlak", pct(t.pressure), t.capacity ? `${t.tickets} z ${t.capacity} míst` : "revír zavřený"],
+      ["Rybářský tlak", times(t.pressure), t.pressure === null ? "nejde spočítat (málo dat)" : `obvyklého · průměr ${t.pressureDays} ${t.pressureDays === 1 ? "dne" : "dní"}`],
       [`Úlovky${speciesNote()}`, `${t.catches} ks`, t.returned ? `Ø ${num(t.catches / t.returned)} na odevzdanou místenku` : ""],
       ["Hmotnost", kg(t.weightKg), t.weighed < t.catches ? `z ${t.weighed} vážených ks` : ""],
       ["Průměrná délka", cm(t.avgLength), t.catches ? `medián ${num(t.medianLength)} · ${num(t.minLength)}–${num(t.maxLength)} cm` : ""],
@@ -199,7 +200,6 @@
     };
     const common = { labels, markers, labelGap: n > 400 ? 64 : 50 };
     const title = (text, bySpecies = true) => `${text}${bySpecies ? speciesNote() : ""}${isDay ? "" : ` – okno ${windowName(win)}`}`; // tlak druh nefiltruje
-    const pressureMax = Math.max(100, ...points.map((p) => p.pressure || 0));
     return [
       { key: "catches", ...common, title: title("Úlovky a hmotnost"), info: `Počet úlovků (modře, levá osa v ks) a jejich hmotnost (oranžově, pravá osa v kg) ${isDay ? "v daný den" : "sečtené za okno"}. Hmotnost jen z vyplněných nebo dopočtených hodnot.`,
         series: [{ name: "Úlovky (ks)", kind: isDay ? "bar" : "line", axis: "left", color: "--series-1", values: points.map((p) => p.catches) },
@@ -220,10 +220,12 @@
         axes: { left: { unit: "cm", format: (v) => num(v, 0), fit: true } },
         tip: tipFor((p) => (p.catches ? [`Medián: ${cm(p.medianLength)} · průměr ${cm(p.avgLength)}`, `Prostřední polovina: ${num(p.q1Length)}–${num(p.q3Length)} cm`, `Nejkratší–nejdelší: ${num(p.minLength)}–${num(p.maxLength)} cm`, `Úlovků: ${p.catches}`] : ["Bez úlovků"])),
         emptyText: "V období nejsou žádné úlovky." },
-      { key: "pressure", ...common, title: title("Rybářský tlak (obsazenost míst)", false), info: `Vystavené místenky / místa na revírech otevřených ${isDay ? "v daný den" : "ve dnech okna"}, v %. 100 % = všechna místa obsazená. Zavřené dny (mimo sezonu, uzavření) místa nemají.`,
+      { key: "pressure", ...common, title: title("Rybářský tlak (vůči obvyklému)", false),
+        info: `Kolikrát víc nebo míň rybářů bylo, než bývá: obsazenost míst toho dne (místenky / místa otevřených revírů) vydělená obsazeností za 30 dní před ním (při kratší historii za tolik dní, kolik je). 1× = jako obvykle (čárkovaná čára), 1,5× = o polovinu víc.${isDay ? "" : " Za okno je to průměr denních hodnot."} Zavřené dny a dny bez srovnání se nepočítají.`,
         series: [{ name: "Rybářský tlak", kind: isDay ? "bar" : "line", axis: "left", color: "--series-1", values: points.map((p) => p.pressure) }],
-        axes: { left: { unit: "%", format: (v) => num(v, 0), max: pressureMax === 100 ? 100 : undefined, ticks: pressureMax === 100 ? [0, 25, 50, 75, 100] : undefined } },
-        tip: tipFor((p) => [`Rybářský tlak: ${pct(p.pressure)}`, p.capacity ? `Místenky: ${p.tickets} z ${p.capacity} míst` : `Místenky: ${p.tickets} · revír zavřený`]),
+        axes: { left: { unit: "×", format: (v) => num(v, 1), reference: { value: 1, label: "obvyklý tlak" } } },
+        tip: tipFor((p) => [isDay ? `Rybářský tlak: ${times(p.pressure)} obvyklého` : `Rybářský tlak: ${times(p.pressure)} <small>(průměr ${p.pressureDays} dní)</small>`,
+          p.dayPressure === null ? "Ten den bez srovnání (zavřeno nebo málo dat)" : isDay ? `Místenky: ${p.tickets}, obvykle ${num(p.expectedTickets)}` : `Ten den: ${times(p.dayPressure)} · obvykle ${num(p.expectedTickets)} místenek`]),
         emptyText: "V období nejsou žádné místenky." },
       { key: "success", ...common, title: title("Úspěšnost (odevzdané místenky s úlovkem)"), info: `Podíl odevzdaných místenek s aspoň jedním úlovkem${state.species ? " zvoleného druhu" : ""} ${isDay ? "v daný den" : "za okno"}, v %. Neodevzdané místenky se nepočítají.${sparse ? " U dlouhé řady po dnech jen body – pro trend zvolte okno Měsíc." : ""}`,
         series: [{ name: "Úspěšnost", kind: sparse ? "dots" : "line", axis: "left", color: "--series-1", values: points.map((p) => p.successRate) }],
@@ -275,7 +277,7 @@
     const table = qs("#statTable");
     const drawTable = () => {
       table.innerHTML = rows.length ? `<table class="data-table"><thead><tr><th>Den</th>${isDay ? "" : "<th>Okno od</th>"}<th>Místenky</th><th>Tlak</th><th>Odevzdané</th><th>Úspěšnost</th><th>Úlovky</th><th>Hmotnost</th><th>Ø délka</th><th>Medián</th><th>Min–max</th><th>Zarybnění ten den</th><th>Zbývá ryb</th></tr></thead><tbody>${pagerFor(table, "Stránky tabulky statistik", drawTable).slice(rows).map(({ p, label }) => `
-        <tr><td data-label="Den"><b>${esc(label)}</b></td>${isDay ? "" : `<td data-label="Okno od">${esc(formatCzDate(p.windowFrom))}</td>`}<td data-label="Místenky">${p.tickets}</td><td data-label="Tlak">${esc(pct(p.pressure))}</td><td data-label="Odevzdané">${p.returned}</td><td data-label="Úspěšnost">${esc(pct(p.successRate))}</td>
+        <tr><td data-label="Den"><b>${esc(label)}</b></td>${isDay ? "" : `<td data-label="Okno od">${esc(formatCzDate(p.windowFrom))}</td>`}<td data-label="Místenky">${p.tickets}</td><td data-label="Tlak">${esc(times(p.pressure))}</td><td data-label="Odevzdané">${p.returned}</td><td data-label="Úspěšnost">${esc(pct(p.successRate))}</td>
         <td data-label="Úlovky">${p.catches}</td><td data-label="Hmotnost">${esc(kg(p.weightKg))}</td><td data-label="Ø délka">${esc(cm(p.avgLength))}</td><td data-label="Medián">${esc(cm(p.medianLength))}</td><td data-label="Min–max">${p.catches ? esc(`${num(p.minLength)}–${num(p.maxLength)} cm`) : "—"}</td><td data-label="Zarybnění">${p.stockingEvents ? esc(amount(p.stockingKg, p.stockingPieces) || `${p.stockingEvents}×`) : ""}</td><td data-label="Zbývá ryb">${p.remaining} ks</td></tr>`).join("")}</tbody></table>` : '<p class="muted">Žádná data.</p>';
     };
     drawTable();
@@ -364,6 +366,7 @@
     const pad = 9;
     const inner = doc.width - 2 * pad;
     const legend = [...(def.series.length > 1 ? def.series.map((s) => ({ name: s.name, kind: s.kind, dash: s.dash, color: color(s.color) })) : []),
+      ...(def.axes.left.reference?.label ? [{ name: def.axes.left.reference.label, kind: "reference", color: color("--text-secondary") }] : []),
       ...(def.markers.length ? [{ name: "Zarybnění", kind: "stock", color: color("--stock") }] : [])];
     const ctx = doc.ctx;
     ctx.font = doc.font(8);
@@ -390,6 +393,7 @@
       else if (l.kind === "line") c.fillRect(lx, my - 1.25, 12, 2.5);
       else if (l.kind === "band") { c.globalAlpha = 0.25; c.fillRect(lx, my - 4, 12, 8); c.globalAlpha = 1; }
       else if (l.kind === "scatter") { c.globalAlpha = 0.45; c.beginPath(); c.arc(lx + 6, my, 2.5, 0, Math.PI * 2); c.fill(); c.globalAlpha = 1; }
+      else if (l.kind === "reference") { c.globalAlpha = 0.7; c.lineWidth = 1; c.setLineDash([3, 2.5]); c.beginPath(); c.moveTo(lx, my); c.lineTo(lx + 12, my); c.stroke(); c.setLineDash([]); c.globalAlpha = 1; }
       else if (l.kind === "box") { c.lineWidth = 1.2; c.strokeRect(lx + 2, my - 4.5, 8, 9); }
       else if (l.kind === "dots") { c.globalAlpha = 0.55; c.beginPath(); c.arc(lx + 6, my, 2.5, 0, Math.PI * 2); c.fill(); c.globalAlpha = 1; }
       else if (l.kind === "stock") { c.lineWidth = 1.2; c.setLineDash([2, 1.5]); c.beginPath(); c.moveTo(lx + 6, my - 5); c.lineTo(lx + 6, my + 5); c.stroke(); c.setLineDash([]); }

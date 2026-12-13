@@ -292,7 +292,8 @@ async function loadCommunity() {
     const d = c.lastDay;
     const day = d ? `<p class="field-help community-day">Den lovu ${esc(czDate(d.date, { weekday: true }))} · všechny revíry · uloveno ${esc(d.catches)} ${catchesWord(d.catches)}${d.totalWeight ? ` (${esc(decimal(d.totalWeight))} kg)` : ""} na ${esc(d.anglers)} ${plural(d.anglers, "odevzdané místence", "odevzdaných místenkách", "odevzdaných místenkách")}</p>
       <div class="kpi-grid">${[
-        waterTile("people", "Rybářský tlak", d.capacity ? `${d.issued} / ${d.capacity}` : String(d.issued), d.pressure === null ? "rybářů na revíru" : `rybářů z dostupných míst (${d.pressure} %)`, d.capacity ? d.issued / d.capacity : 0),
+        // Rybářský tlak vůči obvyklému (1× = jako za 30 dní předtím); hladina: 1× = půl bloku.
+        waterTile("people", "Rybářský tlak", d.pressure === null ? "–" : `${decimal(d.pressure)}×`, d.pressure === null ? `${d.issued} ${plural(d.issued, "rybář", "rybáři", "rybářů")}` : `${d.issued} ${plural(d.issued, "rybář", "rybáři", "rybářů")}, obvykle ${decimal(d.expectedAnglers)}`, (d.pressure || 0) / 2),
         waterTile("chart", "Průměr na rybáře", decimal(d.avgPerAngler), "úlovků na místenku", d.maxPerTicket ? d.avgPerAngler / d.maxPerTicket : 0),
         waterTile("ruler", "Průměrná velikost", d.avgLength === null ? "–" : `${decimal(d.avgLength)} cm`, d.maxLength ? `největší ${decimal(d.maxLength)} cm` : "", d.maxLength && d.avgLength ? d.avgLength / d.maxLength : 0),
         waterTile("target", "Úspěšnost", d.successRate === null ? "–" : `${d.successRate} %`, "rybářů s úlovkem", (d.successRate || 0) / 100)

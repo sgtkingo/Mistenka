@@ -6,6 +6,7 @@ const emails = require("./emails");
 const { noticeRecipients } = require("./mail-accounts");
 const { getRevir, subdistrictName } = require("./config");
 const { ApiError } = require("./validate");
+const { createPressure } = require("./pressure");
 
 const iso = (date) => date.toISOString();
 // Oznámení zarybnění odběratelům: odejde až po 15 minutách od posledního uložení (oprava nebo smazání překlepu ho
@@ -18,6 +19,7 @@ const AGE_CLASSES = ["plůdek", "0", "1", "2", "3", "4", "tržní", "generační
 const normalizeAgeClass = (value) => { const v = String(value || "").trim(); return /^k[0-4]$/i.test(v) ? v.slice(1) : v; };
 
 function createReports({ db, config, appUrl }) {
+  const pressure = createPressure({ db, config });
   const revirName = (id) => (id ? getRevir(config, id)?.name || id : "Všechny revíry");
   const audit = (actor, action, targetType, targetId, detail = null) => db.prepare("INSERT INTO audit_events (at, actor_user_id, action, target_type, target_id, detail) VALUES (?, ?, ?, ?, ?, ?)")
     .run(iso(time.now()), actor?.id ?? null, action, targetType, String(targetId), detail ? JSON.stringify(detail) : null);
@@ -205,7 +207,9 @@ function createReports({ db, config, appUrl }) {
       cancelled: tickets.filter((t) => t.status === "cancelled" && t.paid_at).length,
       vouchers: issued.filter((t) => t.voucher_code).length,
       revenueHalere: issued.filter((t) => t.paid_at).reduce((sum, t) => sum + t.amount_due_halere, 0),
-      anglers: new Set(issued.map((t) => t.member_id)).size
+      anglers: new Set(issued.map((t) => t.member_id)).size,
+      // Rybářský tlak vůči obvyklému: průměr denních tlaků období (lib/pressure.js); pressureDays = dny s hodnotou.
+      ...pressure.average(pressure.daily(revir, range.from, range.to))
     };
     const ids = issued.map((t) => t.id);
     const catches = ids.length ? db.prepare(`SELECT c.*, t.fishing_date, t.revir_id, t.subdistrict FROM catches c JOIN tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND t.fishing_date BETWEEN ? AND ? AND (? IS NULL OR t.revir_id = ?)`).all(range.from, range.to, revir, revir) : [];
@@ -286,13 +290,12 @@ function createReports({ db, config, appUrl }) {
   // Okenní funkce po dnech: pro každý den období se hodnota počítá za okno, které v ten den končí –
   // day (jen ten den), month (klouzavých 30 dní), total (od začátku historie, kumulativně). Okno sahá i před začátek
   // období (sezonu vybírá období from/to). Součty se sčítají, podíly a průměry jsou vážené
-  // přes okno: rybářský tlak = místenky / místa na otevřených revírech (stejně jako v komunitních statistikách),
+  // přes okno: rybářský tlak = průměr denních tlaků vůči obvyklému (lib/pressure.js) ve dnech okna, kdy jde spočítat,
   // úspěšnost = odevzdané místenky s úlovkem / odevzdané, průměrná délka = součet délek / počet úlovků.
   // Bez from/to = celá historie. Zarybnění (jen skutečná) jsou značky v den nasazení. Volitelně revír a druh.
   const WINDOWS = ["day", "month", "total"];
   const MAX_DAYS = 3700;
-  const SUM_KEYS = ["capacity", "tickets", "returned", "withCatch", "catches", "weightKg", "weighed", "lengthSum"];
-  const capacityOf = (r) => ((r.saleSubdistricts || []).length ? r.saleSubdistricts.reduce((sum, s) => sum + (Number(s.dailyCapacity) || 0), 0) : Number(r.dailyCapacity) || 0);
+  const SUM_KEYS = ["pressureSum", "pressureDays", "tickets", "returned", "withCatch", "catches", "weightKg", "weighed", "lengthSum"];
   const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
   function timeline({ from, to, revirId, species, window: win } = {}) {
     const revir = validRevir(revirId);
@@ -309,24 +312,16 @@ function createReports({ db, config, appUrl }) {
     if (!to) to = history.to;
     const range = validRange(from, to);
     if (daysBetween(range.from, range.to) + 1 > MAX_DAYS) throw new ApiError(400, "invalid_date", "Období může mít nejvýš 10 let.");
-    // Sezony a uzavření (otevřené dny revírů pro rybářský tlak).
-    const allSeasons = db.prepare("SELECT revir_id, opens_on, closes_on FROM seasons WHERE deleted_at IS NULL ORDER BY opens_on").all();
-    const applies = (row, id) => !row.revir_id || row.revir_id === id;
-    const covers = (s, date) => s.opens_on <= date && (!s.closes_on || date <= s.closes_on);
     // Začátek dat: okno prvního dne sahá před období.
     let start = range.from;
     if (kind === "month") start = time.addDays(range.from, -29);
     if (kind === "total" && first && first < start) start = first;
-    const reviry = revir ? [getRevir(config, revir)] : config.reviry;
-    const closures = db.prepare("SELECT revir_id, date_from, date_to FROM closures WHERE deleted_at IS NULL AND date_to >= ? AND date_from <= ?").all(start, range.to);
-    const isOpen = (id, date) => !closures.some((c) => applies(c, id) && c.date_from <= date && date <= c.date_to) && allSeasons.some((s) => applies(s, id) && covers(s, date));
-    // Denní řada od začátku dat do konce období.
+    // Denní řada od začátku dat do konce období; otevřené dny a rybářský tlak dne vůči obvyklému.
     const days = [];
     const index = new Map();
-    for (let date = start; date <= range.to; date = time.addDays(date, 1)) {
-      const open = reviry.filter((r) => isOpen(r.id, date));
-      index.set(date, days.length);
-      days.push({ date, open: open.length > 0, capacity: open.reduce((sum, r) => sum + capacityOf(r), 0), tickets: 0, returned: 0, withCatch: 0, catches: 0, weightKg: 0, weighed: 0, lengthSum: 0, lengths: [], stockingKg: 0, stockingPieces: 0, stockingEvents: 0 });
+    for (const p of pressure.daily(revir, start, range.to)) {
+      index.set(p.date, days.length);
+      days.push({ date: p.date, open: p.open, dayPressure: p.pressure, expectedTickets: p.expectedTickets, pressureSum: p.pressure ?? 0, pressureDays: p.pressure === null ? 0 : 1, tickets: 0, returned: 0, withCatch: 0, catches: 0, weightKg: 0, weighed: 0, lengthSum: 0, lengths: [], stockingKg: 0, stockingPieces: 0, stockingEvents: 0 });
     }
     for (const t of db.prepare(`SELECT fishing_date, returned_at FROM tickets WHERE status = 'issued' AND fishing_date BETWEEN ? AND ? AND ${scope}`).all(start, range.to, revir, revir)) {
       const d = days[index.get(t.fishing_date)];
@@ -408,15 +403,15 @@ function createReports({ db, config, appUrl }) {
       let s = i;
       if (kind === "month") s = Math.max(0, i - 29);
       if (kind === "total") s = 0;
-      const raw = { stockingKg: round2(d.stockingKg), stockingPieces: d.stockingPieces, stockingEvents: d.stockingEvents, open: d.open };
+      const raw = { dayPressure: d.dayPressure, expectedTickets: d.expectedTickets, stockingKg: round2(d.stockingKg), stockingPieces: d.stockingPieces, stockingEvents: d.stockingEvents, open: d.open };
       moveTo(sliding, s, i);
       points.push({ date: d.date, windowFrom: days[s].date, ...windowValues(s, i), ...lengthStats(sliding), ...raw, ...fishUntil(d.date) });
     }
     function windowValues(s, i) {
       const sum = Object.fromEntries(SUM_KEYS.map((k) => [k, prefix[k][i + 1] - prefix[k][s]]));
-      const { lengthSum, ...rest } = sum;
+      const { lengthSum, pressureSum, ...rest } = sum;
       return { ...rest, weightKg: round2(sum.weightKg),
-        pressure: sum.capacity ? round1((sum.tickets / sum.capacity) * 100) : null, successRate: sum.returned ? round1((sum.withCatch / sum.returned) * 100) : null, avgLength: sum.catches ? round1(lengthSum / sum.catches) : null };
+        pressure: sum.pressureDays ? round2(pressureSum / sum.pressureDays) : null, successRate: sum.returned ? round1((sum.withCatch / sum.returned) * 100) : null, avgLength: sum.catches ? round1(lengthSum / sum.catches) : null };
     }
     // Souhrn za období (bez okna).
     const s0 = index.get(range.from);
