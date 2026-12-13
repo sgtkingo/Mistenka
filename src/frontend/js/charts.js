@@ -199,14 +199,20 @@
   // podle rozsahu dat (ne od nuly).
   const seriesValues = (s) => (s.kind === "box" ? s.values.flatMap((b) => (b ? [b.min, b.max] : [])) : s.kind === "band" ? s.values.flatMap((b) => (b ? [b.low, b.high] : []))
     : s.kind === "scatter" ? s.values.map((p) => p.value) : s.values.filter((v) => v !== null));
-  function timeline(container, { title, info = "", labels, series, axes, markers = [], highlight = null, tip, labelGap = 50, emptyText = "Žádná data." }) {
+  function timeline(container, { title, info = "", labels, series, axes, markers = [], highlight = null, tip, labelGap = 50, emptyText = "Žádná data.", icons = null }) {
     const hasData = series.some((s) => seriesValues(s).some((v) => v !== 0));
     if (!labels.length || (!hasData && !markers.length)) return empty(container, title, emptyText, info);
     const legend = [...(series.length > 1 ? series.map((s) => ({ name: s.name, color: s.color, line: s.kind === "line" && !s.dash, dash: s.kind === "line" && s.dash, dot: s.kind === "dots" || s.kind === "scatter", band: s.kind === "band", box: s.kind === "box" })) : []), ...(axes.left.reference?.label ? [{ name: axes.left.reference.label, ref: true }] : []), ...(markers.length ? [{ name: "Zarybnění", stock: true }] : [])];
     frame(container, title, legend.length ? legend : null, (width) => {
       const dual = Boolean(axes.right);
-      const height = 230;
-      const top = 22;
+      // Řádek ikon nad grafem (např. počasí dne): [{ icon, text }] po dnech; hustou řadu proředí, text jen když je místo.
+      const iconRow = Boolean(icons && icons.some(Boolean));
+      const iconSlot = (width - 46 - (axes.right ? 46 : (axes.left.bands || []).length ? 62 : 10)) / labels.length;
+      const iconEvery = Math.max(1, Math.ceil(16 / iconSlot));
+      const iconText = iconRow && iconEvery === 1 && iconSlot >= 26;
+      const extra = iconRow ? (iconText ? 30 : 18) : 0;
+      const height = 230 + extra;
+      const top = 22 + extra;
       const bottom = 26;
       const left = 46;
       const bands = axes.left.bands || []; // pásma osy [{ from, to, label, shade }] – popisky vpravo vedle grafu
@@ -248,6 +254,13 @@
       const unitSeries = (axis) => series.find((s) => s.axis === axis);
       html += `<text class="viz-axis viz-unit" x="${left - 6}" y="${top - 10}" text-anchor="end">${dual ? `<tspan class="viz-unit-dot" fill="var(${unitSeries("left").color})">■ </tspan>` : ""}${esc(axes.left.unit || "")}</text>`;
       if (dual) html += `<text class="viz-axis viz-unit" x="${left + plotW + 6}" y="${top - 10}"><tspan class="viz-unit-dot" fill="var(${unitSeries("right").color})">■ </tspan>${esc(axes.right.unit || "")}</text>`;
+      if (iconRow) {
+        icons.forEach((ic, i) => {
+          if (!ic || i % iconEvery) return;
+          html += `<text class="viz-icon" x="${cx(i)}" y="14" text-anchor="middle">${esc(ic.icon)}</text>`;
+          if (iconText && ic.text) html += `<text class="viz-icon-text" x="${cx(i)}" y="26" text-anchor="middle">${esc(ic.text)}</text>`;
+        });
+      }
       // Zarybnění pod daty: ryska přes celou výšku, trojúhelník nad grafem.
       const stockIdx = new Set(markers.map((m) => m.index));
       html += [...stockIdx].map((i) => `<line class="viz-stock" x1="${cx(i)}" x2="${cx(i)}" y1="${top - 4}" y2="${top + plotH}"/><path class="viz-stock-mark" d="M${cx(i) - 5},${top - 11}h10l-5,7Z"/>`).join("");

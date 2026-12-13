@@ -584,6 +584,132 @@ final class Reports
         ]);
     }
 
+    // ---------- Export statistických dat (CSV pro analýzy a predikční modely; Node: reports.exportCsv) ----------
+    // Strojový formát: čárka, desetinná tečka, data ISO, UTF-8 bez BOM, 0/1 místo ano/ne, prázdná buňka = neznámo.
+    // days = den × revír (hodnoty dne, bez okna; úlovky po druzích ve sloupcích catches_<druh>; počasí),
+    // tickets = vystavené místenky bez osobních údajů, catches = jednotlivé úlovky. Bez from/to: celá historie.
+    private const EXPORT_KINDS = ['days', 'tickets', 'catches'];
+    private const WEATHER_COLUMNS = ['temp_max_c', 'temp_min_c', 'wind_kmh', 'gusts_kmh', 'wind_dir_deg', 'wind_dir', 'cloud_cover_pct', 'weather_code', 'sky', 'conditions', 'precipitation_mm', 'pressure_hpa', 'sunrise', 'sunset', 'daylight_min', 'weather_final'];
+
+    private static function csvCell($v): string
+    {
+        if ($v === null) return '';
+        $text = is_bool($v) ? ($v ? '1' : '0') : (string) $v;
+        return preg_match('/[",\n\r]/', $text) ? '"' . str_replace('"', '""', $text) . '"' : $text;
+    }
+
+    private static function csvOf(array $header, array $rows): string
+    {
+        return implode("\r\n", array_map(fn($r) => implode(',', array_map([self::class, 'csvCell'], $r)), array_merge([$header], $rows))) . "\r\n";
+    }
+
+    private static function isoWeekday(string $date): int
+    {
+        return (int) gmdate('N', strtotime($date . 'T12:00:00Z'));
+    }
+
+    private static function speciesSlug(string $name): string
+    {
+        $slug = trim((string) preg_replace('/[^a-z0-9]+/', '_', strtolower(remove_accents($name))), '_');
+        return $slug === '' ? 'x' : $slug;
+    }
+
+    private static function minutesOf($hhmm): ?int
+    {
+        return preg_match('/^(\d{2}):(\d{2})$/', (string) $hhmm, $m) ? (int) $m[1] * 60 + (int) $m[2] : null;
+    }
+
+    private static function weatherCells(?array $w): array
+    {
+        if (!$w) return array_fill(0, count(self::WEATHER_COLUMNS), null);
+        $rise = self::minutesOf($w['sunrise']);
+        $set = self::minutesOf($w['sunset']);
+        return [$w['tempMax'], $w['tempMin'], $w['windKmh'], $w['gustsKmh'], $w['windDir'], $w['wind'], $w['cloudCover'], $w['weatherCode'], $w['sky'], $w['conditions'],
+            $w['precipitationMm'], $w['pressureHpa'], $w['sunrise'], $w['sunset'], $rise !== null && $set !== null ? $set - $rise : null, $w['final']];
+    }
+
+    public function exportCsv($kind, $from, $to, $revirId): array
+    {
+        $kind = Js::s($kind);
+        if (!in_array($kind, self::EXPORT_KINDS, true)) throw new ApiError(400, 'invalid_kind', 'Neznámý export (days | tickets | catches).');
+        $revir = $this->validRevir($revirId);
+        $from = Js::s($from);
+        $to = Js::s($to);
+        $range = null;
+        if ($from !== '' || $to !== '') {
+            $range = self::validRange($from !== '' ? $from : $to, $to !== '' ? $to : $from);
+            if (self::daysBetween($range['from'], $range['to']) + 1 > self::MAX_DAYS) throw new ApiError(400, 'invalid_date', 'Období může mít nejvýš 10 let.');
+        }
+        $filename = "mistenka-{$kind}-" . ($range ? "{$range['from']}_{$range['to']}" : 'vse') . ($revir ? "-{$revir}" : '') . '.csv';
+        $scope = '(? IS NULL OR t.revir_id = ?) AND (? IS NULL OR t.fishing_date >= ?) AND (? IS NULL OR t.fishing_date <= ?)';
+        $rf = $range['from'] ?? null;
+        $rt = $range['to'] ?? null;
+        $args = [$revir, $revir, $rf, $rf, $rt, $rt];
+
+        if ($kind === 'catches') {
+            $rows = array_map(fn($c) => [(int) $c['id'], (int) $c['ticket_id'], $c['fishing_date'], self::isoWeekday($c['fishing_date']), $c['revir_id'], $c['subdistrict'], $c['species'],
+                $c['length_cm'], $c['weight_kg'], $c['weight_kg'] === null ? null : (int) $c['weight_estimated'], $c['suspect'] ? 1 : 0],
+                Db::all("SELECT c.id, c.ticket_id, t.fishing_date, t.revir_id, t.subdistrict, c.species, c.length_cm, c.weight_kg, c.weight_estimated, c.suspect
+                    FROM {p}catches c JOIN {p}tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND {$scope} ORDER BY t.fishing_date, c.ticket_id, c.id", ...$args));
+            return ['filename' => $filename, 'csv' => self::csvOf(['catch_id', 'ticket_id', 'date', 'weekday', 'revir_id', 'subdistrict', 'species', 'length_cm', 'weight_kg', 'weight_estimated', 'suspect'], $rows)];
+        }
+
+        if ($kind === 'tickets') {
+            $of = [];
+            foreach (Db::all("SELECT c.ticket_id, c.species, c.length_cm, c.weight_kg FROM {p}catches c JOIN {p}tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND {$scope} ORDER BY c.id", ...$args) as $c) {
+                $x = $of[$c['ticket_id']] ?? ['n' => 0, 'kg' => 0.0, 'weighed' => 0, 'max' => null, 'species' => []];
+                $x['n']++;
+                if ($c['weight_kg']) { $x['kg'] += $c['weight_kg']; $x['weighed']++; }
+                $x['max'] = $x['max'] === null ? $c['length_cm'] : max($x['max'], $c['length_cm']);
+                if (!in_array($c['species'], $x['species'], true)) $x['species'][] = $c['species'];
+                $of[$c['ticket_id']] = $x;
+            }
+            $rows = [];
+            foreach (Db::all("SELECT t.* FROM {p}tickets t WHERE t.status = 'issued' AND {$scope} ORDER BY t.fishing_date, t.id", ...$args) as $t) {
+                $x = $of[$t['id']] ?? ['n' => 0, 'kg' => 0.0, 'weighed' => 0, 'max' => null, 'species' => []];
+                $bought = Time::pragueToday(new \DateTimeImmutable($t['created_at']));
+                $rows[] = [(int) $t['id'], $t['fishing_date'], self::isoWeekday($t['fishing_date']), $t['revir_id'], $t['subdistrict'], $t['created_at'], self::daysBetween($bought, $t['fishing_date']),
+                    $t['voucher_code'] ? 1 : 0, round((int) $t['price_halere']) / 100, $t['returned_at'] ? 1 : 0, $t['returned_at'], (int) $t['return_late'] ? 1 : 0, $t['closed_at'] ? 1 : 0,
+                    (int) $t['no_catch'] ? 1 : 0, $t['seized_at'] ? 1 : 0, (int) $t['suspicious'] ? 1 : 0, $x['n'], round($x['kg'], 3), $x['weighed'], $x['max'], implode('|', $x['species'])];
+            }
+            return ['filename' => $filename, 'csv' => self::csvOf(['ticket_id', 'date', 'weekday', 'revir_id', 'subdistrict', 'purchased_at', 'lead_days', 'voucher', 'price_czk', 'returned', 'returned_at', 'returned_late', 'closed_unreturned', 'no_catch', 'seized', 'suspicious', 'catches', 'weight_kg', 'weighed', 'max_length_cm', 'species'], $rows)];
+        }
+
+        // days: řada dne po revírech (timeline s oknem Den), místa z rybářského tlaku, úlovky po druzích.
+        $ids = $revir ? [$revir] : array_map(fn($r) => $r['id'], $this->app->config['reviry']);
+        $per = [];
+        $species = [];
+        foreach ($ids as $id) {
+            $t = $this->timeline($rf ?? '', $rt ?? '', $id, '', 'day');
+            $capacity = [];
+            foreach (Pressure::daily($this->app->config, $id, $t['from'], $t['to']) as $d) $capacity[$d['date']] = $d['capacity'];
+            $by = [];
+            foreach (Db::all("SELECT t.fishing_date, c.species, COUNT(*) AS n FROM {p}catches c JOIN {p}tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND t.revir_id = ? AND t.fishing_date BETWEEN ? AND ? GROUP BY t.fishing_date, c.species", $id, $t['from'], $t['to']) as $r) {
+                $by[$r['fishing_date'] . '|' . $r['species']] = (int) $r['n'];
+                $species[$r['species']] = true;
+            }
+            $per[] = ['id' => $id, 't' => $t, 'capacity' => $capacity, 'by' => $by];
+        }
+        $species = array_map('strval', array_keys($species));
+        usort($species, fn($a, $b) => strcmp(self::speciesSlug($a), self::speciesSlug($b))); // pořadí podle názvu sloupce (stejně v Node)
+        $slugs = [];
+        foreach ($species as $name) { $slug = 'catches_' . self::speciesSlug($name); while (in_array($slug, $slugs, true)) $slug .= '_'; $slugs[] = $slug; }
+        $header = array_merge(['date', 'weekday', 'revir_id', 'revir', 'open', 'capacity', 'tickets', 'expected_tickets', 'pressure', 'returned', 'with_catch', 'catches', 'weight_kg', 'weighed',
+            'avg_length_cm', 'min_length_cm', 'q1_length_cm', 'median_length_cm', 'q3_length_cm', 'max_length_cm', 'stocking_kg', 'stocking_pieces', 'stocking_events',
+            'remaining_fish', 'remaining_stocked', 'remaining_caught'], self::WEATHER_COLUMNS, $slugs);
+        $rows = [];
+        foreach ($per as $x) {
+            foreach ($x['t']['points'] as $p) {
+                $rows[] = array_merge([$p['date'], self::isoWeekday($p['date']), $x['id'], $this->revirName($x['id']), $p['open'], $x['capacity'][$p['date']] ?? null, $p['tickets'], $p['expectedTickets'], $p['dayPressure'],
+                    $p['returned'], $p['withCatch'], $p['catches'], $p['weightKg'], $p['weighed'], $p['avgLength'], $p['minLength'], $p['q1Length'], $p['medianLength'], $p['q3Length'], $p['maxLength'],
+                    $p['stockingKg'], $p['stockingPieces'], $p['stockingEvents'], $p['remaining'], $p['remainingStocked'], $p['remainingCaught']], self::weatherCells($p['weather']),
+                    array_map(fn($name) => $x['by'][$p['date'] . '|' . $name] ?? 0, $species));
+            }
+        }
+        usort($rows, fn($a, $b) => strcmp($a[0], $b[0])); // po dnech, v rámci dne revíry v pořadí konfigurace (usort je stabilní)
+        return ['filename' => $filename, 'csv' => self::csvOf($header, $rows)];
+    }
+
     // ---------- uzávěrky ----------
     private function reportMeta(array $r): array
     {

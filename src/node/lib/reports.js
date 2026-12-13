@@ -489,7 +489,98 @@ function createReports({ db, config, appUrl, weather = null }) {
   }
   const onSeasonReport = (fn) => onReportHooks.push(fn); // např. záloha po uzávěrce (B7)
 
-  return { listStocking, saveStocking, deleteStocking, notifyStocking, getBudget, setBudget, stats, timeline, listReports, getReport, createReport, closeSeasons, onSeasonReport };
+
+  // ---------- Export statistických dat (CSV pro analýzy a predikční modely; PHP: Reports::exportCsv) ----------
+  // Strojový formát: čárka, desetinná tečka, data ISO, UTF-8 bez BOM, 0/1 místo ano/ne, prázdná buňka = neznámo.
+  // days = den × revír (hodnoty dne, bez okna; úlovky po druzích ve sloupcích catches_<druh>; počasí),
+  // tickets = vystavené místenky bez osobních údajů, catches = jednotlivé úlovky. Bez from/to: celá historie.
+  const EXPORT_KINDS = ["days", "tickets", "catches"];
+  const csvCell = (v) => {
+    if (v === null || v === undefined) return "";
+    const text = typeof v === "boolean" ? (v ? "1" : "0") : String(v);
+    return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  };
+  const csvOf = (header, rows) => [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+  const isoWeekday = (date) => new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
+  const speciesSlug = (name) => String(name).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "x";
+  const minutesOf = (hhmm) => { const m = /^(\d{2}):(\d{2})$/.exec(hhmm || ""); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+  const WEATHER_COLUMNS = ["temp_max_c", "temp_min_c", "wind_kmh", "gusts_kmh", "wind_dir_deg", "wind_dir", "cloud_cover_pct", "weather_code", "sky", "conditions", "precipitation_mm", "pressure_hpa", "sunrise", "sunset", "daylight_min", "weather_final"];
+  const weatherCells = (w) => {
+    if (!w) return WEATHER_COLUMNS.map(() => null);
+    const rise = minutesOf(w.sunrise);
+    const set = minutesOf(w.sunset);
+    return [w.tempMax, w.tempMin, w.windKmh, w.gustsKmh, w.windDir, w.wind, w.cloudCover, w.weatherCode, w.sky, w.conditions, w.precipitationMm, w.pressureHpa, w.sunrise, w.sunset, rise !== null && set !== null ? set - rise : null, w.final];
+  };
+
+  function exportCsv({ kind, from, to, revirId } = {}) {
+    if (!EXPORT_KINDS.includes(kind)) throw new ApiError(400, "invalid_kind", "Neznámý export (days | tickets | catches).");
+    const revir = validRevir(revirId);
+    let range = null;
+    if (from || to) {
+      range = validRange(from || to, to || from);
+      if (daysBetween(range.from, range.to) + 1 > MAX_DAYS) throw new ApiError(400, "invalid_date", "Období může mít nejvýš 10 let.");
+    }
+    const filename = `mistenka-${kind}-${range ? `${range.from}_${range.to}` : "vse"}${revir ? `-${revir}` : ""}.csv`;
+    const scope = "(? IS NULL OR t.revir_id = ?) AND (? IS NULL OR t.fishing_date >= ?) AND (? IS NULL OR t.fishing_date <= ?)";
+    const scopeArgs = [revir, revir, range?.from ?? null, range?.from ?? null, range?.to ?? null, range?.to ?? null];
+
+    if (kind === "catches") {
+      const rows = db.prepare(`SELECT c.id, c.ticket_id, t.fishing_date, t.revir_id, t.subdistrict, c.species, c.length_cm, c.weight_kg, c.weight_estimated, c.suspect
+        FROM catches c JOIN tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND ${scope} ORDER BY t.fishing_date, c.ticket_id, c.id`).all(...scopeArgs)
+        .map((c) => [c.id, c.ticket_id, c.fishing_date, isoWeekday(c.fishing_date), c.revir_id, c.subdistrict, c.species, c.length_cm, c.weight_kg, c.weight_kg === null ? null : c.weight_estimated, c.suspect ? 1 : 0]);
+      return { filename, csv: csvOf(["catch_id", "ticket_id", "date", "weekday", "revir_id", "subdistrict", "species", "length_cm", "weight_kg", "weight_estimated", "suspect"], rows) };
+    }
+
+    if (kind === "tickets") {
+      const catchesOf = new Map();
+      for (const c of db.prepare(`SELECT c.ticket_id, c.species, c.length_cm, c.weight_kg FROM catches c JOIN tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND ${scope} ORDER BY c.id`).all(...scopeArgs)) {
+        const x = catchesOf.get(c.ticket_id) || { n: 0, kg: 0, weighed: 0, max: null, species: [] };
+        x.n += 1;
+        if (c.weight_kg) { x.kg += c.weight_kg; x.weighed += 1; }
+        x.max = x.max === null ? c.length_cm : Math.max(x.max, c.length_cm);
+        if (!x.species.includes(c.species)) x.species.push(c.species);
+        catchesOf.set(c.ticket_id, x);
+      }
+      const rows = db.prepare(`SELECT t.* FROM tickets t WHERE t.status = 'issued' AND ${scope} ORDER BY t.fishing_date, t.id`).all(...scopeArgs).map((t) => {
+        const x = catchesOf.get(t.id) || { n: 0, kg: 0, weighed: 0, max: null, species: [] };
+        const bought = time.pragueToday(new Date(t.created_at));
+        return [t.id, t.fishing_date, isoWeekday(t.fishing_date), t.revir_id, t.subdistrict, t.created_at, daysBetween(bought, t.fishing_date), t.voucher_code ? 1 : 0, Math.round(t.price_halere) / 100,
+          t.returned_at ? 1 : 0, t.returned_at, t.return_late ? 1 : 0, t.closed_at ? 1 : 0, t.no_catch ? 1 : 0, t.seized_at ? 1 : 0, t.suspicious ? 1 : 0,
+          x.n, Math.round(x.kg * 1000) / 1000, x.weighed, x.max, x.species.join("|")];
+      });
+      return { filename, csv: csvOf(["ticket_id", "date", "weekday", "revir_id", "subdistrict", "purchased_at", "lead_days", "voucher", "price_czk", "returned", "returned_at", "returned_late", "closed_unreturned", "no_catch", "seized", "suspicious", "catches", "weight_kg", "weighed", "max_length_cm", "species"], rows) };
+    }
+
+    // days: řada dne po revírech (timeline s oknem Den), místa z rybářského tlaku, úlovky po druzích.
+    const ids = revir ? [revir] : config.reviry.map((r) => r.id);
+    const perRevir = ids.map((id) => {
+      const t = timeline({ from: range?.from, to: range?.to, revirId: id, window: "day" });
+      const capacity = new Map(pressure.daily(id, t.from, t.to).map((d) => [d.date, d.capacity]));
+      const bySpecies = new Map();
+      for (const r of db.prepare("SELECT t.fishing_date, c.species, COUNT(*) AS n FROM catches c JOIN tickets t ON t.id = c.ticket_id WHERE t.status = 'issued' AND t.revir_id = ? AND t.fishing_date BETWEEN ? AND ? GROUP BY t.fishing_date, c.species").all(id, t.from, t.to)) {
+        bySpecies.set(`${r.fishing_date}|${r.species}`, r.n);
+      }
+      return { id, t, capacity, bySpecies, species: [...new Set([...bySpecies.keys()].map((k) => k.slice(11)))] };
+    });
+    const species = [...new Set(perRevir.flatMap((x) => x.species))].sort((a, b) => (speciesSlug(a) < speciesSlug(b) ? -1 : speciesSlug(a) > speciesSlug(b) ? 1 : 0)); // pořadí podle názvu sloupce (stejně v PHP)
+    const slugs = [];
+    for (const name of species) { let slug = `catches_${speciesSlug(name)}`; while (slugs.includes(slug)) slug += "_"; slugs.push(slug); }
+    const header = ["date", "weekday", "revir_id", "revir", "open", "capacity", "tickets", "expected_tickets", "pressure", "returned", "with_catch", "catches", "weight_kg", "weighed",
+      "avg_length_cm", "min_length_cm", "q1_length_cm", "median_length_cm", "q3_length_cm", "max_length_cm", "stocking_kg", "stocking_pieces", "stocking_events",
+      "remaining_fish", "remaining_stocked", "remaining_caught", ...WEATHER_COLUMNS, ...slugs];
+    const rows = [];
+    for (const { id, t, capacity, bySpecies } of perRevir) {
+      for (const p of t.points) {
+        rows.push([p.date, isoWeekday(p.date), id, revirName(id), p.open, capacity.get(p.date) ?? null, p.tickets, p.expectedTickets, p.dayPressure, p.returned, p.withCatch, p.catches, p.weightKg, p.weighed,
+          p.avgLength, p.minLength, p.q1Length, p.medianLength, p.q3Length, p.maxLength, p.stockingKg, p.stockingPieces, p.stockingEvents,
+          p.remaining, p.remainingStocked, p.remainingCaught, ...weatherCells(p.weather), ...species.map((name) => bySpecies.get(`${p.date}|${name}`) || 0)]);
+      }
+    }
+    rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)); // po dnech, v rámci dne revíry v pořadí konfigurace
+    return { filename, csv: csvOf(header, rows) };
+  }
+
+  return { listStocking, saveStocking, deleteStocking, notifyStocking, getBudget, setBudget, stats, timeline, exportCsv, listReports, getReport, createReport, closeSeasons, onSeasonReport };
 }
 
 module.exports = { createReports, AGE_CLASSES };

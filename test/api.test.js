@@ -1681,6 +1681,39 @@ test("přehledy: místenky, tržby, úlovky po druzích, uloveno vs. nasazeno, p
     ["2026-08-03", 19.1, 14.8, 18.7, 39.2, "Z", 90, "zataženo", 61, "déšť", 6.3, 1006.5, "05:23", "20:39"], JSON.stringify(w));
   assert.deepEqual([rainy[0].weather.sky, rainy[0].weather.conditions, rainy[0].weather.wind], ["polojasno", null, "JV"]);
   assert.equal((await timeline("from=2026-08-04&to=2026-08-04&revirId=revir-a")).points[0].weather, null, "den bez počasí");
+  // Export dat pro analýzy (CSV): dny × revír s počasím a úlovky po druzích, místenky bez osobních údajů, jednotlivé úlovky.
+  const csv = async (query, cookie = session.cookie) => {
+    const r = await fetch(url(`/manage/stats/export.csv?${query}`), { headers: cookie ? { Cookie: cookie } : {} });
+    const text = await r.text();
+    if (r.status !== 200) return { status: r.status };
+    const [head, ...lines] = text.trim().split("\r\n").map((l) => l.split(","));
+    return { status: 200, type: r.headers.get("content-type"), name: r.headers.get("content-disposition"), head, rows: lines.map((l) => Object.fromEntries(head.map((h, i) => [h, l[i]]))) };
+  };
+  const days = await csv("kind=days&from=2026-08-02&to=2026-08-04&revirId=revir-a");
+  assert.equal(days.status, 200);
+  assert.match(days.type, /text\/csv/);
+  assert.match(days.name, /mistenka-days-2026-08-02_2026-08-04-revir-a\.csv/);
+  assert.deepEqual(days.rows.map((r) => r.date), ["2026-08-02", "2026-08-03", "2026-08-04"]);
+  const d3 = days.rows[1];
+  assert.deepEqual([d3.weekday, d3.revir_id, d3.open, d3.tickets, d3.returned, d3.with_catch, d3.catches, d3.weight_kg, d3.median_length_cm, d3.catches_kapr_obecny, d3.catches_lin_obecny],
+    ["1", "revir-a", "1", "2", "2", "1", "3", "2.5", "50", "2", "1"], JSON.stringify(d3));
+  assert.equal(Number(d3.pressure || NaN), day.dayPressure ?? NaN, "tlak dne");
+  assert.ok(Number(d3.capacity) > 0, "místa revíru");
+  assert.deepEqual([d3.temp_max_c, d3.temp_min_c, d3.wind_dir, d3.sky, d3.conditions, d3.precipitation_mm, d3.sunrise, d3.daylight_min], ["19.1", "14.8", "Z", "zataženo", "déšť", "6.3", "05:23", "916"]);
+  assert.deepEqual([days.rows[2].temp_max_c, days.rows[2].sky, days.rows[2].catches_kapr_obecny], ["", "", "0"], "den bez počasí a úlovků");
+  const sold = await csv("kind=tickets&from=2026-08-03&to=2026-08-03&revirId=revir-a");
+  assert.equal(sold.rows.length, 2);
+  assert.ok(!sold.head.some((h) => /mail|name|member|birth|code/.test(h)), `bez osobních údajů: ${sold.head}`);
+  const withFish = sold.rows.find((r) => r.catches === "3");
+  assert.deepEqual([withFish.returned, withFish.no_catch, withFish.weight_kg, withFish.max_length_cm, withFish.species], ["1", "0", "2.5", "55", "kapr obecný|lín obecný"]);
+  assert.equal(sold.rows.find((r) => r !== withFish).no_catch, "1");
+  const fishRows = (await csv("kind=catches&from=2026-08-03&to=2026-08-03&revirId=revir-a")).rows;
+  assert.deepEqual(fishRows.map((r) => [r.species, r.length_cm]), [["kapr obecný", "50"], ["kapr obecný", "55"], ["lín obecný", "30"]]);
+  assert.equal(fishRows[0].ticket_id, withFish.ticket_id, "úlovky jdou spojit s místenkou");
+  assert.equal((await csv("kind=nic")).status, 400);
+  assert.equal((await csv("kind=days", "")).status, 401, "jen správce");
+  const everything = await csv("kind=catches");
+  assert.ok(everything.rows.length >= 3 && /mistenka-catches-vse\.csv/.test(everything.name), "bez období = celá historie");
   const all = await timeline("revirId=revir-a");
   assert.ok(all.from <= "2026-08-01" && all.to >= "2026-08-03", "bez období = celá historie");
   assert.deepEqual([all.history.from, all.history.to], [all.from, all.to], "rozsah historie pro výběr dnů");

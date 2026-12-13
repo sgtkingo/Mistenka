@@ -18,6 +18,8 @@
     range: "Z jakých dnů se vybírá. Celá historie = od první místenky nebo zarybnění do dneška. Sezona = od otevření do uzavření (probíhající do dneška); sezona revíru nastaví i filtr revíru.",
     days: "Které dny grafy a dlaždice ukazují. Lze jen zúžit v rámci zvoleného rozsahu – datum mimo něj se posune na jeho hranici.",
     species: "Druh filtruje úlovky, hmotnost, délku, úspěšnost a zarybnění. Místenky a rybářský tlak se počítají vždy za všechny rybáře.",
+    weather: "Nad grafy malé ikony počasí každého dne (obloha nebo jev – déšť, sníh, mlha…), při dostatku místa i denní teplota. U dlouhého období se ikony proředí; podrobnosti dne jsou vždy v tooltipu. Data: Open-Meteo.",
+    export: "Stáhne ZIP s kompletními daty zobrazených dnů a revíru pro další analýzy a predikční modely: dny.csv (den × revír: místenky, tlak, úlovky po druzích, délky, zarybnění, zbývající ryby, počasí), mistenky.csv (bez osobních údajů), ulovky.csv (jednotlivé ryby) a CTIMNE.txt s popisem sloupců. Všechny druhy, okno se nepoužije. Formát pro strojové zpracování: čárka, desetinná tečka, data ISO, UTF-8.",
     window: "Za jakou dobu se počítá hodnota každého dne v grafech. Součty (úlovky, hmotnost) se sčítají za celé okno, průměry a podíly jsou vážené přes celé okno (ne průměr denních procent). Dlaždice nahoře okno nepoužívají – jsou vždy za všechny zobrazené dny."
   };
   const WEEKDAYS = ["ne", "po", "út", "st", "čt", "pá", "so"];
@@ -31,6 +33,10 @@
   // Počasí dne (Open-Meteo): stručně do tabulky a podrobně do tooltipu; null = počasí ten den neznáme.
   const isVal = (v) => v !== null && v !== undefined;
   const WEATHER_SOURCE = '<p class="stat-source">Počasí: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0)</p>';
+  // Ikona dne: jev (bouřka, sníh, déšť, mrholení, mlha), jinak obloha podle průměrné oblačnosti.
+  const CONDITION_ICONS = { "bouřka": "⛈️", "sníh": "🌨️", "mrznoucí déšť": "🌧️", "déšť": "🌧️", "mrholení": "🌦️", "mlha": "🌫️" };
+  const SKY_ICONS = { "slunečno": "☀️", "polojasno": "🌤️", "oblačno": "⛅", "zataženo": "☁️" };
+  const weatherIcon = (w) => CONDITION_ICONS[w.conditions] || SKY_ICONS[w.sky] || "·";
   const deg = (v) => (isVal(v) ? `${num(v)} °C` : "—");
   const skyText = (w) => [w.sky, w.conditions].filter(Boolean).join(", ");
   const weatherCell = (w) => {
@@ -50,7 +56,10 @@
   let config = null;
   let seasons = [];
   // range: "all" | "season:<id>"; from/to: zvolené dny ("" = celý rozsah); bounds: hranice rozsahu (u historie ze serveru).
-  const state = { range: "all", from: "", to: "", bounds: null, window: "month", revirId: "", species: "" };
+  const WEATHER_KEY = "mistenkaStatWeather";
+  const storedWeather = () => { try { return localStorage.getItem(WEATHER_KEY) === "1"; } catch { return false; } };
+  const state = { range: "all", from: "", to: "", bounds: null, window: "month", revirId: "", species: "", weather: storedWeather() };
+  const EXPORTS = [["days", "dny.csv"], ["tickets", "mistenky.csv"], ["catches", "ulovky.csv"]];
   let request = 0;
   let shown = null; // naposledy vykreslená data (pro export do PDF)
 
@@ -71,6 +80,8 @@
             <select id="statSpecies"><option value="">Všechny druhy</option></select></div>
         </div>
         <div class="stat-window-row"><span class="field-label">Okno výpočtu${infoTip(TIPS.window)}</span><div class="tabs stat-windows" id="statWindows" role="tablist" aria-label="Okno výpočtu">${WINDOWS.map(([k, label]) => `<button type="button" class="tab" role="tab" data-window="${k}">${label}</button>`).join("")}</div>
+          <label class="stat-check" title="${esc(TIPS.weather)}"><input type="checkbox" id="statWeather"${state.weather ? " checked" : ""}> Počasí v grafech</label>
+          <button class="secondary-button stat-pdf" type="button" id="statData" disabled title="${esc(TIPS.export)}">⤓ Data CSV</button>
           <button class="secondary-button stat-pdf" type="button" id="statPdf" disabled title="Souhrn, grafy a zarybnění tak, jak jsou nastavené, jako PDF">⤓ Stáhnout PDF</button></div>
         <p class="stat-window-help" id="statWindowHelp"></p>
         <p class="stat-date-note hidden" id="statDateNote" role="status"></p>
@@ -91,6 +102,12 @@
       qs("#statRevir").addEventListener("change", (e) => { state.revirId = e.target.value; refresh(); });
       qs("#statSpecies").addEventListener("change", (e) => { state.species = e.target.value; refresh(); });
       qs("#statPdf").addEventListener("click", exportPdf);
+      qs("#statWeather").addEventListener("change", (e) => {
+        state.weather = e.target.checked;
+        try { localStorage.setItem(WEATHER_KEY, state.weather ? "1" : "0"); } catch { /* bez úložiště */ }
+        if (shown) render(shown);
+      });
+      qs("#statData").addEventListener("click", exportData);
       markWindow();
     }
     refresh();
@@ -154,6 +171,7 @@
     const out = qs("#statOut");
     const id = ++request;
     qs("#statPdf").disabled = true;
+    qs("#statData").disabled = true;
     try {
       const data = await api("/manage/stats/timeline", { query: query() });
       if (id !== request) return; // mezitím jiný výběr
@@ -163,8 +181,64 @@
       fillSpecies(data.speciesList);
       render(data);
       shown = data;
+      qs("#statData").disabled = false;
       qs("#statPdf").disabled = false;
     } catch (error) { if (id === request) out.innerHTML = `<p class="status-error">${esc(error.message)}</p>`; }
+  }
+  // Export dat: tři CSV ze serveru (zobrazené dny a revír, všechny druhy, bez okna) + popis sloupců v jednom ZIPu.
+  async function exportData() {
+    const data = shown;
+    if (!data) return;
+    const button = qs("#statData");
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = "Připravuji…";
+    try {
+      const base = (window.MISTENKA_ENV && window.MISTENKA_ENV.apiBase) || "/api";
+      const files = [];
+      for (const [kind, name] of EXPORTS) {
+        const params = new URLSearchParams({ kind, from: data.from, to: data.to, ...(state.revirId ? { revirId: state.revirId } : {}) });
+        const response = await fetch(`${base}/manage/stats/export.csv${base.includes("?") ? "&" : "?"}${params}`, { credentials: "same-origin" });
+        if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || `HTTP ${response.status}`);
+        files.push({ name, data: new Uint8Array(await response.arrayBuffer()) });
+      }
+      files.push({ name: "CTIMNE.txt", data: readme(data) });
+      const zip = await window.MistenkaZip.build(files);
+      window.MistenkaPdf.download(zip, `mistenka-data-${data.from}_${data.to}${state.revirId ? `-${state.revirId}` : ""}.zip`);
+    } catch (error) {
+      window.Mistenka.showToast(`Data se nepodařilo stáhnout: ${error.message}`, "error");
+    } finally {
+      button.textContent = label;
+      button.disabled = false;
+    }
+  }
+  // Popis souborů a sloupců (přibalený do ZIPu); podrobně v docs/API.md → Export statistických dat.
+  function readme(data) {
+    return [
+      "Místenka – statistická data",
+      `Období: ${data.from} – ${data.to} · revír: ${data.revir} · vytvořeno ${new Date().toLocaleString("cs-CZ")}`,
+      "",
+      "Formát: CSV, UTF-8, oddělovač čárka, desetinná tečka, data YYYY-MM-DD, okamžiky ISO 8601 v UTC, 0/1 = ne/ano, prázdná buňka = neznámo.",
+      "Spojení: ulovky.ticket_id = mistenky.ticket_id; mistenky a ulovky s dny přes date + revir_id.",
+      "",
+      "dny.csv – jeden řádek = den × revír (hodnoty dne, žádné okno)",
+      "  weekday 1 = pondělí … 7 = neděle; open = revír ten den otevřený; capacity = místa; tickets = vystavené místenky;",
+      "  expected_tickets = obvyklý počet místenek (obsazenost 30 dní před dnem × místa); pressure = rybářský tlak dne (tickets / expected_tickets);",
+      "  returned, with_catch = odevzdané a z nich s úlovkem; catches, weight_kg, weighed = úlovky, jejich hmotnost a počet vážených;",
+      "  *_length_cm = rozložení délek dne; stocking_* = skutečné zarybnění ten den; remaining_* = odhad zbývajících ryb ze zarybnění ke konci dne;",
+      "  počasí: temp_max_c / temp_min_c (den / noc), wind_kmh, gusts_kmh, wind_dir_deg + wind_dir (odkud vane), cloud_cover_pct, weather_code (WMO),",
+      "  sky, conditions, precipitation_mm, pressure_hpa, sunrise, sunset (místní čas), daylight_min, weather_final (0 = den ještě neskončil);",
+      "  catches_<druh> = počet úlovků druhu ten den.",
+      "",
+      "mistenky.csv – jeden řádek = vystavená místenka, bez osobních údajů",
+      "  purchased_at = nákup, lead_days = kolik dní před lovem; returned_late, closed_unreturned, no_catch, seized, suspicious;",
+      "  catches, weight_kg, weighed, max_length_cm, species (druhy oddělené |).",
+      "",
+      "ulovky.csv – jeden řádek = úlovek",
+      "  species, length_cm, weight_kg, weight_estimated (1 = hmotnost dopočtená z délky), suspect (1 = odlehlé pozorování).",
+      "",
+      "Počasí: Open-Meteo.com, licence CC BY 4.0 (https://open-meteo.com/)."
+    ].join("\r\n") + "\r\n";
   }
   function fillSpecies(list) {
     const select = qs("#statSpecies");
@@ -213,7 +287,8 @@
       const head = `<b>${esc(labels[i].full)}</b>${windowText(p) ? `<br><small>${esc(windowText(p))}</small>` : ""}`;
       return `${head}${[...lines(p), ...weatherLines(p.weather)].map((l) => `<br>${l}`).join("")}${stockTip(p)}`;
     };
-    const common = { labels, markers, labelGap: n > 400 ? 64 : 50 };
+    const icons = state.weather ? points.map((p) => (p.weather ? { icon: weatherIcon(p.weather), text: isVal(p.weather.tempMax) ? `${Math.round(p.weather.tempMax)}°` : "" } : null)) : null;
+    const common = { labels, markers, labelGap: n > 400 ? 64 : 50, icons };
     const pressureTop = Math.max(2, Math.ceil(Math.max(0, ...points.map((p) => p.pressure || 0)) * 2) / 2);
     const title = (text, bySpecies = true) => `${text}${bySpecies ? speciesNote() : ""}${isDay ? "" : ` – okno ${windowName(win)}`}`; // tlak druh nefiltruje
     return [
