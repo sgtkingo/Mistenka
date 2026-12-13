@@ -209,7 +209,8 @@
       const top = 22;
       const bottom = 26;
       const left = 46;
-      const right = dual ? 46 : 10;
+      const bands = axes.left.bands || []; // pásma osy [{ from, to, label, shade }] – popisky vpravo vedle grafu
+      const right = dual ? 46 : bands.length ? 62 : 10;
       const plotW = width - left - right;
       const plotH = height - top - bottom;
       const n = labels.length;
@@ -250,6 +251,16 @@
       // Zarybnění pod daty: ryska přes celou výšku, trojúhelník nad grafem.
       const stockIdx = new Set(markers.map((m) => m.index));
       html += [...stockIdx].map((i) => `<line class="viz-stock" x1="${cx(i)}" x2="${cx(i)}" y1="${top - 4}" y2="${top + plotH}"/><path class="viz-stock-mark" d="M${cx(i) - 5},${top - 11}h10l-5,7Z"/>`).join("");
+      // Pásma (např. slovní úrovně rybářského tlaku): podbarvení a název uprostřed pásma vpravo vedle grafu.
+      for (const b of bands) {
+        const lo = Math.max(b.from, leftMin);
+        const hi = Math.min(b.to, leftMax);
+        if (hi <= lo) continue;
+        const y1 = yOf(hi, "left");
+        const y2 = yOf(lo, "left");
+        if (b.shade) html += `<rect class="viz-band-shade" x="${left}" y="${y1}" width="${plotW}" height="${y2 - y1}"/>`;
+        if (y2 - y1 >= 10) html += `<text class="viz-axis viz-band-label${b.shade ? " viz-axis-strong" : ""}" x="${left + plotW + 6}" y="${(y1 + y2) / 2 + 3.5}">${esc(b.label)}</text>`;
+      }
       // Srovnávací úroveň (např. obvyklý tlak = 1): přerušovaná čára přes graf, popisek v legendě.
       const ref = axes.left.reference;
       if (ref && ref.value >= leftMin && ref.value <= leftMax) {

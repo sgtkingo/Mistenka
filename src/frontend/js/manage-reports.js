@@ -1,6 +1,6 @@
 // Manažerský portál – Zarybnění a Přehledy (B6).
 (function () {
-  const { pagerFor, qs, qsa, esc, api, showToast, czDate, czk, czDateTime, parseCzDate, loadConfig, attachSpeciesSuggest } = window.Mistenka;
+  const { pagerFor, qs, qsa, esc, api, showToast, czDate, czk, czDateTime, parseCzDate, loadConfig, attachSpeciesSuggest, pressureLabel } = window.Mistenka;
   const charts = window.MistenkaCharts;
   // Věkové kategorie násady (obecně pro všechny druhy; v databázi jen číslo).
   const AGE_LABELS = { 0: "0 (roček)", 1: "1 (jednoletá)", 2: "2 (dvouletá)", 3: "3 (tříletá)", 4: "4 (čtyřletá)" };
@@ -190,7 +190,7 @@
   function statsHtml(s, title) {
     const sum = s.summary;
     // Rybářský tlak vůči obvyklému (1 = jako obvykle); starší uzávěrky ho nemají.
-    const pressureTile = sum.pressure === undefined ? [] : [["Rybářský tlak", sum.pressure === null ? "—" : `${czNumber(sum.pressure)}×`, "", sum.pressure === null ? "nejde spočítat" : `obvyklého · průměr ${sum.pressureDays} ${sum.pressureDays === 1 ? "dne" : "dní"}`]];
+    const pressureTile = sum.pressure === undefined ? [] : [["Rybářský tlak", pressureLabel(sum.pressure) || "—", "", sum.pressure === null ? "nejde spočítat" : `${czNumber(sum.pressure)}× obvyklého · průměr ${sum.pressureDays} ${sum.pressureDays === 1 ? "dne" : "dní"}`]];
     const tiles = [["Prodané místenky", sum.sold], ["Rybářů", sum.anglers], ...pressureTile, ["Tržby", czk(sum.revenueHalere)], ["Odevzdané", `${sum.returned}${sum.returnedLate ? ` (${sum.returnedLate} opožděně)` : ""}`], ["Čeká na odevzdání", sum.awaitingReturn ? `${sum.awaitingReturn} (do ${short(sum.returnDeadline)})` : 0], ["Neodevzdané (po lhůtě)", sum.unreturned], ["Úlovky", `${s.catches.total} ks · ${kg(s.catches.weightKg)}`], ["Zarybnění", czk(s.stocking.costHalere)], ["Poukazy · zadržené", `${sum.vouchers} · ${sum.seized}`]];
     // Dokud běží lhůta pro odevzdání, čísla se ještě mohou změnit.
     const pendingNote = sum.awaitingReturn ? `<div class="report-pending no-print">Uzávěrka zatím není konečná – ${sum.awaitingReturn} ${sum.awaitingReturn === 1 ? "místenku" : sum.awaitingReturn < 5 ? "místenky" : "místenek"} lze ještě odevzdat (nejpozději ${esc(short(sum.returnDeadline))}). Úlovky z nich se do čísel promítnou po odevzdání; automatická uzávěrka sezony vzniká až po této lhůtě.</div>` : "";
@@ -218,7 +218,7 @@
     const fishKg = s.balance.reduce((total, b) => total + b.balanceKg, 0);
     const summary = [
       ["Prodané místenky", sum.sold, "count"], ["Rybářů", sum.anglers, "count"],
-      ...(sum.pressure === undefined ? [] : [["Rybářský tlak (× obvyklého, průměr dnů)", sum.pressure, "ratio"]]), ["Tržby", sum.revenueHalere, "czk"],
+      ...(sum.pressure === undefined ? [] : [["Rybářský tlak (průměr dnů vůči obvyklému)", sum.pressure, "ratio"]]), ["Tržby", sum.revenueHalere, "czk"],
       ["Odevzdané místenky", sum.returned, "count"], ["– z toho opožděně", sum.returnedLate, "count"],
       ["Čeká na odevzdání", sum.awaitingReturn, "count"], ["Neodevzdané (po lhůtě)", sum.unreturned, "count"],
       ["Úlovky", s.catches.total, "pcs"], ["Hmotnost úlovků", s.catches.weightKg, "kg"], ["Náklady na zarybnění", s.stocking.costHalere, "czk"],
@@ -249,7 +249,7 @@
     if (kind === "czk") return czk(value);
     if (kind === "kg") return `${czNumber(value)} kg`;
     if (kind === "pcs") return `${czNumber(value, 0)} ks`;
-    if (kind === "ratio") return value === null ? "—" : `${czNumber(value)}×`;
+    if (kind === "ratio") return value === null ? "—" : `${pressureLabel(value)} (${czNumber(value)}×)`;
     return czNumber(value, 0);
   }
   const cellText = (v) => (v && typeof v === "object" && "czk" in v ? czNumber(v.czk / 100) : typeof v === "number" ? czNumber(v) : String(v ?? ""));
@@ -309,7 +309,8 @@
     const unit = { czk: " (Kč)", kg: " (kg)", pcs: " (ks)", count: "", ratio: "" };
     const lines = [
       ["Uzávěrka", reportTitle(s, title)], ["Organizace", config.organization?.name || ""], ["Revír", s.revir], ["Období", `${short(s.from)} – ${short(s.to)}`], ["", periodText(s)], ["Data ze dne", czDateTime(s.generatedAt)],
-      [], ["Souhrn"], ["Ukazatel", "Hodnota"], ...summary.map(([label, value, kind]) => [`${label}${unit[kind]}`, summaryValue(value, kind)]),
+      [], ["Souhrn"], ["Ukazatel", "Hodnota"], ...summary.flatMap(([label, value, kind]) => (kind === "ratio"
+        ? [[label, value === null ? "" : pressureLabel(value)], [`${label} (× obvyklého)`, value ?? ""]] : [[`${label}${unit[kind]}`, summaryValue(value, kind)]])),
       ...balances.map((b) => [`${b.title}${unit[b.kind]} – ${b.hint}`, summaryValue(b.value, b.kind)]),
       ...tables.flatMap((t) => [[], [t.title], t.head, ...t.rows])
     ];

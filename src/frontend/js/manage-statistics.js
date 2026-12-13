@@ -3,7 +3,7 @@
 // každého dne počítá: den, klouzavých 30 dní, celkem od začátku. Grafy: úlovky + hmotnost (dvě osy), průměrná délka,
 // rybářský tlak, úspěšnost; ve všech jsou vyznačená zarybnění. Data: GET /manage/stats/timeline (docs/API.md).
 (function () {
-  const { pagerFor, qs, qsa, esc, api, loadConfig, parseCzDate, formatCzDate, infoTip } = window.Mistenka;
+  const { pagerFor, qs, qsa, esc, api, loadConfig, parseCzDate, formatCzDate, infoTip, pressureLabel, PRESSURE_LEVELS } = window.Mistenka;
   const charts = window.MistenkaCharts;
   // Okna: klíč, název, popis (do nápovědy pod přepínačem) a příklad podle posledního zobrazeného dne.
   const WINDOWS = [
@@ -170,7 +170,7 @@
     const t = data.totals;
     return [
       ["Místenky", `${t.tickets}`, `Ø ${num(t.tickets / Math.max(1, t.openDays))} za otevřený den`],
-      ["Rybářský tlak", times(t.pressure), t.pressure === null ? "nejde spočítat (málo dat)" : `obvyklého · průměr ${t.pressureDays} ${t.pressureDays === 1 ? "dne" : "dní"}`],
+      ["Rybářský tlak", pressureLabel(t.pressure) || "—", t.pressure === null ? "nejde spočítat (málo dat)" : `${times(t.pressure)} obvyklého · průměr ${t.pressureDays} ${t.pressureDays === 1 ? "dne" : "dní"}`],
       [`Úlovky${speciesNote()}`, `${t.catches} ks`, t.returned ? `Ø ${num(t.catches / t.returned)} na odevzdanou místenku` : ""],
       ["Hmotnost", kg(t.weightKg), t.weighed < t.catches ? `z ${t.weighed} vážených ks` : ""],
       ["Průměrná délka", cm(t.avgLength), t.catches ? `medián ${num(t.medianLength)} · ${num(t.minLength)}–${num(t.maxLength)} cm` : ""],
@@ -199,6 +199,7 @@
       return `${head}${lines(p).map((l) => `<br>${l}`).join("")}${stockTip(p)}`;
     };
     const common = { labels, markers, labelGap: n > 400 ? 64 : 50 };
+    const pressureTop = Math.max(2, Math.ceil(Math.max(0, ...points.map((p) => p.pressure || 0)) * 2) / 2);
     const title = (text, bySpecies = true) => `${text}${bySpecies ? speciesNote() : ""}${isDay ? "" : ` – okno ${windowName(win)}`}`; // tlak druh nefiltruje
     return [
       { key: "catches", ...common, title: title("Úlovky a hmotnost"), info: `Počet úlovků (modře, levá osa v ks) a jejich hmotnost (oranžově, pravá osa v kg) ${isDay ? "v daný den" : "sečtené za okno"}. Hmotnost jen z vyplněných nebo dopočtených hodnot.`,
@@ -221,11 +222,13 @@
         tip: tipFor((p) => (p.catches ? [`Medián: ${cm(p.medianLength)} · průměr ${cm(p.avgLength)}`, `Prostřední polovina: ${num(p.q1Length)}–${num(p.q3Length)} cm`, `Nejkratší–nejdelší: ${num(p.minLength)}–${num(p.maxLength)} cm`, `Úlovků: ${p.catches}`] : ["Bez úlovků"])),
         emptyText: "V období nejsou žádné úlovky." },
       { key: "pressure", ...common, title: title("Rybářský tlak (vůči obvyklému)", false),
-        info: `Kolikrát víc nebo míň rybářů bylo, než bývá: obsazenost míst toho dne (místenky / místa otevřených revírů) vydělená obsazeností za 30 dní před ním (při kratší historii za tolik dní, kolik je). 1× = jako obvykle (čárkovaná čára), 1,5× = o polovinu víc.${isDay ? "" : " Za okno je to průměr denních hodnot."} Zavřené dny a dny bez srovnání se nepočítají.`,
+        info: `Kolikrát víc nebo míň rybářů bylo, než bývá: obsazenost míst toho dne (místenky / místa otevřených revírů) vydělená obsazeností za 30 dní před ním (při kratší historii za tolik dní, kolik je). 1× = jako obvykle (čárkovaná čára), 1,5× = o polovinu víc. Slovně: pod 0,3× ani noha, do 0,8× slabší, do 1,2× obvyklý, do 1,6× silný, výš extrémní.${isDay ? "" : " Za okno je to průměr denních hodnot."} Zavřené dny a dny bez srovnání se nepočítají.`,
         series: [{ name: "Rybářský tlak", kind: isDay ? "bar" : "line", axis: "left", color: "--series-1", values: points.map((p) => p.pressure) }],
-        axes: { left: { unit: "×", format: (v) => num(v, 1), reference: { value: 1, label: "obvyklý tlak" } } },
-        tip: tipFor((p) => [isDay ? `Rybářský tlak: ${times(p.pressure)} obvyklého` : `Rybářský tlak: ${times(p.pressure)} <small>(průměr ${p.pressureDays} dní)</small>`,
-          p.dayPressure === null ? "Ten den bez srovnání (zavřeno nebo málo dat)" : isDay ? `Místenky: ${p.tickets}, obvykle ${num(p.expectedTickets)}` : `Ten den: ${times(p.dayPressure)} · obvykle ${num(p.expectedTickets)} místenek`]),
+        // Osa po hranicích slovních pásem (0,3 / 0,8 / 1,2 / 1,6) a horní mez aspoň 2× (po půlkách nad maximum).
+        axes: { left: { unit: "×", format: (v) => num(v, 1), reference: { value: 1, label: "obvyklý tlak" }, max: pressureTop, ticks: [0, ...PRESSURE_LEVELS.slice(0, -1).map(([max]) => max), pressureTop],
+          bands: PRESSURE_LEVELS.map(([max, , short], i) => ({ from: i ? PRESSURE_LEVELS[i - 1][0] : 0, to: Math.min(max, pressureTop), label: short, shade: i === 2 })) } },
+        tip: tipFor((p) => [p.pressure === null ? "Rybářský tlak: —" : `Rybářský tlak: <b>${esc(pressureLabel(p.pressure))}</b> (${times(p.pressure)}${isDay ? "" : `, průměr ${p.pressureDays} dní`})`,
+          p.dayPressure === null ? "Ten den bez srovnání (zavřeno nebo málo dat)" : isDay ? `Místenky: ${p.tickets}, obvykle ${num(p.expectedTickets)}` : `Ten den: ${esc(pressureLabel(p.dayPressure))} (${times(p.dayPressure)}) · obvykle ${num(p.expectedTickets)} místenek`]),
         emptyText: "V období nejsou žádné místenky." },
       { key: "success", ...common, title: title("Úspěšnost (odevzdané místenky s úlovkem)"), info: `Podíl odevzdaných místenek s aspoň jedním úlovkem${state.species ? " zvoleného druhu" : ""} ${isDay ? "v daný den" : "za okno"}, v %. Neodevzdané místenky se nepočítají.${sparse ? " U dlouhé řady po dnech jen body – pro trend zvolte okno Měsíc." : ""}`,
         series: [{ name: "Úspěšnost", kind: sparse ? "dots" : "line", axis: "left", color: "--series-1", values: points.map((p) => p.successRate) }],
@@ -277,7 +280,7 @@
     const table = qs("#statTable");
     const drawTable = () => {
       table.innerHTML = rows.length ? `<table class="data-table"><thead><tr><th>Den</th>${isDay ? "" : "<th>Okno od</th>"}<th>Místenky</th><th>Tlak</th><th>Odevzdané</th><th>Úspěšnost</th><th>Úlovky</th><th>Hmotnost</th><th>Ø délka</th><th>Medián</th><th>Min–max</th><th>Zarybnění ten den</th><th>Zbývá ryb</th></tr></thead><tbody>${pagerFor(table, "Stránky tabulky statistik", drawTable).slice(rows).map(({ p, label }) => `
-        <tr><td data-label="Den"><b>${esc(label)}</b></td>${isDay ? "" : `<td data-label="Okno od">${esc(formatCzDate(p.windowFrom))}</td>`}<td data-label="Místenky">${p.tickets}</td><td data-label="Tlak">${esc(times(p.pressure))}</td><td data-label="Odevzdané">${p.returned}</td><td data-label="Úspěšnost">${esc(pct(p.successRate))}</td>
+        <tr><td data-label="Den"><b>${esc(label)}</b></td>${isDay ? "" : `<td data-label="Okno od">${esc(formatCzDate(p.windowFrom))}</td>`}<td data-label="Místenky">${p.tickets}</td><td data-label="Tlak">${p.pressure === null ? "—" : `${esc(pressureLabel(p.pressure))} <small class="muted-inline">${esc(times(p.pressure))}</small>`}</td><td data-label="Odevzdané">${p.returned}</td><td data-label="Úspěšnost">${esc(pct(p.successRate))}</td>
         <td data-label="Úlovky">${p.catches}</td><td data-label="Hmotnost">${esc(kg(p.weightKg))}</td><td data-label="Ø délka">${esc(cm(p.avgLength))}</td><td data-label="Medián">${esc(cm(p.medianLength))}</td><td data-label="Min–max">${p.catches ? esc(`${num(p.minLength)}–${num(p.maxLength)} cm`) : "—"}</td><td data-label="Zarybnění">${p.stockingEvents ? esc(amount(p.stockingKg, p.stockingPieces) || `${p.stockingEvents}×`) : ""}</td><td data-label="Zbývá ryb">${p.remaining} ks</td></tr>`).join("")}</tbody></table>` : '<p class="muted">Žádná data.</p>';
     };
     drawTable();
