@@ -93,8 +93,9 @@ function buildContext({ dataDir, test = false, payments = "fake" }) {
   const backups = createBackups({ db, dataDir, onRestored: () => settings.reload() });
   if (db.autoRestored) accounts.notifyAutoRestore(db.autoRestored);
   reports.onSeasonReport((report) => backups.afterSeasonReport(report)); // trvalá záloha po každé uzávěrce
-  service.addJob("seasons", () => reports.closeSeasons());
-  service.addJob("stockingNews", () => reports.notifyStocking()); // oznámení zarybnění odběratelům novinek // automatická uzávěrka po skončení sezony
+  service.addJob("seasons", () => reports.closeSeasons()); // automatická uzávěrka po skončení sezony
+  service.addJob("stockingNews", () => reports.notifyStocking()); // oznámení zarybnění odběratelům novinek
+  service.addJob("seasonNews", () => operations.notifySeasons()); // oznámení o sezoně a mimořádném uzavření odběratelům
   service.addJob("backups", () => backups.daily()); // denní záloha během sezony (drží se 2)
   const retention = createRetention({ db, config, backups });
   service.addJob("retention", () => retention.run()); // GDPR: anonymizace a mazání po uplynutí lhůt
@@ -140,6 +141,7 @@ function healthView(user) {
   if (!ctx.operations.listSeasons().seasons.some((s) => s.state === "open" || s.state === "upcoming")) add("seasons", "Není otevřená ani naplánovaná žádná sezona – místenky nejdou koupit.");
   // Informování rybářů o zarybnění bez odesílatele skupiny Newsletter: e-maily by čekaly ve frontě.
   const newsletterMissing = ctx.config.stockingPolicy?.notifyAnglers === true && mailMissing(ctx.db, { optional: true }).includes("newsletter");
+  if (ctx.config.seasonPolicy?.notifyAnglers === true && mailMissing(ctx.db, { optional: true }).includes("newsletter")) add("seasons", "Informování rybářů o sezoně a uzavření je zapnuté, ale skupina e-mailů Newsletter nemá odesílatele – admin ho nastaví v Admin → Emailoví klienti.");
   if (newsletterMissing) add("stocking", "Informování rybářů o zarybnění je zapnuté, ale skupina e-mailů Newsletter nemá odesílatele – admin ho nastaví v Admin → Emailoví klienti.");
   if (admin) {
     const missing = mailMissing(ctx.db);

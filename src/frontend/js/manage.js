@@ -983,8 +983,21 @@ qs("#salesPolicyForm").addEventListener("submit", (event) => submitForm(event, a
   showToast("Pravidla prodeje uložena.", "success");
   loadSalesPolicy();
 }));
+// Informování rybářů o sezoně a uzavření: nastavení organizace (seasonPolicy.notifyAnglers), uloží se hned po kliknutí.
+qs("#seasonNotify").addEventListener("change", async (event) => {
+  const box = event.target;
+  box.disabled = true;
+  try {
+    const org = (await api("/manage/settings")).organization.data;
+    await api("/manage/settings/organization", { method: "PUT", body: { data: { ...org, seasonPolicy: { ...(org.seasonPolicy || {}), notifyAnglers: box.checked } }, note: box.checked ? "Sezona: informovat rybáře" : "Sezona: neinformovat rybáře" } });
+    showToast(box.checked ? "Rybáři s odběrem novinek dostanou e-mail o otevření, uzavření a mimořádném uzavření." : "Informování rybářů o sezoně a uzavření je vypnuté.", "success");
+    refreshHealth();
+  } catch (error) { box.checked = !box.checked; showToast(error.message, "error"); }
+  finally { box.disabled = false; }
+});
 async function loadSeasons() {
   refreshHealth();
+  api("/manage/settings").then((s) => { qs("#seasonNotify").checked = s.organization.data.seasonPolicy?.notifyAnglers === true; }).catch(() => {});
   try {
     const [{ seasons }, { closures }, cfg] = await Promise.all([api("/manage/seasons"), api("/manage/closures"), api("/config")]);
     seasonToday = cfg.today;
@@ -1142,7 +1155,7 @@ async function loadTesting() {
 const ACTION_LABELS = { test_mode_enabled: "zapnutí testovacího režimu", test_mode_disabled: "vypnutí testovacího režimu", test_mode_payments: "platby v testu", test_mode_reset: "nová testovací databáze", roles_changed: "změna rolí", roles_forced: "role (příkazová řádka)", staff_invited: "pozvání do správy", admin_setup: "založení admina", settings_changed: "nastavení", settings_imported: "import nastavení", ticket_seized: "zadržení místenky", ticket_cancelled: "zrušení místenky", ticket_created_manually: "ruční vystavení místenky", ticket_catches_corrected: "oprava úlovků", ticket_suspicion_cleared: "zrušení příznaku podezřelá",
   payment_resolved: "vyřešení platby", member_blocked: "blokace člena", member_blocked_auto: "automatická blokace", member_unblocked: "zrušení blokace", backup_created: "záloha", backup_deleted: "smazání zálohy", season_created: "sezona", season_updated: "úprava sezony", season_deleted: "smazání sezony",
   closure_created: "uzavření revíru", closure_deleted: "zrušení uzavření", announcement_created: "nová zpráva", announcement_updated: "úprava zprávy", announcement_deleted: "smazání zprávy", vouchers_created: "nové poukazy", voucher_voided: "zneplatnění poukazu",
-  stocking_created: "zarybnění", stocking_updated: "úprava zarybnění", stocking_news_sent: "oznámení zarybnění rybářům", newsletter_invite_sent: "pozvánka k odběru novinek", stocking_deleted: "smazání zarybnění", stocking_budget_set: "rozpočet zarybnění", report_created: "uzávěrka", season_report_created: "uzávěrka sezony",
+  stocking_created: "zarybnění", stocking_updated: "úprava zarybnění", stocking_news_sent: "oznámení zarybnění rybářům", season_news_sent: "oznámení o sezoně rybářům", newsletter_invite_sent: "pozvánka k odběru novinek", stocking_deleted: "smazání zarybnění", stocking_budget_set: "rozpočet zarybnění", report_created: "uzávěrka", season_report_created: "uzávěrka sezony",
   account_verified: "ověření účtu", account_deleted: "smazání účtu", password_reset: "obnova hesla", password_changed: "změna hesla", email_changed: "změna e-mailu", two_factor_enabled: "zapnutí 2FA", two_factor_disabled: "vypnutí 2FA", recovery_code_used: "použití záložního kódu 2FA", recovery_codes_generated: "nové záložní kódy 2FA",
   email_account_created: "nový e-mailový účet", email_account_updated: "úprava e-mailového účtu", email_account_deleted: "smazání e-mailového účtu", email_account_verified: "ověření e-mailového účtu",
   email_account_verify_failed: "neúspěšný test e-mailového účtu", email_senders_changed: "odesílatelé e-mailů",

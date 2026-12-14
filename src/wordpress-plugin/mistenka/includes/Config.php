@@ -147,6 +147,9 @@ final class Config
         // Zarybnění: automaticky informovat rybáře s odběrem novinek (Hospodaření → Zarybnění).
         $config['stockingPolicy'] = array_merge(['notifyAnglers' => false], is_array($config['stockingPolicy'] ?? null) ? $config['stockingPolicy'] : []);
         if (!is_bool($config['stockingPolicy']['notifyAnglers'])) self::fail('stockingPolicy.notifyAnglers musí být true/false');
+        // Sezona a uzavření: automaticky informovat odběratele novinek o otevření, konci a mimořádném uzavření.
+        $config['seasonPolicy'] = array_merge(['notifyAnglers' => false], is_array($config['seasonPolicy'] ?? null) ? $config['seasonPolicy'] : []);
+        if (!is_bool($config['seasonPolicy']['notifyAnglers'])) self::fail('seasonPolicy.notifyAnglers musí být true/false');
         $config['checkPolicy'] = array_merge(['memberHistory' => false], is_array($config['checkPolicy'] ?? null) ? $config['checkPolicy'] : []);
         if (!is_bool($config['checkPolicy']['memberHistory'])) self::fail('checkPolicy.memberHistory musí být true/false');
         $config['limitPolicy'] = array_merge(['violationsBeforeBlock' => 0, 'blockDays' => null], is_array($config['limitPolicy'] ?? null) ? $config['limitPolicy'] : []);

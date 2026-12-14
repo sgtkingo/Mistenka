@@ -110,7 +110,8 @@ final class App
             $step('weather', fn() => $this->weather->run()); // počasí revírů (Open-Meteo, nejvýš jednou za 3 h)
             $step('prediction', fn() => $this->prediction->autoTrain()); // doučení modelů predikce jednou za 7 dní
             $step('seasons', fn() => $this->reports->closeSeasons());
-            $step('stockingNews', fn() => $this->reports->notifyStocking()); // oznámení zarybnění odběratelům novinek
+            $step('stockingNews', fn() => $this->reports->notifyStocking());
+            $step('seasonNews', fn() => $this->operations->notifySeasons()); // oznámení o sezoně a mimořádném uzavření odběratelům // oznámení zarybnění odběratelům novinek
             $step('backups', fn() => $this->backups->daily());
             $step('retention', fn() => $this->retention->run());
             $step('rateLimits', fn() => Db::exec('DELETE FROM {p}rate_limits WHERE reset_at <= ?', (int) (microtime(true) * 1000)));
@@ -214,6 +215,7 @@ final class App
         if (!array_filter($seasons, fn($s) => in_array($s['state'], ['open', 'upcoming'], true))) $add('seasons', 'Není otevřená ani naplánovaná žádná sezona – místenky nejdou koupit.');
         // Informování rybářů o zarybnění bez odesílatele skupiny Newsletter: e-maily by čekaly ve frontě.
         $newsletterMissing = ($this->config['stockingPolicy']['notifyAnglers'] ?? false) === true && in_array('newsletter', Mailer::missing(true), true);
+        if (($this->config['seasonPolicy']['notifyAnglers'] ?? false) === true && in_array('newsletter', Mailer::missing(true), true)) $add('seasons', 'Informování rybářů o sezoně a uzavření je zapnuté, ale skupina e-mailů Newsletter nemá odesílatele – admin ho nastaví v Admin → Emailoví klienti.');
         if ($newsletterMissing) $add('stocking', 'Informování rybářů o zarybnění je zapnuté, ale skupina e-mailů Newsletter nemá odesílatele – admin ho nastaví v Admin → Emailoví klienti.');
         if (Accounts::hasRole($user, 'admin')) {
             $missing = Mailer::missing();

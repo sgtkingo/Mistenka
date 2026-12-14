@@ -7,7 +7,7 @@ defined('ABSPATH') || exit;
 
 final class Db
 {
-    public const SCHEMA_VERSION = 25; // v25: průměrná délka ryby zarybnění (stocking_events.avg_length_cm); v24: počasí po dnech (weather_days); v23: odběr novinek (users.newsletter_*), oznámení zarybnění (stocking_events.notify_pending, notified_at)
+    public const SCHEMA_VERSION = 26; // v26: oznámení odběratelům o sezoně a mimořádném uzavření (seasons.*_notified_at, closures.notify_pending…); v25: průměrná délka ryby zarybnění (stocking_events.avg_length_cm); v24: počasí po dnech (weather_days); v23: odběr novinek (users.newsletter_*), oznámení zarybnění (stocking_events.notify_pending, notified_at)
 
     // Sloupce, které se z $wpdb (vrací řetězce) převádějí na čísla – výstup API musí mít čísla jako Node.
     private const INT = ['id', 'ticket_id', 'user_id', 'price_halere', 'amount_due_halere', 'return_late', 'no_catch', 'seized_by', 'cancelled_by',
@@ -483,6 +483,9 @@ final class Db
   created_at $ts NOT NULL,
   updated_at $ts NOT NULL,
   deleted_at $ts NULL,
+  opened_notified_at $ts NULL,
+  closed_notified_at $ts NULL,
+  close_announce_pending TINYINT NOT NULL DEFAULT 0,
   PRIMARY KEY  (id)
 ) $c;";
         $sql[] = "CREATE TABLE {$p}closures (
@@ -494,6 +497,9 @@ final class Db
   created_by BIGINT NULL,
   created_at $ts NOT NULL,
   deleted_at $ts NULL,
+  notify_pending TINYINT NOT NULL DEFAULT 0,
+  notified_at $ts NULL,
+  cancel_pending TINYINT NOT NULL DEFAULT 0,
   PRIMARY KEY  (id)
 ) $c;";
         $sql[] = "CREATE TABLE {$p}ticket_tokens (
@@ -656,6 +662,12 @@ final class Db
         if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->prefix . 'mistenka_meta'))) $previous = (int) self::metaGet('schema_version');
         dbDelta($sql);
         // v22: věkové kategorie násady obecně 0–4 (dřív K0–K4 jen pro kapra).
+        // v26: sezony otevřené (a skončené) před verzí s oznámeními se už neoznamují.
+        if ($previous && $previous < 26) {
+            $today = Time::pragueToday();
+            self::exec('UPDATE {p}seasons SET opened_notified_at = ? WHERE opens_on <= ? AND opened_notified_at IS NULL', Time::nowIso(), $today);
+            self::exec('UPDATE {p}seasons SET closed_notified_at = ? WHERE closes_on IS NOT NULL AND closes_on < ? AND closed_notified_at IS NULL', Time::nowIso(), $today);
+        }
         if ($previous && $previous < 22) self::exec("UPDATE {p}stocking_events SET age_class = SUBSTRING(age_class, 2) WHERE age_class IN ('K0', 'K1', 'K2', 'K3', 'K4', 'k0', 'k1', 'k2', 'k3', 'k4')");
         // v16: instalace, která už prodávala (má místenky nebo sezony), je spuštěná – nové pravidlo ji nezavře.
         if ($previous && $previous < 16 && (self::val('SELECT 1 FROM {p}tickets LIMIT 1') || self::val('SELECT 1 FROM {p}seasons WHERE deleted_at IS NULL LIMIT 1'))) {

@@ -370,13 +370,44 @@ final class Emails
         );
     }
 
+    // Sezona a uzavření (odběratelům): items [{ kind: opened | closing | ended | closure | reopened, revir, name?, from?, to?, reason? }].
+    private const SEASON_NEWS = ['closure' => 'Mimořádné uzavření revíru', 'reopened' => 'Zrušeno mimořádné uzavření', 'closing' => 'Sezona končí', 'opened' => 'Otevřena sezona', 'ended' => 'Sezona skončila'];
+
+    public static function seasonNews(array $config, array $x): array
+    {
+        $range = fn($s) => $s['from'] === $s['to'] ? self::czDate($s['from']) : self::czDate($s['from']) . ' – ' . self::czDate($s['to']);
+        $line = function ($s) use ($range) {
+            switch ($s['kind']) {
+                case 'opened': return "{$s['name']} · {$s['revir']} · od " . self::czDate($s['from']) . ($s['to'] ? ' do ' . self::czDate($s['to']) : '');
+                case 'closing': return "{$s['name']} · {$s['revir']} · poslední den lovu " . self::czDate($s['to']);
+                case 'ended': return "{$s['name']} · {$s['revir']} · poslední den lovu byl " . self::czDate($s['to']);
+                case 'closure': return "{$s['revir']} · " . $range($s) . " · {$s['reason']}";
+                default: return "{$s['revir']} · " . $range($s) . ' – revír je v těchto dnech znovu otevřený';
+            }
+        };
+        $order = array_keys(self::SEASON_NEWS);
+        $items = $x['items'];
+        usort($items, fn($a, $b) => array_search($a['kind'], $order, true) <=> array_search($b['kind'], $order, true));
+        $rows = array_map(fn($s) => [self::SEASON_NEWS[$s['kind']], $line($s)], $items);
+        $outro = 'Tento e-mail dostáváte, protože jste si v účtu Místenky zapnuli novinky.';
+        $first = $items[0];
+        $c = self::C;
+        $warning = (bool) array_filter($items, fn($s) => $s['kind'] === 'closure');
+        return self::mail(
+            self::SEASON_NEWS[$first['kind']] . ": {$first['revir']}" . (count($items) > 1 ? ' a další novinky' : ''),
+            self::layout($config, $warning ? 'warning' : 'info', 'Novinky z revíru', self::table($rows) . self::button($x['appUrl'], 'Otevřít Místenku')
+                . '<p style="margin:0;font-size:13px;color:' . $c['muted'] . '">' . self::esc($outro) . ' <a href="' . self::esc($x['unsubscribe']) . '" style="color:' . $c['muted'] . '">Odhlásit odběr</a></p>', '', implode('; ', array_map(fn($r) => "{$r[0]}: {$r[1]}", $rows))),
+            self::text(array_merge(self::rowsText($rows), ['', "Místenka: {$x['appUrl']}", '', $outro, "Odhlásit odběr: {$x['unsubscribe']}"]))
+        );
+    }
+
     // Jednorázová pozvánka k odběru novinek (rozesílá admin; zapnutí potvrdí rybář na webu).
     public static function newsletterInvite(array $config, string $link): array
     {
-        $intro = 'Místenka nově umí posílat novinky e-mailem – třeba když hospodář nasadí ryby do revíru (revír, datum, druh a množství).';
+        $intro = 'Místenka nově umí posílat novinky e-mailem – když hospodář nasadí ryby do revíru, otevře nebo uzavře sezonu nebo když je revír mimořádně uzavřený.';
         $outro = 'Pokud novinky nechcete, nic nedělejte – odběr se bez vašeho potvrzení nezapne a další pozvánku nepošleme dřív než za půl roku. Zapnuté novinky vypnete kdykoli v účtu nebo odkazem v e-mailu.';
         return self::mail(
-            'Chcete dostávat novinky o zarybnění?',
+            'Chcete dostávat novinky z revíru?',
             self::layout($config, 'info', 'Chcete dostávat novinky?', '<p>' . self::esc($intro) . '</p>' . self::button($link, 'Zapnout novinky') . self::note($outro), '', 'Novinky o zarybnění revíru e-mailem – zapnete jedním kliknutím.'),
             self::text([$intro, '', "Zapnout novinky: {$link}", '', $outro])
         );

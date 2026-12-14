@@ -276,12 +276,35 @@ function stockingNews(config, { items, appUrl, unsubscribe }) {
   };
 }
 
+// Sezona a uzavření (odběratelům): items [{ kind: opened | closing | ended | closure | reopened, revir, name?, from?, to?, reason? }].
+const SEASON_NEWS = { closure: "Mimořádné uzavření revíru", reopened: "Zrušeno mimořádné uzavření", closing: "Sezona končí", opened: "Otevřena sezona", ended: "Sezona skončila" };
+function seasonNews(config, { items, appUrl, unsubscribe }) {
+  const range = (s) => (s.from === s.to ? czDate(s.from) : `${czDate(s.from)} – ${czDate(s.to)}`);
+  const line = (s) => ({
+    opened: `${s.name} · ${s.revir} · od ${czDate(s.from)}${s.to ? ` do ${czDate(s.to)}` : ""}`,
+    closing: `${s.name} · ${s.revir} · poslední den lovu ${czDate(s.to)}`,
+    ended: `${s.name} · ${s.revir} · poslední den lovu byl ${czDate(s.to)}`,
+    closure: `${s.revir} · ${range(s)} · ${s.reason}`,
+    reopened: `${s.revir} · ${range(s)} – revír je v těchto dnech znovu otevřený`
+  })[s.kind];
+  const sorted = [...items].sort((a, b) => Object.keys(SEASON_NEWS).indexOf(a.kind) - Object.keys(SEASON_NEWS).indexOf(b.kind));
+  const rows = sorted.map((s) => [SEASON_NEWS[s.kind], line(s)]);
+  const outro = "Tento e-mail dostáváte, protože jste si v účtu Místenky zapnuli novinky.";
+  const first = sorted[0];
+  return {
+    subject: `${SEASON_NEWS[first.kind]}: ${first.revir}${sorted.length > 1 ? " a další novinky" : ""}`,
+    html: layout(config, sorted.some((s) => s.kind === "closure") ? "warning" : "info", "Novinky z revíru", `${table(rows)}${button(appUrl, "Otevřít Místenku")}
+      <p style="margin:0;font-size:13px;color:${C.muted}">${esc(outro)} <a href="${esc(unsubscribe)}" style="color:${C.muted}">Odhlásit odběr</a></p>`, "", { preheader: rows.map(([k, v]) => `${k}: ${v}`).join("; ") }),
+    text: textBlock([...rows.map(([k, v]) => `${k}: ${v}`), "", `Místenka: ${appUrl}`, "", outro, `Odhlásit odběr: ${unsubscribe}`])
+  };
+}
+
 // Jednorázová pozvánka k odběru novinek (rozesílá admin; zapnutí potvrdí rybář na webu).
 function newsletterInvite(config, { link }) {
-  const intro = "Místenka nově umí posílat novinky e-mailem – třeba když hospodář nasadí ryby do revíru (revír, datum, druh a množství).";
+  const intro = "Místenka nově umí posílat novinky e-mailem – když hospodář nasadí ryby do revíru, otevře nebo uzavře sezonu nebo když je revír mimořádně uzavřený.";
   const outro = "Pokud novinky nechcete, nic nedělejte – odběr se bez vašeho potvrzení nezapne a další pozvánku nepošleme dřív než za půl roku. Zapnuté novinky vypnete kdykoli v účtu nebo odkazem v e-mailu.";
   return {
-    subject: "Chcete dostávat novinky o zarybnění?",
+    subject: "Chcete dostávat novinky z revíru?",
     html: layout(config, "info", "Chcete dostávat novinky?", `<p>${esc(intro)}</p>${button(link, "Zapnout novinky")}${noteBox(outro)}`, "", { preheader: "Novinky o zarybnění revíru e-mailem – zapnete jedním kliknutím." }),
     text: textBlock([intro, "", `Zapnout novinky: ${link}`, "", outro])
   };
@@ -349,7 +372,7 @@ function createFileMailer(dir) {
   };
 }
 
-const TEMPLATES = { bugReport, paymentInstructions, ticketIssued, returnReminder, ticketClosed, ticketSeized, seizureNotice, limitExceeded, memberBlocked, closureNotice, ticketCancelled, catchesCorrected, paymentSettingsChanged, seasonReport, databaseAutoRestored, testModeChanged, accountVerify, accountExists, magicLink, passwordReset, emailChange, staffInvite, accountDeleted, recoveryCodeUsed, wardenRequest, wardenRequestDecided, stockingNews, newsletterInvite };
+const TEMPLATES = { bugReport, paymentInstructions, ticketIssued, returnReminder, ticketClosed, ticketSeized, seizureNotice, limitExceeded, memberBlocked, closureNotice, ticketCancelled, catchesCorrected, paymentSettingsChanged, seasonReport, databaseAutoRestored, testModeChanged, accountVerify, accountExists, magicLink, passwordReset, emailChange, staffInvite, accountDeleted, recoveryCodeUsed, wardenRequest, wardenRequestDecided, stockingNews, seasonNews, newsletterInvite };
 // V testovacím režimu doplní „[TEST]“ do předmětu a varování do textové verze (HTML ho má z layoutu).
 const withTestNote = (fn) => (config, ...args) => {
   const mail = fn(config, ...args);

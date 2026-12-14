@@ -182,6 +182,8 @@ final class Operations
             $closesOn = Time::addDays($from, -1);
             if ($season['closes_on'] && $season['closes_on'] < $closesOn) throw new ApiError(409, 'already_closing', 'Sezona už končí dříve.');
             Db::exec('UPDATE {p}seasons SET closes_on = ?, updated_at = ? WHERE id = ?', $closesOn, Time::nowIso(), $season['id']);
+            // Předčasné uzavření se odběratelům oznámí hned (s posledním dnem lovu), ne až po skončení.
+            if ($this->notifyOn()) Db::exec('UPDATE {p}seasons SET close_announce_pending = 1, closed_notified_at = NULL WHERE id = ?', $season['id']);
             $this->audit($actor, 'season_closed', 'season', $season['id'], ['from' => $from, 'closesOn' => $closesOn]);
             return ['season' => $this->seasonShape(Db::row('SELECT * FROM {p}seasons WHERE id = ?', $season['id']))];
         });
@@ -216,6 +218,7 @@ final class Operations
         return Db::transaction(function () use ($actor, $revirId, $dateFrom, $dateTo, $reason) {
             $now = Time::nowIso();
             $id = Db::insert('INSERT INTO {p}closures (revir_id, date_from, date_to, reason, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)', $revirId, $dateFrom, $dateTo, $reason, $actor['id'], $now);
+            if ($this->notifyOn() && $dateTo >= Time::pragueToday()) Db::exec('UPDATE {p}closures SET notify_pending = 1 WHERE id = ?', $id);
             $closure = Db::row('SELECT * FROM {p}closures WHERE id = ?', $id);
             $affected = Db::all("SELECT * FROM {p}tickets WHERE fishing_date BETWEEN ? AND ? AND (? IS NULL OR revir_id = ?)
                 AND ((status = 'issued' AND returned_at IS NULL) OR (status = 'pending_payment' AND reserved_until > ?))", $dateFrom, $dateTo, $revirId, $revirId, $now);
@@ -232,8 +235,58 @@ final class Operations
     public function deleteClosure(array $actor, string $id): array
     {
         if (!Db::exec('UPDATE {p}closures SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL', Time::nowIso(), (int) $id)) throw new ApiError(404, 'not_found', 'Uzavření neexistuje.');
+        // Zrušení už oznámeného uzavření se odběratelům oznámí (neoznámené se prostě neodešle).
+        if ($this->notifyOn()) Db::exec('UPDATE {p}closures SET cancel_pending = 1 WHERE id = ? AND notified_at IS NOT NULL AND date_to >= ?', (int) $id, Time::pragueToday());
         $this->audit($actor, 'closure_deleted', 'closure', $id);
         return ['deleted' => true];
+    }
+
+    // ---------- oznámení odběratelům novinek (Sezona a uzavření) ----------
+    // 15 minut po uložení (oprava nebo smazání ho zastaví); otevření a konec sezony nejvýš 7 dní zpět.
+    private const NEWS_DELAY_MINUTES = 15;
+    private const NEWS_MAX_AGE_DAYS = 7;
+
+    private function notifyOn(): bool
+    {
+        return ($this->app->config['seasonPolicy']['notifyAnglers'] ?? false) === true;
+    }
+
+    // Plánovaná úloha: otevření a konec sezony, předčasné uzavření, mimořádné uzavření a jeho zrušení – jedním e-mailem.
+    public function notifySeasons(): array
+    {
+        $today = Time::pragueToday();
+        $now = Time::nowIso();
+        $cutoff = Time::iso(Time::now()->modify('-' . self::NEWS_DELAY_MINUTES . ' minutes'));
+        $oldest = Time::addDays($today, -self::NEWS_MAX_AGE_DAYS);
+        $opened = Db::all('SELECT * FROM {p}seasons WHERE deleted_at IS NULL AND opened_notified_at IS NULL AND opens_on <= ? AND opens_on >= ? AND updated_at <= ?', $today, $oldest, $cutoff);
+        $closing = Db::all('SELECT * FROM {p}seasons WHERE deleted_at IS NULL AND close_announce_pending = 1 AND updated_at <= ?', $cutoff);
+        $ended = Db::all('SELECT * FROM {p}seasons WHERE deleted_at IS NULL AND closed_notified_at IS NULL AND close_announce_pending = 0 AND closes_on IS NOT NULL AND closes_on < ? AND closes_on >= ? AND updated_at <= ?', $today, Time::addDays($oldest, -1), $cutoff);
+        $closures = Db::all('SELECT * FROM {p}closures WHERE notify_pending = 1 AND deleted_at IS NULL AND created_at <= ?', $cutoff);
+        $reopened = Db::all('SELECT * FROM {p}closures WHERE cancel_pending = 1 AND deleted_at <= ?', $cutoff);
+        Db::exec('UPDATE {p}closures SET notify_pending = 0 WHERE notify_pending = 1 AND deleted_at IS NOT NULL'); // smazáno dřív, než se oznámilo
+        $mark = function () use ($opened, $closing, $ended, $closures, $reopened, $now) {
+            foreach ($opened as $s) Db::exec('UPDATE {p}seasons SET opened_notified_at = ? WHERE id = ?', $now, $s['id']);
+            foreach (array_merge($closing, $ended) as $s) Db::exec('UPDATE {p}seasons SET closed_notified_at = ?, close_announce_pending = 0 WHERE id = ?', $now, $s['id']);
+            foreach ($closures as $c) Db::exec('UPDATE {p}closures SET notify_pending = 0, notified_at = ? WHERE id = ?', $now, $c['id']);
+            foreach ($reopened as $c) Db::exec('UPDATE {p}closures SET cancel_pending = 0 WHERE id = ?', $c['id']);
+        };
+        $count = count($opened) + count($closing) + count($ended) + count($closures) + count($reopened);
+        if (!$count) return ['sent' => 0];
+        // Vypnuté informování: události se označí jako vyřízené, po zapnutí se nerozešlou.
+        if (!$this->notifyOn()) { Db::transaction($mark); return ['sent' => 0, 'skipped' => $count]; }
+        $season = fn(string $kind) => fn($s) => ['kind' => $kind, 'revir' => $this->revirName($s['revir_id']), 'name' => $s['name'], 'from' => $s['opens_on'], 'to' => $s['closes_on']];
+        $closure = fn(string $kind) => fn($c) => ['kind' => $kind, 'revir' => $this->revirName($c['revir_id']), 'from' => $c['date_from'], 'to' => $c['date_to'], 'reason' => $c['reason']];
+        $items = array_merge(array_map($closure('closure'), $closures), array_map($closure('reopened'), $reopened), array_map($season('closing'), $closing), array_map($season('opened'), $opened), array_map($season('ended'), $ended));
+        return Db::transaction(function () use ($items, $mark) {
+            $list = Db::all('SELECT email, newsletter_token FROM {p}users WHERE newsletter_at IS NOT NULL AND email_verified_at IS NOT NULL AND newsletter_token IS NOT NULL ORDER BY id');
+            foreach ($list as $s) {
+                $mail = Emails::seasonNews($this->app->config, ['items' => $items, 'appUrl' => $this->app->appUrl, 'unsubscribe' => $this->app->appUrl . '/account.html#newsletter-off=' . $s['newsletter_token']]);
+                $this->app->queueEmail(null, 'season_news', $s['email'], $mail);
+            }
+            $mark();
+            $this->audit(null, 'season_news_sent', 'season', implode(',', array_column($items, 'kind')), ['items' => count($items), 'recipients' => count($list)]);
+            return ['sent' => count($list), 'items' => count($items)];
+        });
     }
 
     // Je den otevřený pro nákup? Uzavření má přednost; pak sezona. Prodává se jen v otevřené sezoně – revír bez

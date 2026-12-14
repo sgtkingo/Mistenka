@@ -9,6 +9,10 @@ const { ApiError } = require("./validate");
 
 const iso = (date) => date.toISOString();
 const MAX_PUBLIC_ANNOUNCEMENTS = 3;
+// Oznámení odběratelům novinek: 15 minut po uložení (oprava nebo smazání ho zastaví), otevření a konec sezony
+// nejvýš 7 dní zpět (po zapnutí informování se staré události nerozesílají).
+const NEWS_DELAY_MINUTES = 15;
+const NEWS_MAX_AGE_DAYS = 7;
 
 function createOperations({ db, config, appUrl }) {
   // ---------- pomocné ----------
@@ -140,6 +144,8 @@ function createOperations({ db, config, appUrl }) {
       const closesOn = time.addDays(from, -1);
       if (season.closes_on && season.closes_on < closesOn) throw new ApiError(409, "already_closing", "Sezona už končí dříve.");
       db.prepare("UPDATE seasons SET closes_on = ?, updated_at = ? WHERE id = ?").run(closesOn, iso(time.now()), season.id);
+      // Předčasné uzavření se odběratelům oznámí hned (s posledním dnem lovu), ne až po skončení.
+      if (notifyOn()) db.prepare("UPDATE seasons SET close_announce_pending = 1, closed_notified_at = NULL WHERE id = ?").run(season.id);
       audit(actor, "season_closed", "season", season.id, { from, closesOn });
       return { season: seasonShape(db.prepare("SELECT * FROM seasons WHERE id = ?").get(season.id)) };
     });
@@ -166,6 +172,7 @@ function createOperations({ db, config, appUrl }) {
     return transaction(db, () => {
       const now = iso(time.now());
       const id = Number(db.prepare("INSERT INTO closures (revir_id, date_from, date_to, reason, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(revirId, dateFrom, dateTo, reason, actor.id, now).lastInsertRowid);
+      if (notifyOn() && dateTo >= time.pragueToday()) db.prepare("UPDATE closures SET notify_pending = 1 WHERE id = ?").run(id);
       const closure = db.prepare("SELECT * FROM closures WHERE id = ?").get(id);
       const affected = db.prepare(`SELECT * FROM tickets WHERE fishing_date BETWEEN ? AND ? AND (? IS NULL OR revir_id = ?)
         AND ((status = 'issued' AND returned_at IS NULL) OR (status = 'pending_payment' AND reserved_until > ?))`).all(dateFrom, dateTo, revirId, revirId, now);
@@ -182,8 +189,50 @@ function createOperations({ db, config, appUrl }) {
   function deleteClosure(actor, id) {
     const result = db.prepare("UPDATE closures SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL").run(iso(time.now()), Number(id));
     if (!result.changes) throw new ApiError(404, "not_found", "Uzavření neexistuje.");
+    // Zrušení už oznámeného uzavření se odběratelům oznámí (neoznámené se prostě neodešle).
+    if (notifyOn()) db.prepare("UPDATE closures SET cancel_pending = 1 WHERE id = ? AND notified_at IS NOT NULL AND date_to >= ?").run(Number(id), time.pragueToday());
     audit(actor, "closure_deleted", "closure", id);
     return { deleted: true };
+  }
+
+  // ---------- oznámení odběratelům novinek (Sezona a uzavření) ----------
+  const notifyOn = () => config.seasonPolicy?.notifyAnglers === true;
+  // Plánovaná úloha: otevření a konec sezony, předčasné uzavření, mimořádné uzavření a jeho zrušení – jedním e-mailem.
+  function notifySeasons() {
+    const today = time.pragueToday();
+    const now = iso(time.now());
+    const cutoff = iso(new Date(time.now().getTime() - NEWS_DELAY_MINUTES * 60000));
+    const oldest = time.addDays(today, -NEWS_MAX_AGE_DAYS);
+    const opened = db.prepare("SELECT * FROM seasons WHERE deleted_at IS NULL AND opened_notified_at IS NULL AND opens_on <= ? AND opens_on >= ? AND updated_at <= ?").all(today, oldest, cutoff);
+    const closing = db.prepare("SELECT * FROM seasons WHERE deleted_at IS NULL AND close_announce_pending = 1 AND updated_at <= ?").all(cutoff);
+    const ended = db.prepare("SELECT * FROM seasons WHERE deleted_at IS NULL AND closed_notified_at IS NULL AND close_announce_pending = 0 AND closes_on IS NOT NULL AND closes_on < ? AND closes_on >= ? AND updated_at <= ?").all(today, time.addDays(oldest, -1), cutoff);
+    const closures = db.prepare("SELECT * FROM closures WHERE notify_pending = 1 AND deleted_at IS NULL AND created_at <= ?").all(cutoff);
+    const reopened = db.prepare("SELECT * FROM closures WHERE cancel_pending = 1 AND deleted_at <= ?").all(cutoff);
+    db.prepare("UPDATE closures SET notify_pending = 0 WHERE notify_pending = 1 AND deleted_at IS NOT NULL").run(); // smazáno dřív, než se oznámilo
+    const mark = () => {
+      for (const s of opened) db.prepare("UPDATE seasons SET opened_notified_at = ? WHERE id = ?").run(now, s.id);
+      for (const s of [...closing, ...ended]) db.prepare("UPDATE seasons SET closed_notified_at = ?, close_announce_pending = 0 WHERE id = ?").run(now, s.id);
+      for (const c of closures) db.prepare("UPDATE closures SET notify_pending = 0, notified_at = ? WHERE id = ?").run(now, c.id);
+      for (const c of reopened) db.prepare("UPDATE closures SET cancel_pending = 0 WHERE id = ?").run(c.id);
+    };
+    const count = opened.length + closing.length + ended.length + closures.length + reopened.length;
+    if (!count) return { sent: 0 };
+    // Vypnuté informování: události se označí jako vyřízené, po zapnutí se nerozešlou.
+    if (!notifyOn()) { transaction(db, mark); return { sent: 0, skipped: count }; }
+    const season = (kind) => (s) => ({ kind, revir: revirName(s.revir_id), name: s.name, from: s.opens_on, to: s.closes_on });
+    const closure = (kind) => (c) => ({ kind, revir: revirName(c.revir_id), from: c.date_from, to: c.date_to, reason: c.reason });
+    const items = [...closures.map(closure("closure")), ...reopened.map(closure("reopened")), ...closing.map(season("closing")), ...opened.map(season("opened")), ...ended.map(season("ended"))];
+    return transaction(db, () => {
+      const list = db.prepare("SELECT email, newsletter_token FROM users WHERE newsletter_at IS NOT NULL AND email_verified_at IS NOT NULL AND newsletter_token IS NOT NULL ORDER BY id").all();
+      const insert = db.prepare("INSERT INTO email_outbox (ticket_id, kind, to_email, subject, body_html, body_text, created_at) VALUES (NULL, 'season_news', ?, ?, ?, ?, ?)");
+      for (const s of list) {
+        const mail = emails.seasonNews(config, { items, appUrl, unsubscribe: `${appUrl}/account.html#newsletter-off=${s.newsletter_token}` });
+        insert.run(s.email, mail.subject, mail.html, mail.text, now);
+      }
+      mark();
+      audit(null, "season_news_sent", "season", items.map((i) => i.kind).join(","), { items: items.length, recipients: list.length });
+      return { sent: list.length, items: items.length };
+    });
   }
 
   // ---------- je den otevřený pro nákup? ----------
@@ -201,7 +250,7 @@ function createOperations({ db, config, appUrl }) {
     return { open: true };
   }
 
-  return { activeAnnouncements, listAnnouncements, saveAnnouncement, deleteAnnouncement, listSeasons, saveSeason, closeSeason, deleteSeason, listClosures, createClosure, deleteClosure, dayStatus };
+  return { activeAnnouncements, listAnnouncements, saveAnnouncement, deleteAnnouncement, listSeasons, saveSeason, closeSeason, deleteSeason, listClosures, createClosure, deleteClosure, dayStatus, notifySeasons };
 }
 
 module.exports = { createOperations };

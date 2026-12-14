@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 
-const SCHEMA_VERSION = 24; // v24: průměrná délka ryby zarybnění (stocking_events.avg_length_cm); v23: počasí po dnech (weather_days)
+const SCHEMA_VERSION = 25; // v25: oznámení odběratelům o sezoně a mimořádném uzavření (seasons.*_notified_at, closures.notify_pending…); v24: průměrná délka ryby zarybnění (stocking_events.avg_length_cm); v23: počasí po dnech (weather_days)
 
 // Sloupce tabulky users (sdílí vytvoření i migrace).
 const USERS_COLUMNS = `
@@ -125,6 +125,9 @@ function openDatabase(dataDir, { autoRecover = true } = {}) {
   addColumns("users", [["newsletter_at", "TEXT"], ["newsletter_token", "TEXT"]]);
   addColumns("stocking_events", [["notify_pending", "INTEGER NOT NULL DEFAULT 0"], ["notified_at", "TEXT"]]);
   addColumns("stocking_events", [["avg_length_cm", "REAL"]]);
+  // Migrace 24 -> 25: oznámení odběratelům o otevření a konci sezony a o mimořádném uzavření (i jeho zrušení).
+  addColumns("seasons", [["opened_notified_at", "TEXT"], ["closed_notified_at", "TEXT"], ["close_announce_pending", "INTEGER NOT NULL DEFAULT 0"]]);
+  addColumns("closures", [["notify_pending", "INTEGER NOT NULL DEFAULT 0"], ["notified_at", "TEXT"], ["cancel_pending", "INTEGER NOT NULL DEFAULT 0"]]);
   // Migrace 4 -> 5: zadržení místenky porybným.
   for (const [column, definition] of [["seized_at", "TEXT"], ["seized_by", "INTEGER"], ["seized_reason", "TEXT"], ["seized_place", "TEXT"]]) {
     if (ticketColumns.length && !ticketColumns.includes(column)) db.exec(`ALTER TABLE tickets ADD COLUMN ${column} ${definition}`);
@@ -329,6 +332,9 @@ function openDatabase(dataDir, { autoRecover = true } = {}) {
       created_by INTEGER,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
+      opened_notified_at TEXT,                 -- kdy se odběratelům oznámilo otevření
+      closed_notified_at TEXT,                 -- kdy se oznámil konec / předčasné uzavření
+      close_announce_pending INTEGER NOT NULL DEFAULT 0, -- předčasné uzavření čeká na oznámení
       deleted_at TEXT
     );
     CREATE TABLE IF NOT EXISTS closures (
@@ -339,6 +345,9 @@ function openDatabase(dataDir, { autoRecover = true } = {}) {
       reason TEXT NOT NULL,
       created_by INTEGER,
       created_at TEXT NOT NULL,
+      notify_pending INTEGER NOT NULL DEFAULT 0, -- čeká na oznámení odběratelům
+      notified_at TEXT,
+      cancel_pending INTEGER NOT NULL DEFAULT 0, -- zrušení oznámeného uzavření čeká na oznámení
       deleted_at TEXT
     );
     CREATE INDEX IF NOT EXISTS tickets_capacity ON tickets (revir_id, fishing_date, status);
@@ -483,6 +492,11 @@ function openDatabase(dataDir, { autoRecover = true } = {}) {
   `);
   db.exec("CREATE INDEX IF NOT EXISTS tickets_user ON tickets (user_id)");
   // v21: věkové kategorie násady obecně 0–4 (dřív K0–K4 jen pro kapra).
+  // v25: sezony otevřené (a skončené) před verzí s oznámeními se už neoznamují.
+  if (previousVersion && previousVersion < 25) {
+    db.prepare("UPDATE seasons SET opened_notified_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE opens_on <= date('now')").run();
+    db.prepare("UPDATE seasons SET closed_notified_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE closes_on IS NOT NULL AND closes_on < date('now')").run();
+  }
   if (previousVersion && previousVersion < 21) db.prepare("UPDATE stocking_events SET age_class = substr(age_class, 2) WHERE upper(age_class) IN ('K0', 'K1', 'K2', 'K3', 'K4')").run();
   // v16: instalace, která už prodávala (má místenky nebo sezony), je spuštěná – nové pravidlo ji nezavře.
   if (previousVersion && previousVersion < 16 && (db.prepare("SELECT 1 FROM tickets LIMIT 1").get() || db.prepare("SELECT 1 FROM seasons WHERE deleted_at IS NULL LIMIT 1").get())) {

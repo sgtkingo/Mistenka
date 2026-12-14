@@ -2377,6 +2377,59 @@ test("novinky o zarybnění: odběr v účtu, oznámení po 15 minutách jedním
   await call("PATCH", "/me", { body: { newsletter: false }, session: fan.session });
 });
 
+test("novinky o sezoně: otevření, předčasné uzavření, mimořádné uzavření a jeho zrušení po 15 minutách odběratelům", async () => {
+  const T = Date.parse("2026-09-01T08:00:00Z");
+  const at = (minutes) => setClock(new Date(T + minutes * 60000).toISOString());
+  await at(0);
+  const fan = await verifiedAccount({ newsletter: true });
+  const { session } = await managerAccount();
+  const org = (await call("GET", "/manage/settings", { session })).data.organization.data;
+  assert.equal(org.seasonPolicy.notifyAnglers, false, "výchozí vypnuto");
+  const policy = (notifyAnglers) => call("PUT", "/manage/settings/organization", { body: { data: { ...org, seasonPolicy: { notifyAnglers } }, note: "Sezona" }, session });
+  assert.equal((await policy("ano")).data.code, "invalid_settings");
+  assert.equal((await policy(true)).status, 200);
+  assert.ok((await call("GET", "/manage/health", { session })).data.issues.some((i) => i.section === "seasons" && /Newsletter/.test(i.message)), "bez odesílatele Newsletteru výstraha");
+  const news = async () => (await call("GET", `/dev/outbox?to=${encodeURIComponent(fan.email)}`)).data.emails.filter((m) => m.kind === "season_news");
+  const season = (await call("POST", "/manage/seasons", { body: { name: "Sezona novinek", revirId: "revir-a", opensOn: "2026-09-01", closesOn: "2026-12-31" }, session })).data.season;
+  const closure = (await call("POST", "/manage/closures", { body: { revirId: "revir-a", dateFrom: "2026-09-05", dateTo: "2026-09-06", reason: "Výlov rybníka" }, session })).data.closure;
+  const typo = (await call("POST", "/manage/closures", { body: { revirId: "revir-a", dateFrom: "2026-09-07", reason: "Překlep" }, session })).data.closure;
+  await call("DELETE", `/manage/closures/${typo.id}`, { session });
+  await call("POST", "/dev/jobs");
+  assert.equal((await news()).length, 0, "prvních 15 minut se čeká");
+  await at(16);
+  await call("POST", "/dev/jobs");
+  const [first] = await news();
+  assert.ok(first, "odběratel dostal oznámení");
+  assert.match(first.subject, /Mimořádné uzavření revíru: Testovací revír A a další novinky$/);
+  assert.match(first.text, /Otevřena sezona: Sezona novinek · Testovací revír A · od 1\. září 2026 do 31\. prosince 2026/);
+  assert.match(first.text, /Mimořádné uzavření revíru: Testovací revír A · 5\. září 2026 – 6\. září 2026 · Výlov rybníka/);
+  assert.ok(!first.text.includes("Překlep") && !first.text.includes("Zrušeno"), "smazané před oznámením se neposílá");
+  await call("POST", "/dev/jobs");
+  assert.equal((await news()).length, 1, "každá událost jen jednou");
+  // Zrušení oznámeného uzavření.
+  await call("DELETE", `/manage/closures/${closure.id}`, { session });
+  await at(32);
+  await call("POST", "/dev/jobs");
+  assert.match((await news())[0].text, /Zrušeno mimořádné uzavření: Testovací revír A · 5\. září 2026 – 6\. září 2026 – revír je v těchto dnech znovu otevřený/);
+  // Předčasné uzavření sezony se oznámí hned, po skončení se už nic dalšího neposílá.
+  assert.equal((await call("POST", `/manage/seasons/${season.id}/close`, { body: { from: "2026-09-20" }, session })).status, 200);
+  await at(48);
+  await call("POST", "/dev/jobs");
+  assert.match((await news())[0].text, /Sezona končí: Sezona novinek · Testovací revír A · poslední den lovu 19\. září 2026/);
+  await setClock("2026-09-21T08:00:00Z");
+  await call("POST", "/dev/jobs");
+  assert.equal((await news()).length, 3, "konec po oznámeném uzavření se znovu neposílá");
+  // Vypnuté informování: nic nového.
+  assert.equal((await policy(false)).status, 200);
+  const later = (await call("POST", "/manage/closures", { body: { revirId: "revir-a", dateFrom: "2026-09-25", reason: "Závody" }, session })).data.closure;
+  await setClock("2026-09-21T08:20:00Z");
+  await call("POST", "/dev/jobs");
+  assert.equal((await news()).length, 3, "při vypnutém informování nic");
+  await call("DELETE", `/manage/closures/${later.id}`, { session });
+  await call("DELETE", `/manage/seasons/${season.id}`, { session });
+  await call("PATCH", "/me", { body: { newsletter: false }, session: fan.session });
+});
+
 test("pozvánka k odběru novinek: jen admin s 2FA a odesílatelem Newsletteru, jednou za půl roku, odběr až potvrzením", async () => {
   const T = Date.parse("2026-08-11T08:00:00Z");
   await setClock(new Date(T).toISOString());
